@@ -2,6 +2,7 @@
 import { NATURES } from '../engine/battle/formulas'
 import type { Block, GameMap, MapObject, Trainer, TrainerMon } from '../engine/project'
 import { clean } from './cpp'
+import { GAMBLES } from './extras'
 import { mapId } from './maps'
 
 export interface FrontierTools {
@@ -132,8 +133,11 @@ export async function readFrontier(t: FrontierTools): Promise<void> {
         t.switches[flags[i]] = `${metal} ${symbol} Symbol`
         return { t: 'if', cond: { kind: 'var', id: wins, op: '>=', value: b.at, and: [{ kind: 'switch', id: flags[i], value: false }] }, then: [{ t: 'switch', id: flags[i], on: true }, { t: 'var', id: POINTS, op: 'add', value: 10 }, { t: 'say', text: `{player} received the ${metal} ${symbol} Symbol!` }], else: [] }
       })
+      // Someone in a lounge may have wagered on this very challenge.
+      const mine = GAMBLES.map((g, i) => (g.toLowerCase().startsWith(kind) && /Double|Multi/.test(g) === double ? i : -1)).filter((i) => i >= 0)
+      const bet = (to: number): Block[] => mine.map((i) => ({ t: 'if', cond: { kind: 'var', id: 'ex-frontier-gambler-state', op: '=', value: 1, and: [{ kind: 'var', id: 'ex-frontier-gambler-challenge', op: '=', value: i }] }, then: [{ t: 'var', id: 'ex-frontier-gambler-state', op: 'set', value: to }], else: [] }))
       const play: Block = { t: 'series', level: 50, trainers, wins, climb: true, ...how, ...(double ? { double: true, team: kind === 'dome' ? 2 : 4 } : {}), ...(kind === 'pyramid' ? { pieces } : {}), ...(bosses.length && !double ? { bosses } : {}),
-        then: [{ t: 'say', text: 'Congratulations! Here are your Battle Points.' }, ...pay, ...medal, { t: 'heal' }], else: [{ t: 'var', id: wins, op: 'set', value: 0 }, { t: 'heal' }, { t: 'say', text: 'What a shame! Please try again soon.' }] }
+        then: [...bet(2), { t: 'say', text: 'Congratulations! Here are your Battle Points.' }, ...pay, ...medal, { t: 'heal' }], else: [...bet(3), { t: 'var', id: wins, op: 'set', value: 0 }, { t: 'heal' }, { t: 'say', text: 'What a shame! Please try again soon.' }] }
       return [{ t: 'say', text: `Welcome to the ${name}! ${double ? 'Here, everyone battles two against two. ' : ''}${blurb}${double && kind !== 'dome' ? ' Doubles need four.' : ''}` }, { t: 'ask', text: 'All Pokémon are set to level 50. Would you like to take part?', yes: [play], no: [{ t: 'say', text: 'We hope to see you another time.' }] }]
     }
     patch(t, map, /_EventScript_(?:Singles)?Attendant$/, () => script(false))

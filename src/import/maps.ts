@@ -4,6 +4,8 @@
  * DrawMetatile in its field_camera.c; which palettes and tiles belong to
  * which half of a tileset follows fieldmap.c.
  */
+import { people, STAND_INS, type Lady } from './extras'
+import { sentence } from './frontier'
 import { layGround } from './ground'
 import { ORIGIN } from './frontier'
 import { once } from './gifts'
@@ -307,6 +309,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
         put({ kind: 'character', name: 'Berry patch', x: o.x, y: o.y, sprite: sprite || [...trees.values()].map(t.tree).find(Boolean) || '', dir: 'down', movement: 'still', trainer: null, script: [], patch: { item: sprite && it ? it : '' } }, k)
         return
       }
+      if (/_VAR_/.test(o.graphics_id)) o = { ...o, graphics_id: STAND_INS.find(([k]) => k.test(o.script ?? ''))?.[1] ?? o.graphics_id }
       const sprite = t.character(o.graphics_id)
       const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
       if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }
@@ -400,8 +403,20 @@ function helper(label: string, t: MapTools): Block[] | null {
   if (/_MoveDeleter$/.test(label)) return offer('I can make a Pokémon forget a move. Shall I?', { t: 'moves', how: 'forget' })
   if (/_NameRater$/.test(label)) return offer('I know all about names. Would you like to change a nickname?', { t: 'moves', how: 'rename' })
   if (/BerryBlender_EventScript_Blender\d/.test(label)) return offer('Shall we blend a berry? Pokémon that like what we make do better in contests.', { t: 'blend' })
-  if (/_ContestReceptionist$/.test(label)) return [{ t: 'choose', text: 'Welcome to the Pokémon contests! Which rank would you like to enter?', options: [...['Normal', 'Super', 'Hyper', 'Master'].map((n, k) => ({ label: n, then: [{ t: 'contest', kind: '', rank: (k + 1) as 1, then: [{ t: 'say', text: 'Congratulations! What a wonderful show.' }], else: [{ t: 'say', text: 'We hope to see you again!' }] } as Block] })), { label: 'Not now', then: [] }] }]
+  const hung: Block[] = [{ t: 'var', id: 'ex-museum-paintings', op: 'add', value: 1 }, { t: 'if', cond: { kind: 'var', id: 'ex-museum-paintings', op: '<=', value: 5 }, then: [{ t: 'say', text: 'What a champion! We had a portrait painted, and it hangs in the Lilycove Museum now.' }], else: [] }]
+  if (/_ContestReceptionist$/.test(label)) return [{ t: 'choose', text: 'Welcome to the Pokémon contests! Which rank would you like to enter?', options: [...['Normal', 'Super', 'Hyper', 'Master'].map((n, k) => ({ label: n, then: [{ t: 'contest', kind: '', rank: (k + 1) as 1, then: [{ t: 'say', text: 'Congratulations! What a wonderful show.' }, ...(k === 3 ? hung : [])], else: [{ t: 'say', text: 'We hope to see you again!' }] } as Block] })), { label: 'Not now', then: [] }] }]
   return null
+}
+/** What the lady in the Pokémon Center asks for, and asks. */
+function ladyOf(src: string, item: (c: string) => string): Lady | null {
+  const lists = new Map([...src.matchAll(/\b(s\w+)\[\w*\]\s*=\s*\{([^{}]*)\}/g)].map((m) => [m[1], m[2].split(',').map((x) => x.trim()).filter(Boolean)]))
+  const favors = [...src.matchAll(/\.request\s*=\s*COMPOUND_STRING\("([^"]*)"\)\s*,\s*\.acceptedItems\s*=\s*(\w+)\s*,\s*\.prize\s*=\s*(\w+)/g)].map((m) => ({ word: m[1], likes: (lists.get(m[2]) ?? []).filter((x) => x !== 'ITEM_NONE').map(item).filter(Boolean), prize: item(m[3]) })).filter((f) => f.likes.length && f.prize)
+  const plain = (w: string) => sentence(w).replace(/\.$/, '')
+  const quizzes = [...src.matchAll(/\.question\s*=\s*(\w+)\s*,\s*\.answer\s*=\s*(\w+)\s*,\s*\.prize\s*=\s*(\w+)/g)].flatMap((m) => {
+    const words = lists.get(m[1]) ?? [], end = words.indexOf('EC_WORD_QUES'), prize = item(m[3]), options = words.slice(end + 1).filter((w) => w !== 'EC_EMPTY_WORD').map(plain)
+    return end > 0 && prize && options.includes(plain(m[2])) ? [{ ask: sentence(words.slice(0, end + 1).join(' ')), options, answer: plain(m[2]), prize }] : []
+  })
+  return favors.length && quizzes.length ? { favors, quizzes } : null
 }
 /** Rooms anyone can call their own: one at a time, as in the original. */
 function baseDoor(n: number, to: { map: string; x: number; y: number; dir: Dir }, back: number): Block[] {
@@ -447,7 +462,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   /* Constants */
   const cpp = new Cpp(), values = new Map<string, number>()
   cpp.macros = new Map(t.cpp.macros)
-  for (const f of ['global', 'flags', 'vars', 'event_objects', 'metatile_labels', 'battle', 'party_menu', 'pokemon', 'field_weather', 'weather', 'trainers', 'script_menu', 'event_object_movement', 'daycare', 'battle_frontier', 'field_specials', 'seagallop']) enumValues(cpp, cpp.run(await read(`include/constants/${f}.h`)), values)
+  for (const f of ['global', 'flags', 'vars', 'event_objects', 'metatile_labels', 'battle', 'party_menu', 'pokemon', 'field_weather', 'weather', 'trainers', 'script_menu', 'event_object_movement', 'daycare', 'battle_frontier', 'field_specials', 'seagallop', 'pokemon_size_record', 'easy_chat', 'tv']) enumValues(cpp, cpp.run(await read(`include/constants/${f}.h`)), values)
   for (const [k, v] of [['TRUE', 1], ['FALSE', 0], ['YES', 1], ['NO', 0], ['MALE', 0], ['FEMALE', 1]] as const) if (!values.has(k)) values.set(k, v)
   for (const [k, v] of given?.values ?? []) values.set(k, v)
   const number = (x: string): number | null => (/^-?(\d+|0x[0-9a-f]+)$/i.test(x) ? Number(x) : values.has(x) ? values.get(x)! : cpp.macros.has(x) ? cpp.number([x]) : null)
@@ -503,6 +518,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
       find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number: known, species: t.species, item: t.item, move: t.move,
+      natures, kanto,
       trade: (c) => trades.get(c) ?? null,
       get ferry() { return ferry.map(([m, x, y]) => ({ name: (given ? String(raw.get(m)?.j.title ?? '') : m.replace(/^MAP_/, '').split('_').map((w) => w[0] + w.slice(1).toLowerCase()).join(' ')).replace(/ (Harbor|\d+)$/, ''), to: here.warp(m, x, y) })) },
       bins: (one, two) => {
@@ -579,11 +595,15 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     ...(wildOne ? [{ t: 'wildBattle', ...wildOne, canLose: true } as Block] : [])] }
   if (picks.length) story.variables['ex-starter-mon'] = 'Starter mon'
 
+  /* A few people's tastes are lists of their own */
+  const natures: Record<string, string> = given ? {} : Object.fromEntries([...clean(await read('src/pokemon.c')).matchAll(/\[NATURE_(\w+)\]\s*=\s*\{([\s\S]*?)\n\s*\},/g)].map((m) => [m[1].toLowerCase(), /natureGirlMessage\s*=\s*(\w+)/.exec(m[2])?.[1] ?? '']).filter(([, l]) => l))
+  const lady = given ? null : ladyOf(clean(await read('src/data/lilycove_lady.h')), t.item)
+
   const map = (r: Raw, m: GameMap, s: Lines) => {
     // Challenges that the original runs from its own code stay as they are.
     if (/^(BattleFrontier_\w*(Room|Corridor|Lobby|Floor|Top)|\w+BattleTent(Lobby|Corridor|BattleRoom)|TrainerHill|TrainerTower|SevenIsland_TrainerTower|ContestHall|LinkContest|LilycoveCity_ContestHall)/.test(r.name)) return
     if (given?.skip(r.id)) return
-    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (given ? given.helper(l) : helper(l, t)) ?? new Story(p).event(l), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
+    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (given ? given.helper(l) : helper(l, t) ?? people(l, p, lady)) ?? new Story(p).event(l), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
     const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
     const byId = new Map(m.objects.map((o) => [o.id, o]))
     // Doors, things lying about and wild grass are the same either way.
@@ -622,7 +642,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
       }
       const script = s.find(o.script) ? play(o.script) : []
       if (/_INVISIBLE$/.test(o.movement_type ?? '')) { if (script.length) out.push({ kind: 'sign', id: `character${k + 1}`, name: 'Hidden event', x: o.x, y: o.y, script, showIf }); return }
-      const vary = /^OBJ_EVENT_GFX_VAR_(\w)$/.exec(o.graphics_id)?.[1], sprite = vary ? '' : t.character(o.graphics_id)
+      const as = STAND_INS.find(([k]) => k.test(o.script ?? ''))?.[1], vary = as ? undefined : /^OBJ_EVENT_GFX_VAR_(\w)$/.exec(o.graphics_id)?.[1], sprite = vary ? '' : t.character(as ?? o.graphics_id)
       if (!vary && !sprite) { if (script.length) out.push({ kind: 'sign', id: `character${k + 1}`, name: given ? 'Hidden event' : words(String(o.script).replace(/^.*EventScript_/, '')), x: o.x, y: o.y, script, showIf }); return }
       const mv = String(o.movement_type ?? ''), dir = (/FACE_(UP|DOWN|LEFT|RIGHT)|WALK_(?:SEQUENCE_)?(UP|DOWN|LEFT|RIGHT)/.exec(mv)?.slice(1).find(Boolean) ?? 'DOWN').toLowerCase() as Dir
       const seen = o.trainer_type !== 'TRAINER_TYPE_NONE' ? Math.max(0, Math.min(9, Number(o.trainer_sight_or_berry_tree_id) || 0)) : 0

@@ -116,7 +116,7 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last' | 'type' | 'able' | 'hour' | 'friendship' | 'trained' | 'flair' | 'riding'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last' | 'type' | 'able' | 'hour' | 'friendship' | 'trained' | 'flair' | 'riding' | 'text' | 'x' | 'y' | 'size' | 'nature' | 'named' | 'ribbon' | 'talent'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
@@ -127,6 +127,8 @@ export interface Condition {
    * 'first' and 'last' who leads the party and who comes at the end, 'type' whether anyone in the party has it,
    * 'able' how many can still battle, 'hour' the hour of the day; and of the Pokémon in front: 'friendship' (0 to 255),
    * 'trained' its training so far (0 to 510) and 'flair' its polish for one kind of contest. 'riding' is on a bike.
+   * 'text' a word matches `word`, 'x' and 'y' where the player stands; and of the Pokémon in front, or the one just chosen:
+   * 'size' in millimetres, 'nature', 'named' whether it has a nickname, 'ribbon' one it has won, 'talent' all its natural gifts (0 to 186).
    */
   kind: ConditionKind
   /** What it tests: a switch, item, trainer… */
@@ -135,9 +137,15 @@ export interface Condition {
   value?: number | boolean
   /** Compared with this number of the story instead of `value`. */
   than?: string
+  /** What a word has to be; capitals and punctuation don't matter. */
+  word?: string
   /** These must be true as well. */
   and?: Condition[]
 }
+
+/** Checks that compare an amount. */
+export const AMOUNTS = ['var', 'badges', 'owned', 'money', 'team', 'coins', 'able', 'hour', 'friendship', 'trained', 'flair', 'size', 'x', 'y', 'talent'] as const
+export type Amount = (typeof AMOUNTS)[number]
 
 interface ObjectBase {
   id: string
@@ -321,10 +329,18 @@ export type Block =
   | { t: 'switch'; id: string; on: boolean }
   /** 'random' picks from 0 up to one below the value. */
   /** `from` takes the amount from another number. */
-  | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number; from?: string }
+  | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number; from?: string; /** Set to one of these amounts instead. */ of?: Amount }
   | { t: 'giveItem'; item: string; qty: number; /** One of these instead, by chance. */ any?: string[] }
   /** Makes the Pokémon in front like the player more, or less. */
   | { t: 'befriend'; amount: number }
+  /** The player chooses a Pokémon; checks about the one in front mean this one until the event ends. */
+  | { t: 'pick'; text: string; then: Block[]; else: Block[] }
+  /** The player hands something over: something they like, anything else, or nothing after all. */
+  | { t: 'offer'; text: string; likes: string[]; /** Only shown, not given away. */ keep?: boolean; then: Block[]; other: Block[]; else: Block[] }
+  | { t: 'ribbon'; name: string }
+  | { t: 'ride'; on: boolean }
+  /** Goes in the Pokédex as seen. */
+  | { t: 'seen'; species: string }
   /** A race against time: starts counting, or stops and writes down the seconds and how often a bike hit something. */
   | { t: 'clock'; go: boolean; id: string; bumps?: string }
   /** Draws a five-digit number and writes down how many of its last digits match one of the player's Pokémon. */
@@ -374,7 +390,7 @@ export type Block =
   /** Counts a trainer as beaten, or as not. */
   | { t: 'beat'; trainer: string; on: boolean }
   /** Lets the player type a word; '' renames the player. */
-  | { t: 'typeText'; id: string; text: string; suggest: string }
+  | { t: 'typeText'; id: string; text: string; suggest: string; /** Room for a sentence. */ long?: boolean }
   /** Fills in a word without asking. */
   | { t: 'word'; id: string; text: string }
   | { t: 'teach'; move: string; then?: Block[] }
@@ -985,7 +1001,8 @@ export function nested(b: Block): Block[][] {
   switch (b.t) {
     case 'ask': return [b.yes, b.no]
     case 'if': case 'random': case 'trade': case 'every': case 'series': return [b.then, b.else]
-    case 'contest': return [b.then, b.else]
+    case 'contest': case 'pick': return [b.then, b.else]
+    case 'offer': return [b.then, b.other, b.else]
     case 'teach': return b.then ? [b.then] : []
     case 'safari': return [b.then]
     case 'choose': return b.options.map((o) => o.then)
@@ -997,7 +1014,8 @@ export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
   switch (b.t) {
     case 'ask': return { ...b, yes: f(b.yes), no: f(b.no) }
     case 'if': case 'random': case 'trade': case 'every': case 'series': return { ...b, then: f(b.then), else: f(b.else) }
-    case 'contest': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'contest': case 'pick': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'offer': return { ...b, then: f(b.then), other: f(b.other), else: f(b.else) }
     case 'teach': return b.then ? { ...b, then: f(b.then) } : b
     case 'safari': return { ...b, then: f(b.then) }
     case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
@@ -1072,7 +1090,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       case 'takeItem': return !p.items[b.item] && 'an item'
       case 'wildBattle': return (!p.species[b.species] || (!!b.second && !p.species[b.second]) || (!!b.demo && !p.species[b.demo.species])) && 'a Pokémon'
       case 'givePokemon': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
-      case 'cry': return !p.species[b.species] && 'a Pokémon'
+      case 'offer': return b.likes.some((x) => !p.items[x]) && 'an item'
+      case 'cry': case 'seen': return !p.species[b.species] && 'a Pokémon'
       case 'beat': return !p.trainers[b.trainer] && 'a trainer'
       case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
       case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'

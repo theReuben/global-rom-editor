@@ -245,7 +245,7 @@ export class UI {
 
   /** Typed on a keyboard, or picked letter by letter with a controller. */
   async typeName(prompt: string, initial: string, max = 12): Promise<string> {
-    const g = this.g, cols = 13
+    const g = this.g, cols = 13, wide = max > 12 ? 224 : 160
     let text = initial, done = false, letters = false, caps = true, at = 0
     const keys = () => [...(caps ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' : 'abcdefghijklmnopqrstuvwxyz'), ...'0123456789.-\'']
     const last = ['abc', 'Space', 'Back', 'Done'], total = 39 + last.length
@@ -258,12 +258,12 @@ export class UI {
     const close = g.overlay(() => {
       this.screen('#6890c8')
       const mid = letters ? 38 : this.H / 2
-      panel(this.c, this.W / 2 - 80, mid - 34, 160, letters ? 52 : 68)
+      panel(this.c, (this.W - wide) / 2, mid - 34, wide, letters ? 52 : 68)
       drawText(this.c, g.fill(prompt), this.W / 2, mid - 22, { align: 'center', color: BLUE })
       const w = textWidth(text)
       drawText(this.c, text, this.W / 2, mid - 3, { align: 'center' })
       if (Math.floor(g.ticks / 20) % 2) { this.c.fillStyle = '#e06058'; this.c.fillRect(Math.round(this.W / 2 + w / 2) + 2, mid - 4, 1, 9) }
-      this.c.fillStyle = '#c8c4d8'; this.c.fillRect(this.W / 2 - 50, mid + 9, 100, 1)
+      this.c.fillStyle = '#c8c4d8'; this.c.fillRect((this.W - wide) / 2 + 30, mid + 9, wide - 60, 1)
       if (!letters) return drawText(this.c, 'Type, then press Enter', this.W / 2, mid + 17, { align: 'center', color: SOFT })
       const left = this.W / 2 - 110, top = 64
       panel(this.c, left - 4, top - 4, 228, 90)
@@ -412,6 +412,7 @@ export class UI {
         const st = monStats(g.p, m)
         row(0, 'HP', `${m.hp}/${st.hp}`)
         ;([['Attack', 'atk'], ['Defense', 'def'], ['Sp. Atk', 'spa'], ['Sp. Def', 'spd'], ['Speed', 'spe']] as const).forEach(([n, k], r) => row(r + 1, n, String(st[k])))
+        if (m.ribbons?.length) drawText(this.c, clip(`★ ${m.ribbons.join(', ')}`, w - 20), x + 10, 107, { color: '#c08020' })
         const about = wrapText(`${g.gd.abilityName(m.ability)}: ${g.gd.abilityDesc(m.ability)}`, w - 20)
         about.slice(0, 3).forEach((l, k) => drawText(this.c, k === 2 && about.length > 3 ? clip(`${l} ${about[3]}`, w - 20) : l, x + 10, 114 + k * 12, { color: SOFT }))
       } else m.moves.forEach((mv, r) => {

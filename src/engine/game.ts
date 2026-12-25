@@ -24,7 +24,7 @@ import { FIELD_MOVES, isWater, joins, cellSlot, cellTile, DELTA, kindAt, LAYERS,
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
-import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
+import { addItem, adoptState, amountOf, front, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { playTogether } from './friends'
 import type { Door } from './link'
 import { contacts, incoming, phoneBook } from './phone'
@@ -155,8 +155,8 @@ export class Game {
   }
   fill(t: string) {
     const { s } = this
-    return t.replace(/\{player\}/gi, s.name).replace(/\{seen\}/gi, () => String(Object.keys(s.seen).length)).replace(/\{caught\}/gi, () => String(Object.keys(s.owned).length)).replace(/\{time\}/gi, () => { const h = dayTime(s); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}` }).replace(/\{money\}/gi, String(s.money)).replace(/\{lead\}/gi, () => (s.party[0] ? monName(this.p, s.party[0]) : 'your partner'))
-      .replace(/\{var:([^}]+)\}/g, (_, id) => String(s.vars[id] ?? 0)).replace(/\{text:([^}]+)\}/g, (_, id) => s.texts[id] || this.p.texts?.[id] || '…')
+    return t.replace(/\{player\}/gi, s.name).replace(/\{seen\}/gi, () => String(Object.keys(s.seen).length)).replace(/\{caught\}/gi, () => String(Object.keys(s.owned).length)).replace(/\{time\}/gi, () => { const h = dayTime(s); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}` }).replace(/\{money\}/gi, String(s.money)).replace(/\{lead\}/gi, () => { const m = front(s) ?? s.party[0]; return m ? monName(this.p, m) : 'your partner' })
+      .replace(/\{size(?::([^}]+))?\}/g, (_, id) => `${(amountOf(s, id ? 'var' : 'size', id) / 1000).toFixed(2)} m`).replace(/\{var:([^}]+)\}/g, (_, id) => String(s.vars[id] ?? 0)).replace(/\{text:([^}]+)\}/g, (_, id) => s.texts[id] || this.p.texts?.[id] || '…')
   }
 
   private tick() {

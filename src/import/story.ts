@@ -6,6 +6,7 @@
  *
  * What each command does follows scrcmd.c and asm/macros/event.inc.
  */
+import { extras, firstFans, type Scene } from './extras'
 import { MAP_MUSIC, nested, mapNested, walkBlocks, type Block, type Condition, type Dir, type MoveStep, type SharedEvent, type Weather } from '../engine/project'
 
 /** Where to look things up; made for one map at a time. */
@@ -45,6 +46,9 @@ export interface StoryPlace {
   /** A trade someone offers. */
   trade(id: string): { want: string; species: string; nickname: string; words: [string, string] } | null
   move(c: string): string
+  /** What's said about each nature. */
+  natures?: Record<string, string>
+  kanto?: boolean
   /** Where the ferry calls, in the order the original counts them. */
   ferry: { name: string; to: { map: string; x: number; y: number; dir: Dir } | null }[]
   /** An event that hides two things in neighbouring bins. */
@@ -62,7 +66,7 @@ export interface StoryPlace {
 }
 
 /** `steps`: the amount only matters by which of these it has reached. `any` and `prize`: an item picked in play. */
-type Val = { c: string } | { yes: number; no: number; when: Condition } | { amount: Condition; steps?: number[] } | { any: string[] } | { prize: string; items: string[] } | { battle: true } | null
+export type Val = { c: string } | { yes: number; no: number; when: Condition } | { amount: Condition; steps?: number[] } | { any: string[] } | { prize: string; items: string[] } | { battle: true } | null
 type Env = Map<string, Val>
 interface Out { list: Block[]; env: Env | null }
 
@@ -99,6 +103,9 @@ export function unstick(events: Record<string, SharedEvent>) {
   for (const e of Object.values(events)) if (stuck(e.script, [e.id])) e.script = cut(e.script, e.id)
 }
 
+/** Makes sense only between consoles, or with a card reader. */
+const FAR = /^(\w*(Wonder ?card|EonTicket|Ereader|BerryCrush|BerryPowder|DodrioBerryPicking|PokemonJump|Walda|WirelessMinigame|RecordMixing|LinkBattle|CableClub|Wireless|Union|MysteryGift|Apprentice)\w*|GetPokeNewsActive|IsTrainerRegistered|SwapRegisteredBike|StartWallClock|InitSecretBaseDecorationSprites|RotatingGate_\w+|ShouldTryGetTrainerScript|ResetSSTidalFlag|GetLilycoveSSTidalSelection|ResetTrickHouseNuggetFlag|OpenPokenavForTutorial|SetMauvilleOldManObjEventGfx|SetLilycoveLadyGfx|GetSlotMachineId|GetRandomSlotMachineId|ScriptCheckFreePokemonStorageSpace|GetFirstFreePokeblockSlot|SaveMuseumContestPainting|SetMewAboveGrass|DestroyMewEmergingGrassSprite|CheckPlayerHasSecretBase|GetSecretBaseOwnerAndState|SetSootopolisGymCrackedIceMetatiles|SetIcefallCaveCrackedIceMetatiles|ShouldDoBrailleRegicePuzzle|UpdateBattlePointsWindow|ShowContestPainting|ForcePlayerToStartSurfing|SeafoamIslandsB4F_CurrentDumpsPlayerOnLand)$/
+
 export class Story {
   private pending = ''
   /** A special took over a dark screen; the original brightens it again afterwards. */
@@ -110,6 +117,9 @@ export class Story {
   private stack: string[] = []
   /** Pokémon readied by setwildbattle. */
   private wild: { species: string; level: number } | null = null
+  private scene(into: { push: Scene['push']; set: Scene['set']; env: Env }): Scene {
+    return { t: this.t, raw: (v) => this.raw(into.env, v), num: (v) => this.num(into.env, v), get: (v) => into.env.get(v), set: into.set, push: into.push, flag: (f) => this.flag(f), number: (v) => this.number(v), setFlag: (f, on) => this.setFlag(f, on) }
+  }
   constructor(readonly t: StoryPlace) {}
 
   /** A whole script as an event. */
@@ -297,6 +307,11 @@ export class Story {
           set(a[0], /^VAR_/.test(a[1]) ? (env.get(a[1]) ?? null) : { c: a[1] })
           continue
         case 'copyvar': {
+          // Kept aside because the original is about to change.
+          if (/^VAR_0x8/.test(a[0]) && this.kept(a[1]) && !env.get(a[1]) && lines.slice(i + 1, i + 30).some((l) => new RegExp(`^(setvar|copyvar|addvar)\\s+${a[1]}\\b`).test(l))) {
+            const k = this.number(`VAR_ASIDE_${a[0].slice(6)}`)
+            push({ t: 'var', id: k, op: 'set', value: 0, from: this.number(a[1]) }); set(a[0], { amount: { kind: 'var', id: k } }); continue
+          }
           const src = env.get(a[1]), other = src && 'amount' in src && src.amount.kind === 'var' && !src.amount.and ? src.amount.id : !src && this.kept(a[1]) ? this.number(a[1]) : ''
           const v = env.get(a[1]) ?? null
           set(a[0], v ?? (this.kept(a[1]) ? { amount: { kind: 'var', id: this.number(a[1]) } } : a[1] === 'VAR_FACING' ? { c: 'VAR_FACING' } : null))
@@ -339,7 +354,7 @@ export class Story {
           set(RESULT, { c: String(this.t.number('MON_GIVEN_TO_PARTY') ?? 0) })
           continue
         }
-        case 'setwildbattle': { const s = this.t.species(this.raw(env, a[0])); this.wild = s ? { species: s, level: this.num(env, a[1]) ?? 5 } : null; continue }
+        case 'setwildbattle': case 'seteventmon': { const s = this.t.species(this.raw(env, a[0])); this.wild = s ? { species: s, level: this.num(env, a[1]) ?? 5 } : null; continue }
         case 'dowildbattle': this.fightWild(push, set); continue
         case 'pokemart': {
           const shop = this.t.find(a[0]), items: string[] = []
@@ -389,7 +404,19 @@ export class Story {
           this.carved = said
           continue
         }
-        case 'special': {
+        case 'chooseboxmon': case 'special': {
+          if (op === 'chooseboxmon' || a[0] === 'ChoosePartyMon') {
+            const text = question(), none = this.t.bare ? '255' : String(this.t.number('PARTY_SIZE') ?? 6), way = (v: string) => { const e = new Map(env); e.set('VAR_0x8004', { c: v }); e.set(RESULT, { c: v }); return { env: e } }, [yes, no] = split([way('0'), way(none)], i + 1)
+            return join([...list, { t: 'pick', text, then: yes.list, else: no.list }], yes, no)
+          }
+          if (a[0] === 'ScriptMenu_CreateLilycoveSSTidalMultichoice') {
+            // Where the ship goes depends on what's in the bag.
+            const first = this.num(env, 'VAR_0x8004') === 1, need = (item: string): Condition | null => { const it = this.t.item(item); return it ? { kind: 'item', id: it, value: true } : null }
+            const trips: { label: string; k: number; when: Condition | null }[] = [...(first ? [] : [{ label: 'Slateport City', k: 0, when: null }, { label: 'Battle Frontier', k: 1, when: { kind: 'switch' as const, id: this.flag('FLAG_MET_SCOTT_ON_SS_TIDAL'), value: true } }]),
+              ...([['Southern Island', 'EON_TICKET'], ['Navel Rock', 'MYSTIC_TICKET'], ['Birth Island', 'AURORA_TICKET'], ['Faraway Island', 'OLD_SEA_MAP']].map(([label, it], k) => ({ label, k: k + 2, when: need(`ITEM_${it}`) })).filter((x) => x.when)), { label: 'Exit', k: 6, when: null }]
+            const text = question(), outs = split(trips.map((o) => withResult(o.k)), i + 1)
+            return join([...list, { t: 'choose', text: text || 'Where to?', options: trips.map((o, k) => ({ label: o.label, then: o.when ? [{ t: 'if', cond: o.when, then: outs[k].list, else: [{ t: 'say', text: 'You need a special ticket to go there.' }] } as Block] : outs[k].list })) }], ...outs)
+          }
           // Menus the original draws from code, with an answer like any other.
           const found = a[0] === 'ListMenu' || a[0] === 'ShowScrollableMultichoice' ? this.t.choices(`scroll-${this.num(env, 'VAR_0x8004')}`) : [], here = this.num(env, 'VAR_0x8004')
           const go = a[0] === 'DrawSeagallopDestinationMenu' ? this.t.ferry.slice(0, 8).map((f, k) => ({ label: f.name, k })).filter((f) => f.label && f.k !== here) : found.map((label, k) => ({ label, k }))
@@ -446,7 +473,9 @@ export class Story {
           continue
         }
         case 'givedecoration': case 'adddecoration': { const it = this.t.item(this.raw(env, a[0])); if (it) push({ t: 'giveItem', item: it, qty: 1 }); set(RESULT, { c: '1' }); continue }
-        case 'getplayerxy': set(a[0], null); set(a[1], null); continue
+        case 'getplayerxy': for (const [k, kind] of [[a[0], 'x'], [a[1], 'y']] as const) { set(k, { amount: { kind, id: '' } }); if (this.kept(k)) { push({ t: 'var', id: this.number(k), op: 'set', value: 0, of: kind }); env.delete(k) } } continue
+        case 'warphole': case 'trywondercardscript': case 'getpokenewsactive': case 'getdaycaregfx': continue
+        case 'bufferdecorationname': set(/^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(a[0]) + 1}`, { c: this.raw(env, a[1]).replace(/^DECOR_/, '').split('_').map((x) => x.slice(0, 1) + x.slice(1).toLowerCase()).join(' ') }); continue
         case 'msgreceiveditem': case 'addgivedecoration': set(RESULT, { c: '1' }); continue
       }
       if (/^warp/.test(op) && op !== 'warphole') {
@@ -495,6 +524,8 @@ export class Story {
 
   private onFlag(name: string, on: boolean): { when: Condition } | boolean {
     if (!/^(FLAG|TRAINER_FLAG)_/.test(name)) return !on
+    // The ticket itself is what counts here.
+    if (/^FLAG_ENABLE_SHIP_/.test(name)) return on
     const b = this.t.badge(name)
     return { when: b ? { kind: 'badge', id: b, value: on } : { kind: 'switch', id: this.flag(name), value: on } }
   }
@@ -665,7 +696,7 @@ export class Story {
     const team: Val = { amount: { kind: 'team', id: '' } }
     const known = this.t.routine(name, this.num(env, 'VAR_0x8004'))
     if (known) { push(...known); return }
-    if (this.rare(name, into, push, set, env)) return
+    if (extras(name, into, this.scene({ push, set, env })) || this.rare(name, into, push, set, env)) return
     switch (name) {
       case 'PlayRoulette': push({ t: 'arcade', game: 'roulette', luck: this.num(env, 'VAR_0x8004') === 1 ? 2 : 3 }); return
       case 'GetInGameTradeSpeciesInfo': case 'GetTradeSpecies': {
@@ -693,7 +724,7 @@ export class Story {
       case 'ChooseStarter': push(...this.t.events['ex-choose-starter'] ? [{ t: 'shared', id: 'ex-choose-starter' } as Block] : []); return
       case 'CalculatePlayerPartyCount': case 'CountPartyNonEggMons': case 'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': set(into, team); return
       case 'GetBattleOutcome': set(into, { battle: true }); return
-      case 'GameClear': case 'EnterHallOfFame': push({ t: 'fame' }, { t: 'credits' }); return
+      case 'GameClear': case 'EnterHallOfFame': push(...(this.t.kanto ? [] : firstFans(this.scene({ push, set, env }))), { t: 'fame' }, { t: 'credits' }); return
       case 'InitRoamer': push({ t: 'roam', species: this.t.species(this.num(env, 'VAR_0x8004') === 0 ? 'SPECIES_LATIAS' : 'SPECIES_LATIOS'), level: 40, on: true }); return
       case 'FadeOutOrchidIslandMusic': case 'Script_FadeOutMapMusic': push({ t: 'music', id: '' }); return
       case 'ShakeCamera': push({ t: 'shake', ms: 700 }); return
@@ -722,7 +753,7 @@ export class Story {
       case 'GetPokedexCount': set(into, { amount: { kind: 'owned', id: '' } }); return
     }
     if (name !== 'ShowScrollableMultichoice' && !(into === RESULT && /^(Close|Remove|Hide)/.test(name))) set(into, { c: '0' })
-    if (!SPECIAL_QUIET.test(name)) this.t.left(`“${name.replace(/^Script_/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}”`)
+    if (!SPECIAL_QUIET.test(name) && !FAR.test(name.replace(/^Script_/, ''))) this.t.left(`“${name.replace(/^Script_/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}”`)
   }
 }
 

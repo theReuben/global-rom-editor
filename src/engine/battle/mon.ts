@@ -40,6 +40,14 @@ export function idOf(m: Mon): string {
   return String(n % 100000).padStart(5, '0')
 }
 
+/** How big it is in millimetres. Most are close to what is usual for their kind; a few are far from it. */
+export function sizeOf(m: Mon, height: number): number {
+  let n = 11
+  for (const c of m.uid) n = (Math.imul(n, 33) ^ c.charCodeAt(0)) >>> 0
+  const u = ((Math.imul(n, 2654435761) >>> 0) / 2 ** 32) * 2 - 1
+  return Math.round(height * 1000 * (1 + u * u * u * 0.5))
+}
+
 const stats = (f: () => number) => Object.fromEntries(STATS.map((s) => [s, f()])) as Stats
 export const zeroStats = () => stats(() => 0)
 

@@ -1,4 +1,5 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
+import { FIRST_WORDS } from './extras'
 import { conditions, joins, joinUp, walkBlocks, wildLists, type Condition, type Assets, type Block, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
@@ -60,10 +61,11 @@ export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
     case 'shop': for (const i of b.items) yield ['items', i]; break
     case 'giveItem': for (const i of b.any ?? [b.item]) yield ['items', i]; break
     case 'takeItem': yield ['items', b.item]; break
+    case 'offer': for (const i of b.likes) yield ['items', i]; break
     case 'moves': yield ['items', b.cost]; break
     case 'teach': yield ['moves', b.move]; break
     case 'trade': yield ['species', b.want]; yield ['species', b.species]; break
-    case 'takePokemon': case 'picture': case 'givePokemon': case 'cry': case 'roam': yield ['species', b.species]; break
+    case 'takePokemon': case 'picture': case 'givePokemon': case 'cry': case 'roam': case 'seen': yield ['species', b.species]; break
     case 'wildBattle': yield ['species', b.species]; yield ['species', b.second]; yield ['species', b.demo?.species]; break
     case 'series': for (const t of [...b.trainers, ...(b.bosses ?? []).map((x) => x.trainer)]) yield ['trainers', t]; for (const m of b.pieces ?? []) yield ['maps', m]; break
     case 'trainerBattle': yield ['trainers', b.trainer]; yield ['trainers', b.second]; yield ['trainers', b.partner]; break
@@ -87,8 +89,8 @@ export function told(pack: Pack): Pack {
 /** Names and starting points for what these maps and events rely on. */
 function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, string>, maps: Iterable<GameMap>, events: Iterable<SharedEvent>) {
   const sw = new Set<string>(), vars = new Set<string>(), badges = new Set<string>(), words = new Set<string>()
-  const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) { if (x.than) vars.add(x.than); (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' ? x.id : '') } }
-  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') { vars.add(b.id); if (b.from) vars.add(b.from) } if (b.t === 'clock' || b.t === 'lottery') { if (b.id) vars.add(b.id); if (b.t === 'clock' && b.bumps) vars.add(b.bumps); if (b.t === 'lottery' && b.ticket) words.add(b.ticket) } if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'shop' && b.points) vars.add(b.points.id); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
+  const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) { if (x.than) vars.add(x.than); (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' || x.kind === 'text' ? x.id : '') } }
+  const read = (l: Block[]) => { for (const [, id] of JSON.stringify(l).matchAll(/\{text:([^}"]+)\}/g)) words.add(id); for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') { vars.add(b.id); if (b.from) vars.add(b.from) } if (b.t === 'clock' || b.t === 'lottery') { if (b.id) vars.add(b.id); if (b.t === 'clock' && b.bumps) vars.add(b.bumps); if (b.t === 'lottery' && b.ticket) words.add(b.ticket) } if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'shop' && b.points) vars.add(b.points.id); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word' || (b.t === 'typeText' && b.id)) words.add(b.id); if (b.t === 'if') look(b.cond) } }
   for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'door' && o.sets) vars.add(o.sets.id); if (o.kind === 'item' && o.sets) sw.add(o.sets); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
   for (const e of events) { look(e.phone?.when); look(e.tv?.when); read(e.script) }
   const names = (now: Record<string, string>, ids: Set<string>, from: Record<string, string> = {}) => { const add = [...ids].filter((i) => i && now[i] === undefined); return add.length ? { ...now, ...Object.fromEntries(add.map((i) => [i, from[i] ?? i])) } : now }
@@ -96,7 +98,8 @@ function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, stri
   const { story } = pack
   if (!story) return
   p.variables = names(p.variables, vars, story.variables)
-  p.texts = names(p.texts ?? {}, words, { [`${pack.id === 'emerald-expansion' ? 'ex' : pack.id}-rival`]: 'Rival', [`${pack.id === 'emerald-expansion' ? 'ex' : pack.id}-ticket`]: 'Lottery number', [`${pack.id === 'emerald-expansion' ? 'ex' : pack.id}-strange-weather`]: 'Place with strange weather' })
+  const own = pack.id === 'emerald-expansion' ? 'ex' : pack.id, usual = { 'ex-rival': 'Rival', 'ex-ticket': 'Lottery number', 'ex-strange-weather': 'Place with strange weather', ...FIRST_WORDS }
+  p.texts = names(p.texts ?? {}, words, Object.fromEntries(Object.entries(usual).map(([k, v]) => [k.replace(/^ex/, own), v])))
   const on = story.on.filter((i) => sw.has(i) && !p.start.switches?.includes(i)), mine = new Set(p.badges?.map((b) => b.id)), more = story.badges.filter((b) => badges.has(b.id) && !mine.has(b.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
   if (on.length) p.start = { ...p.start, switches: [...(p.start.switches ?? []), ...on] }
   if (more.length) p.badges = [...(p.badges ?? []), ...more.map((b) => placed(b, pack, files, used))]

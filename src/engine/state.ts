@@ -1,8 +1,8 @@
 /** Everything a save file remembers. */
-import { emptyMap, type Block, type Condition, type ContestKind, type Dir, type Project } from './project'
+import { emptyMap, type Amount, type Block, type Condition, type ContestKind, type Dir, type Project } from './project'
 import type { MazeState } from './series'
 import type { Nursery } from './nursery'
-import type { Mon } from './battle/mon'
+import { sizeOf, type Mon } from './battle/mon'
 import { timeOfDay } from './evolution'
 
 export interface GameState {
@@ -77,6 +77,10 @@ export interface GameState {
   fastDays?: boolean
   /** How the last battle ended. */
   last?: 'win' | 'lose' | 'run' | 'caught'
+  /** What happened in it. */
+  recap?: { turns: number; ball?: boolean; item?: boolean; fallen?: boolean }
+  /** The Pokémon chosen in the event that is running. */
+  chosen?: string
   options: { textSpeed: 1 | 2 | 3; music: number; sound: number; /** Move animations; on unless turned off. */ effects?: boolean }
 }
 
@@ -123,9 +127,29 @@ export const belongs = (s: GameState, p: Project) => { kinds.set(s, p.species) }
 export function holds(s: GameState, c: Condition | null | undefined): boolean {
   return !c || (test(s, c) && (c.and ?? []).every((x) => holds(s, x)))
 }
+const plain = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+/** How much there is of something that can be counted. */
+export function amountOf(s: GameState, kind: Amount, id = ''): number {
+  switch (kind) {
+    case 'team': return s.party.length
+    case 'badges': return Object.keys(s.badges).length
+    case 'money': return s.money
+    case 'coins': return s.coins ?? 0
+    case 'able': return s.party.filter((m) => m.egg === undefined && m.hp > 0).length
+    case 'hour': return hourOf(s)
+    case 'friendship': return front(s)?.friendship ?? 0
+    case 'trained': return Object.values(front(s)?.evs ?? {}).reduce((a, b) => a + b, 0)
+    case 'flair': return front(s)?.flair?.[id as ContestKind] ?? 0
+    case 'owned': return Object.keys(s.owned).length
+    case 'size': { const m = front(s); return m ? sizeOf(m, kinds.get(s)?.[m.species]?.height ?? 1) : 0 }
+    case 'talent': return Object.values(front(s)?.ivs ?? {}).reduce((a, b) => a + b, 0)
+    case 'x': return s.x
+    case 'y': return s.y
+    case 'var': return s.vars[id] ?? 0
+  }
+}
 function test(s: GameState, c: Condition): boolean {
   const is = (yes: boolean) => yes === (c.value !== false)
-  const amount = (v: number) => { const n = c.than ? (s.vars[c.than] ?? 0) : Number(c.value ?? 0); return c.op === '<=' ? v <= n : c.op === '=' ? v === n : v >= n }
   switch (c.kind) {
     case 'switch': return is(!!s.switches[c.id])
     case 'item': return is((s.bag[c.id] ?? 0) > 0)
@@ -134,30 +158,26 @@ function test(s: GameState, c: Condition): boolean {
     case 'species': return is(s.party.some((m) => m.species === c.id && m.egg === undefined))
     case 'beaten': return is(!!s.beaten[c.id])
     case 'time': return is(timeOfDay(hourOf(s)) === c.id)
-    case 'result': return is(s.last === c.id)
+    case 'result': return is(c.id === 'quick' ? !!s.recap && s.recap.turns <= 1 : c.id === 'ball' || c.id === 'item' || c.id === 'fallen' ? !!s.recap?.[c.id] : s.last === c.id)
     case 'look': return is(s.sprite === c.id)
     case 'facing': return is(s.dir === c.id)
     case 'form': return is((s.forms?.[s.map] ?? '') === c.id)
-    case 'team': return amount(s.party.length)
-    case 'badges': return amount(Object.keys(s.badges).length)
-    case 'money': return amount(s.money)
-    case 'coins': return amount(s.coins ?? 0)
     case 'knows': return is(s.party.some((m) => m.egg === undefined && m.moves.some((x) => x.id === c.id)))
-    case 'first': return is(s.party.length > 0 && s.party[0].egg === undefined && s.party[0].species === c.id)
+    case 'first': { const m = chosen(s) ?? s.party[0]; return is(!!m && m.egg === undefined && m.species === c.id) }
     case 'last': { const m = s.party[s.party.length - 1]; return is(!!m && m.egg === undefined && m.species === c.id) }
-    case 'able': return amount(s.party.filter((m) => m.egg === undefined && m.hp > 0).length)
-    case 'hour': return amount(hourOf(s))
     case 'riding': return is(!!s.riding)
-    case 'friendship': return amount(front(s)?.friendship ?? 0)
-    case 'trained': return amount(Object.values(front(s)?.evs ?? {}).reduce((a, b) => a + b, 0))
-    case 'flair': return amount(front(s)?.flair?.[c.id as ContestKind] ?? 0)
     case 'type': return is(s.party.some((m) => m.egg === undefined && kinds.get(s)?.[m.species]?.types.some((t) => t.toLowerCase() === c.id.toLowerCase())))
-    case 'owned': return amount(Object.keys(s.owned).length)
-    case 'var': return amount(s.vars[c.id] ?? 0)
+    case 'text': return is(plain(s.texts[c.id] ?? '') === plain(c.word ?? ''))
+    case 'nature': return is(front(s)?.nature === c.id)
+    case 'named': return is(!!front(s)?.nickname)
+    case 'ribbon': return is(!!front(s)?.ribbons?.includes(c.id))
   }
+  const v = amountOf(s, c.kind, c.id), n = c.than ? (s.vars[c.than] ?? 0) : Number(c.value ?? 0)
+  return c.op === '<=' ? v <= n : c.op === '=' ? v === n : v >= n
 }
-/** The first in the party that isn't an egg. */
-export const front = (s: GameState): Mon | undefined => s.party.find((m) => m.egg === undefined)
+const chosen = (s: GameState): Mon | undefined => (s.chosen ? s.party.find((m) => m.uid === s.chosen) : undefined)
+/** The one just chosen, or the first in the party that isn't an egg. */
+export const front = (s: GameState): Mon | undefined => chosen(s) ?? s.party.find((m) => m.egg === undefined)
 /** The hour in the game's world. */
 export const hourOf = (s: GameState): number => Math.floor(dayTime(s))
 export function dayTime(s: GameState): number {

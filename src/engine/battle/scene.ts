@@ -4,7 +4,7 @@ import { drawText, textWidth } from '../font'
 import type { Game } from '../game'
 import { musicFor, type MoveCategory } from '../project'
 import { drawWeather, lightAt, multiply } from '../sky'
-import { addItem, dayTime, obtain } from '../state'
+import { addItem, dayTime, obtain, type GameState } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
@@ -69,11 +69,14 @@ export class BattleScene {
         if (!talk) await this.leave()
       }
       await this.play(this.session.start())
+      const recap = (g.s.recap = { turns: 0 } as NonNullable<GameState['recap']>)
       let turns = 0, verdict: Result | null = null
       if (talk) await this.friendly(talk)
       while (this.session.waiting !== 'over') {
         if (setup.rule === 'judged' && this.session.waiting !== 'switch' && turns++ >= 3) { verdict = await this.judge(); break }
-        const act = this.session.waiting === 'switch' ? await this.replace() : await this.decide()
+        const fresh = this.session.waiting !== 'switch', act = fresh ? await this.decide() : await this.replace()
+        if (fresh) recap.turns++
+        for (const a of act) { if (a.kind === 'ball') recap.ball = true; if (a.kind === 'item') recap.item = true }
         await this.play(this.session.act(act))
       }
       const result = verdict ?? this.session.result!
@@ -411,6 +414,7 @@ export class BattleScene {
         await this.tween(24, (k) => { if (Math.round(k * 24) % 2) this.sparks.push({ x: x + rnd(26), y: e.up ? y - 6 : y - 54, vx: 0, vy: e.up ? -1.8 : 1.8, life: 20, color: e.up ? '#f87860' : '#6098f0', size: 2, g: 0 }) })
         return
       case 'faint':
+        if (e.who === 'you' && this.g.s.recap) this.g.s.recap.fallen = true
         // As low as the games play it.
         g.cry(f.look || f.mon?.species || '', 0.81)
         await this.tween(22, () => {})

@@ -5,7 +5,7 @@ import { blend, contest, roulette, slots } from './attractions'
 import { HATCH } from './nursery'
 import { RUN, WALK, type Game } from './game'
 import { MAP_MUSIC, type Block, type Dir, type MoveStep } from './project'
-import { addItem, front, holds, obtain } from './state'
+import { addItem, amountOf, front, holds, obtain } from './state'
 import type { Entity } from './world'
 
 export class Events {
@@ -31,7 +31,7 @@ export class Events {
       this.home = home
       this.walking = walking
       // However a script ends, the player gets the screen back.
-      if (!--this.depth) { await g.clearStage(); if (this.crossed) { this.crossed = false; g.arrive() } }
+      if (!--this.depth) { g.s.chosen = undefined; await g.clearStage(); if (this.crossed) { this.crossed = false; g.arrive() } }
     }
   }
 
@@ -121,9 +121,9 @@ export class Events {
         return e && this.exec(e.script, self)
       }
       case 'switch': s.switches[b.id] = b.on; return
-      case 'var': { const n = b.from ? (s.vars[b.from] ?? 0) : b.value; s.vars[b.id] = b.op === 'random' ? Math.floor(g.random() * Math.max(1, n)) : b.op === 'set' ? n : (s.vars[b.id] ?? 0) + n; return }
+      case 'var': { const n = b.of ? amountOf(s, b.of) : b.from ? (s.vars[b.from] ?? 0) : b.value; s.vars[b.id] = b.op === 'random' ? Math.floor(g.random() * Math.max(1, n)) : b.op === 'set' ? n : (s.vars[b.id] ?? 0) + n; return }
       case 'typeText': {
-        const word = await ui.typeName(b.text || 'What will you write?', g.fill(b.id ? s.texts[b.id] || b.suggest : s.name))
+        const word = await ui.typeName(b.text || 'What will you write?', g.fill(b.id ? s.texts[b.id] || b.suggest : s.name), b.long ? 32 : undefined)
         if (b.id) s.texts[b.id] = word
         else s.name = word
         return
@@ -131,6 +131,27 @@ export class Events {
       case 'word': s.texts[b.id] = g.fill(b.text); return
       case 'giveItem': return g.gain(b.any?.length ? b.any[Math.floor(g.random() * b.any.length)] : b.item, b.qty)
       case 'befriend': { const m = front(s); if (m) m.friendship = Math.max(0, Math.min(255, m.friendship + b.amount)); return }
+      case 'pick': {
+        const i = s.party.some((m) => m.egg === undefined) ? await ui.party({ title: g.fill(b.text) || 'Which Pokémon?', ok: (m) => m.egg === undefined }) : -1
+        s.chosen = s.party[i]?.uid
+        return this.exec(i < 0 ? b.else : b.then, self)
+      }
+      case 'offer': {
+        if (b.text) await ui.say(b.text)
+        const id = await ui.bag((x) => x.pocket !== 'key')
+        if (!id) return this.exec(b.else, self)
+        if (!b.keep) addItem(s, id, -1)
+        return this.exec(b.likes.includes(id) ? b.then : b.other, self)
+      }
+      case 'ribbon': {
+        const m = front(s), name = g.fill(b.name)
+        if (!m || !name || m.ribbons?.includes(name)) return
+        ;(m.ribbons ??= []).push(name)
+        sound.play('caught')
+        return ui.say(`${monName(p, m)} received the ${name}!`)
+      }
+      case 'ride': s.riding = b.on || undefined; return
+      case 'seen': if (p.species[b.species]) s.seen[b.species] = true; return
       case 'clock':
         if (b.go) { s.clock = { from: s.seconds, bumps: 0 }; return }
         if (b.id) s.vars[b.id] = s.clock ? Math.floor(s.seconds - s.clock.from) : 0

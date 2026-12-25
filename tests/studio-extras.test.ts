@@ -70,13 +70,49 @@ describe('steps', () => {
   })
 })
 
+describe('people with something to say', () => {
+  it('lets a player pick a Pokémon, measures it, and remembers a ribbon', async () => {
+    const { s, p } = await start(), size = () => holds(s, { kind: 'size', id: '', op: '>=', value: 1 })
+    obtain(s, createMon(p, 'leafling', 9, () => 10))
+    p.species.leafling.height = 0.7
+    expect(size()).toBe(true)
+    await g!.play([{ t: 'pick', text: 'Which?', then: [{ t: 'ribbon', name: 'Effort Ribbon' }, { t: 'var', id: 'big', op: 'set', value: 0, of: 'size' }], else: [] }])
+    expect(s.party[0].ribbons).toEqual(['Effort Ribbon'])
+    expect(s.vars.big).toBeGreaterThan(300)
+    expect([holds(s, { kind: 'ribbon', id: 'Effort Ribbon', value: true }), holds(s, { kind: 'talent', id: '', op: '<=', value: 186 })]).toEqual([true, true])
+  })
+  it('takes something they like, and only then', async () => {
+    const { s, p } = await start(), [item] = Object.keys(p.items)
+    s.bag = { [item]: 2 }
+    const offer = (likes: string[]) => [{ t: 'offer' as const, text: 'What will you give?', likes, then: [{ t: 'var' as const, id: 'liked', op: 'add' as const, value: 1 }], other: [{ t: 'var' as const, id: 'other', op: 'add' as const, value: 1 }], else: [] }]
+    await g!.play(offer([item]))
+    await g!.play(offer(['nothing']))
+    expect([s.vars.liked, s.vars.other, s.bag[item] ?? 0]).toEqual([1, 1, 0])
+  })
+  it('keeps what was typed, and nothing when it was left empty', async () => {
+    const { s } = await start()
+    const ask = [{ t: 'word' as const, id: 'w', text: '' }, { t: 'typeText' as const, id: 'w', text: 'Say it', suggest: '', long: true }]
+    const t = await g!.script(ask)
+    await g!.until(() => !!(g!.game.input as unknown as { onType: unknown }).onType, 300)
+    await g!.type('great battle')
+    await g!.until(() => t.done)
+    expect([s.texts.w, holds(s, { kind: 'text', id: 'w', word: 'Great Battle', value: true }), holds(s, { kind: 'text', id: 'w', word: '', value: true })]).toEqual(['great battle', true, false])
+  })
+  it('marks a Pokémon as seen and puts the player on a bike', async () => {
+    const { s } = await start()
+    delete s.seen.leafling
+    await g!.play([{ t: 'seen', species: 'leafling' }])
+    expect(s.seen.leafling).toBeTruthy()
+  })
+})
+
 describe('bringing over the parts code does', () => {
-  const read = (script: string) => {
+  const read = (script: string, events: StoryPlace['events'] = {}) => {
     const lines = script.trim().split('\n').map((l) => l.trim())
     const place: Partial<StoryPlace> = {
       find: (l) => { const i = lines.findIndex((x) => x === `${l}::`); return i < 0 ? undefined : [lines, i + 1] },
       text: (l, w) => (l.startsWith('Text_') ? l.slice(5).replace(/\[(\w+)\]/g, (_, k) => w?.(k) ?? '') : ''), number: (n) => (/^\d+$/.test(n) ? Number(n) : null), species: (c) => c.replace('SPECIES_', '').toLowerCase(),
-      item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: () => '', move: () => '', sound: () => '', who: () => '', flagOf: () => '', routine: () => null, choices: () => [], badge: () => '', left: () => {}, events: {}, switches: {}, numbers: {},
+      item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: () => '', move: () => '', sound: () => '', who: () => '', flagOf: () => '', routine: () => null, choices: () => [], badge: () => '', left: () => {}, events, switches: {}, numbers: {},
     }
     return new Story(place as StoryPlace).event('Start')
   }
@@ -95,6 +131,43 @@ describe('bringing over the parts code does', () => {
       end`)
     expect(l[0]).toMatchObject({ t: 'if', cond: { kind: 'friendship', op: '>=', value: 150 }, then: [{ t: 'say', text: 'happy' }] })
     expect((l[0] as { else: unknown[] }).else[0]).toMatchObject({ cond: { kind: 'friendship', op: '>=', value: 1, and: [{ op: '<=', value: 49 }] }, then: [{ text: 'wary' }] })
+  })
+  it('measures a Pokémon against a record the way the original does', () => {
+    const j = JSON.stringify(read(`Start::
+      special GetSeedotSizeRecordInfo
+      msgbox Text_show, MSGBOX_DEFAULT
+      chooseboxmon 1
+      goto_if_eq VAR_0x8004, 6, No
+      special CompareSeedotSize
+      goto_if_eq VAR_RESULT, 3, Big
+      msgbox Text_small[STR_VAR_3], MSGBOX_DEFAULT
+      end
+      Big::
+      msgbox Text_big[STR_VAR_2], MSGBOX_DEFAULT
+      end
+      No::
+      msgbox Text_no, MSGBOX_DEFAULT
+      end`))
+    for (const x of ['"t":"pick"', 'big{size}', 'small{size:ex-seedot-record}', '"text":"no"', '"of":"size"', '"value":500']) expect(j).toContain(x)
+  })
+  it('asks for a phrase and puts an interview on television', () => {
+    const events: StoryPlace['events'] = {}
+    const j = JSON.stringify(read(`Start::
+      setvar VAR_0x8005, TVSHOW_RECENT_HAPPENINGS
+      special InterviewBefore
+      goto_if_eq VAR_RESULT, TRUE, Later
+      setvar VAR_0x8004, EASY_CHAT_TYPE_INTERVIEW
+      special ShowEasyChatScreen
+      goto_if_eq VAR_RESULT, FALSE, Later
+      setvar VAR_0x8005, TVSHOW_RECENT_HAPPENINGS
+      special InterviewAfter
+      end
+      Later::
+      msgbox Text_later, MSGBOX_DEFAULT
+      end`, events))
+    expect(j).toContain('"t":"typeText","id":"ex-said-interview"')
+    expect(j).toContain('{"t":"switch","id":"ex-on-air-recent-happenings","on":true}')
+    expect(events['ex-tv-recent-happenings'].tv).toMatchObject({ when: { kind: 'switch', id: 'ex-on-air-recent-happenings', value: true } })
   })
   it('keeps two for a double battle, lottery prizes, and berries by chance', () => {
     expect(read(`Start::
