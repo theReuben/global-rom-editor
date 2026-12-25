@@ -224,6 +224,9 @@ export function ItemsTab() {
       <section><h2>What it does</h2><div className="cols"><SelectField label="Effect" value={e.kind} options={EFFECTS} onChange={(k) => set('Change effect', (d) => { d.effect = structuredClone(EFFECTS.find((x) => x.id === k)!.make); if (k === 'ball') d.pocket = 'balls'; if (k === 'rod' || k === 'tool') d.pocket = 'key' })} />
         {e.kind === 'heal' && <NumberField label="HP restored" value={e.hp} min={1} max={999} onChange={(v) => eff((x) => { x.hp = v }, 'hp')} />}
         {e.kind === 'decor' && <Field label="Looks like">{(id) => <Picker id={id} label="Looks like" value={e.sprite} choices={() => characterChoices(p)} onChange={(v) => eff((x) => { x.sprite = v })} />}</Field>}
+        {e.kind === 'decor' && <SelectField label="Goes" value={e.on ?? 'stands'} options={[{ id: 'stands', name: 'On the floor, in the way' }, { id: 'flat', name: 'Flat on the floor' }, { id: 'wall', name: 'On a wall' }]} onChange={(v) => eff((x) => { if (v === 'stands') delete x.on; else x.on = v as 'flat' })} />}
+        {e.kind === 'decor' && <NumberField label="Squares across" value={e.wide ?? 1} min={1} max={8} onChange={(v) => eff((x) => { x.wide = v }, 'wide')} />}
+        {e.kind === 'decor' && <NumberField label="Squares deep" value={e.deep ?? 1} min={1} max={8} onChange={(v) => eff((x) => { x.deep = v }, 'deep')} />}
         {e.kind === 'teach' && <Field label="Move">{(id) => <Picker id={id} label="Move" value={e.move} choices={() => moveChoices(p)} onChange={(v) => eff((x) => { x.move = v })} />}</Field>}
         {e.kind === 'train' && <SelectField label="Stat" value={e.stat} options={STATS.map((k) => ({ id: k, name: STAT_NAMES[k] }))} onChange={(v) => eff((x) => { x.stat = v })} />}
         {e.kind === 'tera' && <SelectField label="New type" value={e.type} options={typesOf(p)} onChange={(v) => eff((x) => { x.type = v })} />}

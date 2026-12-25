@@ -38,6 +38,8 @@ export interface MapTools {
   /** The library's id for a song, or ''. */
   song(symbol: string): string
   tick: (done: number) => Promise<void>
+  /** Hands over the tiles that furniture is made of. */
+  furnish?(a: Half, b: Half): void
   /** Badges on their own, by number. */
   badge?(n: number, kanto: boolean): Promise<string>
 }
@@ -206,6 +208,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     return out
   }
 
+  if (t.furnish) { const [a, b] = [await half('gTileset_SecretBase', false), await half('gTileset_SecretBaseRedCave', false)]; if (a && b) t.furnish(a, b) }
   const sheets = new TileSheets(behaviours)
   const pairs = new Map<string, Pair | null>()
   const pair = async (l: any): Promise<Pair | null> => {

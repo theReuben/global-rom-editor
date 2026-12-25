@@ -136,6 +136,19 @@ describe('berries and rooms', () => {
   })
 })
 
+describe('bigger furniture', () => {
+  const start2 = () => start(world((p) => {
+    p.items.mat = { ...p.items.lamp, id: 'mat', name: 'Mat', effect: { kind: 'decor', sprite: 'hero', on: 'flat', wide: 3 } }
+    p.items.desk = { ...p.items.lamp, id: 'desk', name: 'Desk', effect: { kind: 'decor', sprite: 'hero', wide: 2, deep: 2 } }
+  }))
+  it('fills all its squares, and flat things can be walked on', async () => {
+    const { world: w } = await start2(), at = (item: string, x: number, y: number) => w.furniture({ item, x, y })[0]
+    w.entities.push(at('desk', 3, 3), at('mat', 1, 1))
+    expect([[3, 3], [4, 3], [3, 2], [4, 2]].map(([x, y]) => w.entityAt(x, y)?.obj?.name)).toEqual(['Desk', 'Desk', 'Desk', 'Desk'])
+    expect([w.entityAt(5, 3), w.entityAt(3, 1), w.entityAt(1, 1)]).toEqual([null, null, null])
+  })
+})
+
 describe('people who help with moves', () => {
   it('forgotten moves come back, for a price', async () => {
     const { s } = await start(world())

@@ -44,7 +44,7 @@ export class RomLines implements Lines {
     this.sizes = f.commands.map((c) => { const [name, ...a] = c.split(' '); return name ? { name, args: a[0] === '?' ? [] : a.map(Number) } : null })
   }
   private to = (v: number) => (v >= 0x08000000 && v < 0x08000000 + this.b.length ? v - 0x08000000 : null)
-  private label = (kind: 'S' | 'T' | 'M' | 'I' | 'B', v: number): string => {
+  private label = (kind: 'S' | 'T' | 'M' | 'I' | 'D' | 'B', v: number): string => {
     const p = this.to(v)
     return p === null ? 'NULL' : `${kind}_${hex(p)}${kind === 'S' && this.nurse.has(p) ? '_PkmnCenterNurse' : kind === 'S' && this.jobs.has(p) ? `_EventScript_${this.jobs.get(p)}` : ''}`
   }
@@ -146,10 +146,10 @@ export class RomLines implements Lines {
   }
 
   find(label: string): [string[], number] | undefined {
-    const m = /^([SMI])_([0-9A-F]+)/.exec(label)
+    const m = /^([SMID])_([0-9A-F]+)/.exec(label)
     if (!m) return this.seen.get(label)
     let at = this.seen.get(label)
-    if (!at) { const o = parseInt(m[2], 16); at = [m[1] === 'S' ? this.write(o) : m[1] === 'M' ? this.steps(o) : this.shelf(o), 0]; this.seen.set(label, at) }
+    if (!at) { const o = parseInt(m[2], 16); at = [m[1] === 'S' ? this.write(o) : m[1] === 'M' ? this.steps(o) : this.shelf(o, m[1] === 'D' ? 'DECOR' : 'ITEM'), 0]; this.seen.set(label, at) }
     return at
   }
   /** Lines under a name of our own, such as what a map does by itself. */
@@ -177,9 +177,9 @@ export class RomLines implements Lines {
     for (let o = at; o < at + 200 && this.b[o] !== 0xfe; o++) out.push(this.f.steps[this.b[o]] || 'step')
     return [...out, 'step_end']
   }
-  private shelf(at: number): string[] {
+  private shelf(at: number, what = 'ITEM'): string[] {
     const out: string[] = []
-    for (let o = at; o < at + 100 && u16(this.b, o); o += 2) out.push(`.2byte ITEM_N${u16(this.b, o)}`)
+    for (let o = at; o < at + 100 && u16(this.b, o); o += 2) out.push(`.2byte ${what}_N${u16(this.b, o)}`)
     return [...out, '']
   }
   /** Two opponents at once: code picks them up from two lone lines near the script that asks for it. */
@@ -227,7 +227,7 @@ export class RomLines implements Lines {
           const k = a[0]
           if (k === 0 || k === 1) out.push(`${k ? 'finditem' : 'giveitem'} VAR_0x8000, VAR_0x8001`)
           else if (BOXES[k]) out.push(`msgbox ${label('T', loaded)}, ${BOXES[k]}`)
-          else if (k === 7) out.push('givedecoration DECOR_NONE')
+          else if (k === 7) out.push('givedecoration VAR_0x8000')
           else if (loaded) { out.push(`message ${label('T', loaded)}`); loaded = 0 }
           if (c.name === 'gotostd') { out.push('end'); return out }
           break
@@ -252,7 +252,7 @@ export class RomLines implements Lines {
         case 'fadescreen': case 'fadescreenspeed': case 'fadescreenswapbuffers': put(FADES[a[0]] ?? a[0]); break
         case 'setweather': put(weather(a[0])); break
         case 'pokemart': put(label('I', a[0])); break
-        case 'pokemartdecoration': case 'pokemartdecoration2': put('NULL'); break
+        case 'pokemartdecoration': case 'pokemartdecoration2': put(label('D', a[0])); break
         case 'bufferstring': put(a[0], label('T', a[1])); break
         case 'trainerbattle': {
           if (c.kind === undefined) {

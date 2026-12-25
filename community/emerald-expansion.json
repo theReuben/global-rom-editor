@@ -4,12 +4,12 @@
     "version": "1.18.0",
     "commit": "d3a888226782d146d30bc1749064e7447d63657b",
     "sha256": "606acab12ac61985a0eedaefb164d2f1266ea5d8a80e7371b481e0c67dcec7c2",
-    "content": "1f2ba031d83373164a5405ba2145287c071a95346b291c4ed16f0ab36133bd15",
+    "content": "1145d08f9e3c23287008fb53997421e7b005bcdc6113e40c2cde0488e6f5f9f5",
     "size": 80605219,
     "approved": "2026-12-25",
     "counts": {
       "pokemon": 1571,
-      "characters": 410,
+      "characters": 483,
       "trainers": 1793,
       "maps": 929
     }
@@ -18,12 +18,12 @@
     "version": "1.17.3",
     "commit": "8ced0bba733ae33bc2769afd3181a4a071dc78cd",
     "sha256": "4746bacd9642e23f8e21bc3fa62d458c43b180e0c044210e64d3673fd58cca19",
-    "content": "4375317099cb86660c2adab174cb7224994b40a97318ddb54f983f020d236ef1",
+    "content": "02d5c22ac7289d8ca55815cb77bfdf25dcc9cc0c85e46c74d34aa0505bb9d3aa",
     "size": 59948761,
     "approved": "2026-12-25",
     "counts": {
       "pokemon": 1571,
-      "characters": 410,
+      "characters": 483,
       "trainers": 1793,
       "maps": 929
     }

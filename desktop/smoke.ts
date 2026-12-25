@@ -35,7 +35,8 @@ async function play(this: void, step: 'first' | 'again') {
   await run('win a wild battle', () => g.wild(species[species.length - 1], 3))
   log.exp = g.s.party[0].exp
   log.fought = g.s.party[0].hp > 0
-  const t = Object.values(g.p.trainers as Record<string, any>).find((t) => t.party.length)
+  // The easiest one, so that this tests the battle and not the team.
+  const sum = (t: any) => t.party.reduce((n: number, m: any) => n + m.level, 0), t = Object.values(g.p.trainers as Record<string, any>).filter((t) => t.party.length).sort((a, b) => sum(a) - sum(b))[0]
   if (t) { await run('beat a trainer', () => g.trainerBattle(t.id)); log.trainer = g.s.beaten[t.id] === true }
   const ball = Object.values(g.p.items as Record<string, any>).find((i) => i.effect.kind === 'ball')
   if (ball) {

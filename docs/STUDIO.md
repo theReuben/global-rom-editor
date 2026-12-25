@@ -143,6 +143,9 @@ before the map is seen.
   fan club visitors, reporters, the phrases people pick from a list, size
   records. Contests, coin games, Secret Bases and link play use the studio's
   own versions (`engine/attractions.ts`, `engine/friends.ts`).
+- **Furniture:** dolls use their sprites; everything else is drawn from the top
+  layer of the Secret Base tiles (`furniturePic`). It can stand, lie flat or hang
+  on a wall, and fill several squares. `rom-decor.ts` finds the list in a ROM.
 - `Story.rare` writes out the code behind one-off scenes as ordinary steps:
   tides, the tower and island that come and go, the lottery, the bike race, and
   the caves that open in strange weather. Mirage Island shows up 1 day in 24;

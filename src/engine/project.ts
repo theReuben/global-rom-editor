@@ -625,7 +625,8 @@ export type ItemEffect =
   /** Held in battle; behaves like this built-in item. */
   | { kind: 'held'; as: string }
   /** Furniture for rooms that can be decorated. */
-  | { kind: 'decor'; sprite: string }
+  /** `on`: things stand on the floor unless they lie flat on it or hang on a wall. Bigger things take up more squares, counted from the one at the bottom in the middle. */
+  | { kind: 'decor'; sprite: string; on?: 'flat' | 'wall'; wide?: number; deep?: number }
 
 export interface Item {
   id: string

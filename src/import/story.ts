@@ -83,6 +83,8 @@ const SPECIAL_QUIET = /^(QuestLog_\w+|HelpSystem_\w+|GetElevatorFloor|DrawElevat
 const id = (name: string) => `ex-${name.toLowerCase().replace(/^(flag|var)_/, '').replace(/_/g, '-')}`
 /** "FLAG_RESCUED_BIRCH" reads as "Rescued birch". */
 const plain = (name: string) => { const s = name.replace(/^(FLAG|VAR)_/, '').replace(/_/g, ' ').toLowerCase(); return s[0].toUpperCase() + s.slice(1) }
+/** ROMs only have furniture's number, and items are numbered too. */
+const furnishing = (x: string) => (/^\d+$/.test(x) ? `DECOR_N${x}` : x)
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
@@ -329,7 +331,7 @@ export class Story {
           const k = op === 'giveitem_msg' ? 1 : 0, it = this.raw(env, a[k]), one = env.get(a[k])
           if (one && 'any' in one) push({ t: 'giveItem', item: one.any[0], qty: 1, any: one.any })
           else if (one && 'prize' in one) push(...one.items.map((x, i): Block => ({ t: 'if', cond: { kind: 'var', id: one.prize, op: '=', value: i + 1 }, then: [{ t: 'giveItem', item: x, qty: 1 }], else: [] })))
-          else if (this.isItem(it) && it !== 'ITEM_NONE') push({ t: 'giveItem', item: this.t.item(it), qty: this.num(env, a[k + 1] ?? '1') || 1 })
+          else if (this.isItem(it) && it !== 'ITEM_NONE') { const item = this.t.item(it); if (item) push({ t: 'giveItem', item, qty: this.num(env, a[k + 1] ?? '1') || 1 }) }
           else this.t.left('presents chosen by code')
           set(RESULT, { c: '1' })
           continue
@@ -472,10 +474,10 @@ export class Story {
           else this.t.left('furniture without a sprite')
           continue
         }
-        case 'givedecoration': case 'adddecoration': { const it = this.t.item(this.raw(env, a[0])); if (it) push({ t: 'giveItem', item: it, qty: 1 }); set(RESULT, { c: '1' }); continue }
+        case 'givedecoration': case 'adddecoration': { const it = this.t.item(furnishing(this.raw(env, a[0]))); if (it) push({ t: 'giveItem', item: it, qty: 1 }); set(RESULT, { c: '1' }); continue }
         case 'getplayerxy': for (const [k, kind] of [[a[0], 'x'], [a[1], 'y']] as const) { set(k, { amount: { kind, id: '' } }); if (this.kept(k)) { push({ t: 'var', id: this.number(k), op: 'set', value: 0, of: kind }); env.delete(k) } } continue
         case 'warphole': case 'trywondercardscript': case 'getpokenewsactive': case 'getdaycaregfx': continue
-        case 'bufferdecorationname': set(/^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(a[0]) + 1}`, { c: this.raw(env, a[1]).replace(/^DECOR_/, '').split('_').map((x) => x.slice(0, 1) + x.slice(1).toLowerCase()).join(' ') }); continue
+        case 'bufferdecorationname': set(/^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(a[0]) + 1}`, { c: this.t.called?.(op, this.raw(env, a[1])) || this.raw(env, a[1]).replace(/^DECOR_/, '').split('_').map((x) => x.slice(0, 1) + x.slice(1).toLowerCase()).join(' ') }); continue
         case 'msgreceiveditem': case 'addgivedecoration': set(RESULT, { c: '1' }); continue
       }
       if (/^warp/.test(op) && op !== 'warphole') {

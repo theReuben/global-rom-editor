@@ -68,6 +68,30 @@ export interface Look { slot: number; ground: number; over: number; kind: TileKi
 /** Two halves used together, as every map does. */
 export interface Pair { ids: string[]; look: (n: number) => Look | null }
 
+/**
+ * Furniture made of map tiles, as a picture of its own. The top layer is the
+ * furniture and the bottom one is the floor, as the game's own preview has it.
+ * An even width gets an empty column, so its left middle square stays put.
+ */
+export function furniturePic(a: Half, b: Half, list: number[], w: number, h: number, wide = false): Uint8Array | null {
+  const N = wide ? 640 : 512, P = wide ? 7 : 6, pad = w % 2 ? 0 : 16, W = w * 16 + pad, px = new Uint8Array(W * h * 16), colours: number[][] = [[0, 0, 0]]
+  for (let p = 0; p < 13; p++) for (let c = 1; c < 16; c++) colours.push((p < P ? a : b).pals[p]?.[c] ?? [0, 0, 0])
+  for (let i = 0; i < w * h; i++) for (let q = 0; q < 4; q++) {
+    const v = b.meta[list[i] * 8 + 4 + q]
+    if (v === undefined) return null
+    const n = v & 0x3ff, pal = v >> 12, from = n < N ? a.tiles : b.tiles, at = (n < N ? n : n - N) * 64
+    for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+      const c = from[at + (v & 0x800 ? 7 - y : y) * 8 + (v & 0x400 ? 7 - x : x)] ?? 0
+      if (c && pal < 13) px[(Math.floor(i / w) * 16 + (q >> 1) * 8 + y) * W + pad + (i % w) * 16 + (q & 1) * 8 + x] = 1 + pal * 15 + c - 1
+    }
+  }
+  return px.some((v) => v) ? writePng(W, h * 16, px, colours) : null
+}
+/** Squares across and down for each shape, and what furniture of each sort does. */
+export const SHAPES = [[1, 1], [2, 1], [3, 1], [4, 2], [2, 2], [1, 2], [1, 3], [2, 4], [3, 3], [3, 2]]
+/** What a piece of furniture does, by the original's rule for where it goes: solid, walked on, only its foot is solid, on a wall. */
+export const standing = (rule: number, w: number, h: number) => ({ ...(rule === 1 ? { on: 'flat' as const } : rule === 3 ? { on: 'wall' as const } : {}), ...(w > 1 ? { wide: w } : {}), ...(h > 1 && rule !== 2 ? { deep: h } : {}) })
+
 export class TileSheets {
   private sheets = new Map<string, { sheet: Sheet; name: string; looks: Map<number, Look>; votes: Map<number, number>; kinds: Map<number, TileKind> }>()
   constructor(private readonly behaviours: Map<number, string>) {}

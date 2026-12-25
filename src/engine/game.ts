@@ -782,7 +782,17 @@ export class Game {
         if (!Object.keys(s.bag).some((id) => p.items[id]?.effect.kind === 'decor')) { await ui.say('You have nothing to decorate with.'); continue }
         if (list().length >= 40) { await ui.say('This room is full.'); continue }
         const id = await ui.bag((x) => x.effect.kind === 'decor')
-        const to = id && (await spot('Where should it go?', (x, y) => { const k = kindAt(p, world.map, x, y); return (k === 'floor' || k === 'cave') && !world.entityAt(x, y) && !world.objectAt(x, y, 'door') && !(world.player.x === x && world.player.y === y) }))
+        const free = (x: number, y: number, on?: string) => {
+          if (x < 0 || y < 0 || x >= world.map.w || y >= world.map.h) return false
+          const k = kindAt(p, world.map, x, y), wall = k === 'wall'
+          return (on === 'wall' ? wall : k === 'floor' || k === 'cave') && !world.objectAt(x, y, 'door') && (on === 'flat' || (!world.entityAt(x, y) && !(world.player.x === x && world.player.y === y)))
+        }
+        const to = id && (await spot('Where should it go?', (x, y) => {
+          const [e] = world.furniture({ item: id, x, y }), f = p.items[id].effect, on = f.kind === 'decor' ? f.on : undefined
+          if (!e?.size || list().some((d) => d.x === x && d.y === y)) return false
+          for (let a = x - e.size.wide; a <= x + e.size.wide; a++) for (let b = y - e.size.deep + 1; b <= y; b++) if (World.covers(e, a, b) && !free(a, b, on)) return false
+          return true
+        }))
         if (!id || !to) continue
         const d = { item: id, ...to }
         list().push(d); addItem(s, id, -1)
@@ -790,9 +800,10 @@ export class Game {
         this.sound.play('item')
       } else if (i === 1) {
         if (!list().length) { await ui.say('Nothing here can be picked up.'); continue }
-        const at = await spot('What should go back in the bag?', (x, y) => list().some((d) => d.x === x && d.y === y))
+        const hit = (x: number, y: number) => list().map((d, i) => ({ i, e: world.furniture(d)[0] })).filter(({ e }) => e && World.covers(e, x, y)).sort((a, b) => Number(a.e.size?.flat) - Number(b.e.size?.flat))[0]?.i ?? -1
+        const at = await spot('What should go back in the bag?', (x, y) => hit(x, y) >= 0)
         if (!at) continue
-        const k = list().findIndex((d) => d.x === at.x && d.y === at.y), [d] = list().splice(k, 1)
+        const k = hit(at.x, at.y), [d] = list().splice(k, 1)
         addItem(s, d.item, 1)
         const n = world.entities.findIndex((e) => e.id === `decor ${d.x} ${d.y}`)
         if (n >= 0) world.entities.splice(n, 1)
@@ -1378,7 +1389,7 @@ export class Game {
     // Out of sight on the water, and until the first step after a door.
     if (pal && !me.hidden && !world.wet(me) && !world.wet(pal) && !this.lift && (pal.x !== me.x || pal.y !== me.y)) people.push({ e: pal, q: parts[0] })
     if (!me.hidden) people.push({ e: me, q: parts[0] })
-    const footY = ({ e, q }: (typeof people)[0]) => (e.y + q.dy) * TILE + this.shift(e)[1]
+    const footY = ({ e, q }: (typeof people)[0]) => (e.size?.flat ? -1e6 : 0) + (e.y + q.dy) * TILE + this.shift(e)[1]
     people.sort((a, b) => footY(a) - footY(b))
     const draw = (high: boolean) => { for (const { e, q } of people) {
       if (e.high !== high) continue
@@ -1507,7 +1518,7 @@ export class Game {
       lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
     }
-    else if (this.p.look?.style && s && img && !isWater(kindAt(this.p, map, e.x, e.y, e.high))) shade(c, x + TILE / 2, y + TILE - 2, Math.min(9, Math.round(s.frameW * 0.36)), 2)
+    else if (this.p.look?.style && s && img && !e.size && !isWater(kindAt(this.p, map, e.x, e.y, e.high))) shade(c, x + TILE / 2, y + TILE - 2, Math.min(9, Math.round(s.frameW * 0.36)), 2)
     if (!o && !pal) lift += Math.round(this.lift)
     const afloat = !o && !pal && isWater(kindAt(this.p, map, e.x, e.y, e.high))
     if (afloat) {

@@ -21,6 +21,8 @@ export interface Entity {
   high: boolean
   /** An event brought them here, whatever their conditions say. */
   shown?: boolean
+  /** Furniture: how many squares it fills, or that it's flat and can be walked on. */
+  size?: { wide: number; deep: number; flat: boolean }
   /** The map whose list they come from; an event can carry them over an edge. */
   from?: string
 }
@@ -119,7 +121,13 @@ export class World {
   /** Something the player put down, as a thing on the map. */
   furniture(d: { item: string; x: number; y: number }): Entity[] {
     const f = this.p.items[d.item]?.effect
-    return f?.kind === 'decor' ? [entity(`decor ${d.x} ${d.y}`, d.x, d.y, 'down', { kind: 'character', id: `decor ${d.x} ${d.y}`, name: this.p.items[d.item].name, x: d.x, y: d.y, sprite: f.sprite, dir: 'down', movement: 'still', script: [] })] : []
+    return f?.kind === 'decor' ? [{ ...entity(`decor ${d.x} ${d.y}`, d.x, d.y, 'down', { kind: 'character', id: `decor ${d.x} ${d.y}`, name: this.p.items[d.item].name, x: d.x, y: d.y, sprite: f.sprite, dir: 'down', movement: 'still', script: [] }), size: { wide: f.wide ?? 1, deep: f.deep ?? 1, flat: f.on === 'flat' } }] : []
+  }
+  /** Whether a thing covers this square; an even width reaches one further to the right. */
+  static covers(e: { x: number; y: number; size?: Entity['size'] }, x: number, y: number): boolean {
+    if (!e.size) return e.x === x && e.y === y
+    const left = e.x - Math.floor((e.size.wide - 1) / 2)
+    return x >= left && x < left + e.size.wide && y <= e.y && y > e.y - e.size.deep
   }
   enter(id: string, fresh = false) {
     const anew = this.map.id !== id || fresh || !this.cache.size
@@ -162,7 +170,7 @@ export class World {
   /** `high` matters only on a bridge, where one can be above and another below. */
   entityAt(x: number, y: number, high = false): Entity | null {
     const two = bridgeAt(this.map, x, y)
-    return this.entities.find((e) => e.x === x && e.y === y && (!two || e.high === high) && this.present(e) && !(e.obj?.kind === 'item' && e.obj.hidden)) ?? null
+    return this.entities.find((e) => World.covers(e, x, y) && !e.size?.flat && (!two || e.high === high) && this.present(e) && !(e.obj?.kind === 'item' && e.obj.hidden)) ?? null
   }
   /** Signs, doors, triggers and hidden items, which aren't drawn or solid. */
   objectAt(x: number, y: number, kind: MapObject['kind'], when: TriggerObject['when'] = 'step'): MapObject | null {

@@ -12,6 +12,7 @@ import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readFrontier } from './frontier'
 import { readMaps } from './maps'
 import { readArt } from './screens'
+import { furniturePic, standing, type Half } from './tiles'
 import { NATURES } from '../engine/battle/formulas'
 import { sourceCries } from './cries'
 import { sourceMusic } from './music'
@@ -22,7 +23,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|lilycove_lady|decoration\/header)\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|pokenav_match_call_data|field_control_avatar|frontier_util|battle_tower|battle_tent|trainer_hill|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop|pokemon_size_record|easy_chat|tv)\.h|src\/data\/(battle_frontier\/battle_frontier_(trainers|trainer_mons|mons)\.h|pokemon\/trainer_class_lookups\.h|pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|lilycove_lady|decoration\/(header|tiles))\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|pokenav_match_call_data|field_control_avatar|frontier_util|battle_tower|battle_tent|trainer_hill|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop|pokemon_size_record|easy_chat|tv)\.h|src\/data\/(battle_frontier\/battle_frontier_(trainers|trainer_mons|mons)\.h|pokemon\/trainer_class_lookups\.h|pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -454,16 +455,34 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     files.set(to, writePng(16, 16, out, c.pal))
     return to
   }
-  /* Furniture that is a sprite can be put down anywhere; the rest is made of map tiles. */
+  /* Furniture: dolls have sprites, and the rest is made of map tiles. */
   const furnish = new Map([...clean(await read('src/data/decoration/header.h')).matchAll(/\[(DECOR_\w+)\]\s*=\s*\{([\s\S]*?)\n {4}\}/g)].map((m) => [m[1], m[2]])), decor: Record<string, Item> = {}
+  const made = new Map([...clean(await read('src/data/decoration/tiles.h')).matchAll(/DecorGfx_(\w+)\[\]\s*=\s*\{([^}]*)\}/g)].map((m) => [m[1], m[2]]))
+  const labels = new Map([...(await read('include/constants/metatile_labels.h')).matchAll(/^#define\s+METATILE_SecretBase_(\w+)\s+(0x[\dA-Fa-f]+|\d+)/gm)].map((m) => [m[1], Number(m[2]) - 512]))
+  const RULES = ['SOLID_FLOOR', 'PASS_FLOOR', 'BEHIND_FLOOR', 'NA_WALL']
+  let base: [Half, Half] | null = null
   const furniture = (c: string): string => {
-    const f = furnish.get(c), who = characters[cast.get(`OBJ_EVENT_GFX_${c.replace('DECOR_', '')}`) ?? ''], id = toID(c.replace('DECOR_', ''))
-    if (!f || !who || !/DECORPERM_SPRITE/.test(f)) return ''
-    decor[id] ??= { id, name: title(/name\s*=\s*_\("([^"]*)"\)/.exec(f)?.[1].toLowerCase().replace(/é/g, 'é') ?? id), desc: [...(/COMPOUND_STRING\(([\s\S]*?)\)/.exec(f)?.[1] ?? '').matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('').replace(/\\n/g, ' '), pocket: 'items', price: Number(/price\s*=\s*(\d+)/.exec(f)?.[1] ?? 0), icon: who.image, effect: { kind: 'decor', sprite: who.id } }
+    const f = furnish.get(c), id = toID(c.replace('DECOR_', '')), from = made.get(/\.tiles\s*=\s*DecorGfx_(\w+)/.exec(f ?? '')?.[1] ?? '') ?? ''
+    if (decor[id]) return id
+    if (!f || c === 'DECOR_NONE') return ''
+    const label = title(/name\s*=\s*_\("([^"]*)"\)/.exec(f)?.[1].toLowerCase().replace(/é/g, 'é') ?? id), rule = RULES.indexOf(/DECORPERM_(\w+)/.exec(f)?.[1] ?? '')
+    let who = characters[cast.get(/OBJ_EVENT_GFX_\w+/.exec(from)?.[0] ?? '') ?? ''], how = {}
+    if (!who && rule >= 0 && base) {
+      const [w, h] = /DECORSHAPE_(\d)x(\d)/.exec(f)?.slice(1).map(Number) ?? [1, 1], list = [...from.matchAll(/DECOR_TILE\((\w+)\)/g)].map((m) => labels.get(m[1]) ?? -1)
+      const pic = list.length === w * h && list.every((n) => n >= 0) ? furniturePic(base[0], base[1], list, w, h) : null
+      if (pic) {
+        const image = `expansion/furniture/${id}.png`
+        files.set(image, pic)
+        who = characters[`ex-decor-${id}`] = { id: `ex-decor-${id}`, name: label, image, frameW: w * 16 + (w % 2 ? 0 : 16), frameH: h * 16, layout: 'still', group: 'Furniture' }
+        how = standing(rule, w, h)
+      }
+    }
+    if (!who) { note('Furniture that couldn’t be drawn', label); return '' }
+    decor[id] = { id, name: label, desc: [...(/COMPOUND_STRING\(([\s\S]*?)\)/.exec(f)?.[1] ?? '').matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('').replace(/\\n/g, ' '), pocket: 'items', price: Number(/price\s*=\s*(\d+)/.exec(f)?.[1] ?? 0), icon: who.image, effect: { kind: 'decor', sprite: who.id, ...how } }
     return id
   }
   const { maps, tilesets, switches, story } = await readMaps({
-    badge,
+    badge, furnish: (a, b) => { base = [a, b] },
     scene: (c) => byMap[c],
     cpp, have, files, bytes, read, note, trainers, song: (s) => heard.id(s === 'MUS_ROUTE118' ? 'MUS_ROUTE119' : s), species: speciesId,
     tree: (berry) => (characters[`ex-berry${toID(berry)}`] ? `ex-berry${toID(berry)}` : ''),

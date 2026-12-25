@@ -18,6 +18,7 @@ import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
+import { findDecor } from './rom-decor'
 import { readRomArt } from './rom-screens'
 import { NUMBERS, ownLady } from './extras'
 import { layFrontier, KINDS, type Head, type Kind } from './frontier'
@@ -33,7 +34,7 @@ import { NATURES } from '../engine/battle/formulas'
 import { CLEARING, GATE_MAPS, OLDER, PUZZLES, TRIPS } from './rom-puzzles'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
 import { romMoves } from './tile-anims'
-import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
+import { BACK, exitOf, furniturePic, opens, standing, TileSheets, type Half, type Pair } from './tiles'
 
 const toID = (s: string) => s.toLowerCase().replace(/♀/g, 'f').replace(/♂/g, 'm').normalize('NFD').replace(/[^a-z0-9]/g, '')
 /** SHOUTED names, as people write them. */
@@ -594,7 +595,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         values, ferry: findFerry(bytes, (g, n, x, y) => { const r = places.get(`${g}.${n}`); return !!r && x < r.w && y < r.h }), menus: new Map([...findMenus(bytes), ...longer]), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
         trainer: (c) => c === 'TRAINER_PARTNER' ? partner() : (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
         label: (l, map) => { if (!titles.has(l)) { const n = (many.get(map) ?? 0) + 1; many.set(map, n); titles.set(l, `${map || 'Scene'}: scene ${n}`) } return titles.get(l)! },
-        called: (op, n) => { const v = Number(n); return op === 'bufferstdstring' ? (frlg ? (given.medals[v - 15] ?? '') : '') : /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
+        called: (op, n) => { const v = Number(n); return op === 'bufferstdstring' ? (frlg ? (given.medals[v - 15] ?? '') : '') : /decoration/.test(op) ? (items[furniture(n)]?.name ?? '') : /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
         helper: (l) => {
           if (!helped.has(l)) { const m = /^S_([0-9A-F]+)/.exec(l), uses = m ? new Set([...lines.all(parseInt(m[1], 16))].flatMap((c) => (c.name === 'startcontest' || c.name === 'choosecontestmon' ? ['StartContest'] : c.name === 'special' ? [F.specials[c.args[0]]] : c.name === 'specialvar' ? [F.specials[c.args[1]]] : []))) : new Set<string>(); helped.set(l, jobs.find(([re]) => [...uses].some((u) => re.test(u ?? '')))?.[1]() ?? null) }
           return structuredClone(helped.get(l) ?? null)
@@ -611,11 +612,32 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         start: starting && boy && girl ? starting : null,
       }
       if (!given.menus.size) note('Not found in this ROM', 'the menus people offer')
+      /* Dolls have sprites; the rest is made of the tiles that every hideout shares. */
+      const store = findDecor(bytes), hideout = [...places.values()].find((r) => r.grid.some((v) => r.p.look(v & 0x3ff)?.does === 'SECRET_BASE_PC')), known = new Map<number, string>()
+      if (!store.length && !frlg) note('Not found in this ROM', 'furniture')
+      const furniture = (c: string): string => {
+        const n = num(c), d = store[n]
+        if (!n || !d) return ''
+        if (known.has(n)) return known.get(n)!
+        const label = calm(d.name), key = items[toID(d.name)] ? `${toID(d.name)}decor` : toID(d.name)
+        let who = d.rule === 4 ? characters[cast.get(d.tiles[0]) ?? ''] : undefined, how = {}
+        const a = hideout && half(hideout.one, hideout.split, false), b = hideout && half(hideout.two, hideout.split, true), pic = !who && d.rule < 4 && a && b ? furniturePic(a, b, d.tiles, d.w, d.h, hideout.split) : null
+        if (pic) {
+          const image = `rom/furniture/${n}.png`, id = `${P}-decor${n}`
+          files.set(image, pic)
+          who = characters[id] = { id, name: label, image, frameW: d.w * 16 + (d.w % 2 ? 0 : 16), frameH: d.h * 16, layout: 'still', group: 'Furniture' }
+          how = standing(d.rule, d.w, d.h)
+        }
+        known.set(n, who ? key : '')
+        if (!who) { note('Furniture that couldn’t be drawn', label); return '' }
+        items[key] = { id: key, name: label, desc: d.desc, pocket: 'items', price: d.price, icon: who.image, effect: { kind: 'decor', sprite: who.id, ...how } }
+        return known.get(n)!
+      }
       const t: MapTools = {
         cpp: new Cpp(), have: new Set(), files, bytes: async () => null, read: async () => '', note, trainers, tree: () => '', tick: async (d) => say('Reading the story', 0.94 + d * 0.02),
         species: (c) => (/\d$/.test(c) && !/^SPECIES_[A-Z]/.test(c) ? (monIds.get(num(c)) ?? '') : ([...monIds.values()].find((k) => toID(species[k]?.name ?? '') === spelled(c)) ?? '')),
         character: (c) => cast.get(/^OBJ_EVENT_GFX_\d+$/.test(c) ? num(c) : F.looks.indexOf(c.replace('OBJ_EVENT_GFX_', ''))) ?? '',
-        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? '' : /^ITEM_(?!N\d+$)[A-Z]/.test(c) ? (items[spelled(c)] ? spelled(c) : '') : itemId(num(c))),
+        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? furniture(c) : /^ITEM_(?!N\d+$)[A-Z]/.test(c) ? (items[spelled(c)] ? spelled(c) : '') : itemId(num(c))),
         song: (c) => heard.id(/^\d+$/.test(c) ? Number(c) : F.songs.indexOf(c)),
       }
       const pack: StoryPack = { objects: {}, events: {}, switches: {}, variables: {}, on: [], badges: [] }

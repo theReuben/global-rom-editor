@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { gen3EncodeText } from '../src/core/text'
 import { pixelsOf } from '../src/import/png'
+import { findDecor } from '../src/import/rom-decor'
+import { furniturePic, standing, type Half } from '../src/import/tiles'
 import { findFonts, findFrames, findScenes, readRomArt } from '../src/import/rom-screens'
 
 /* Invented pictures in the games' shapes. */
@@ -48,5 +50,34 @@ describe('screens in a ROM', () => {
     expect(findFonts(font(false))).toEqual([])
     const { art } = readRomArt(font(), 'rom-x', 'Test', new Map(), () => {})
     expect(art['rom-x-font1'].letters).toMatchObject({ A: [0xbb, 6], i: [0xdd, 3] })
+  })
+})
+
+describe('furniture', () => {
+  const list = (rows: number) => {
+    const b = new Uint8Array(0x8000)
+    b.set([...gen3EncodeText('Nice.')!, 0xff], 0x100); b.set([5, 0, 6, 0], 0x120)
+    for (let i = 0; i < rows; i++) {
+      const o = 0x1000 + i * 32, wall = i === 2
+      b[o] = i; b.set([...gen3EncodeText(`THING ${Math.max(1, i) % 10}`)!, 0xff], o + 1)
+      b.set([wall ? 3 : 0, wall ? 1 : 0, 0, 0xb8, 0x0b], o + 17); b.set(ptr(0x100), o + 24); b.set(ptr(0x120), o + 28)
+    }
+    return b
+  }
+  it('is a list that counts up from nothing', () => {
+    const l = findDecor(list(60))
+    expect(l).toHaveLength(60)
+    expect(l[2]).toEqual({ name: 'THING 2', desc: 'Nice.', price: 3000, rule: 3, w: 2, h: 1, tiles: [5, 6] })
+    expect(findDecor(list(20))).toEqual([])
+  })
+  it('is drawn from the top layer of its tiles, with an even width kept in line', () => {
+    const half: Half = { tiles: new Uint8Array(128).fill(3, 64), meta: Uint16Array.from([1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]), attr: new Uint32Array(2), pals: [[0, 1, 2, 3].map((v) => [v * 8, 0, 0])] }
+    const pic = pixelsOf(furniturePic(half, half, [0, 1], 2, 1)!)!
+    expect([pic.w, pic.h]).toEqual([48, 16])
+    expect([pic.px[0], pic.px[16] > 0, pic.px[24], pic.px[48 * 8 + 16], pic.px[48 * 8 + 40] > 0]).toEqual([0, true, 0, 0, true])
+    expect(furniturePic(half, half, [9], 1, 1)).toBeNull()
+  })
+  it('stands, lies flat or hangs as the original has it', () => {
+    expect([standing(0, 3, 2), standing(1, 3, 3), standing(2, 1, 2), standing(3, 2, 1)]).toEqual([{ wide: 3, deep: 2 }, { on: 'flat', wide: 3, deep: 3 }, {}, { on: 'wall', wide: 2 }])
   })
 })
