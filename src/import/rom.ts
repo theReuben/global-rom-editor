@@ -18,6 +18,7 @@ import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
+import { readRomArt } from './rom-screens'
 import { NUMBERS, ownLady } from './extras'
 import { layFrontier, KINDS, type Head, type Kind } from './frontier'
 import { findCalls, readRomFrontier } from './rom-frontier'
@@ -755,8 +756,10 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
   for (const w of g.warnings) note('The ROM reader said', w)
 
   await say('Finishing', 0.96)
+  const screens = readRomArt(bytes, P, title, files, note)
   const pack: Pack = {
-    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('3')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, ...(story ? { story } : {}), audio: heard.audio, music: heard.music,
+    ...(Object.keys(screens.art).length ? { art: screens.art, look: { scenes: screens.scenes } } : {}),
+    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('4')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, ...(story ? { story } : {}), audio: heard.audio, music: heard.music,
     credits: [{ what: `Pokémon, characters, maps and music from the ROM “${title}”`, who: 'Its original creators' }, { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' }],
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }

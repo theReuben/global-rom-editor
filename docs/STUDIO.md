@@ -314,7 +314,9 @@ and rebuilt before use (`readMon`).
 - A game's first imported map brings the four usual backgrounds with it.
 - Frames replace plain boxes only; coloured boxes, such as HP, stay as they are.
 - Own fonts: TTF, OTF, WOFF, or a sheet 16 letters across. Anything a font
-  lacks falls back to the built-in letters. ROM imports don't bring these yet.
+  lacks falls back to the built-in letters. From a ROM,
+  `rom-screens.ts` finds all three by shape; Ruby and Sapphire keep their font
+  another way, so it isn't brought.
 
 ## Opening scene
 `engine/opening.ts` draws `project.opening`: shots of pictures that go from one

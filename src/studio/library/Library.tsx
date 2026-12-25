@@ -72,7 +72,7 @@ export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id:
   }
   return <Dialog title="Import from a ROM" onClose={() => { if (!busy) onClose() }}>
     <p>Bring in the Pokémon, characters, trainers, items and maps from a Game Boy Advance game or ROM hack you have. Then build on them here, and export your game as an app.</p>
-    <dl className="facts"><dt>Works with</dt><dd>Ruby, Sapphire, Emerald, FireRed, LeafGreen, and many hacks of them</dd><dt>Not included</dt><dd>Story scenes and custom game code</dd><dt>Privacy</dt><dd>The file is read on this computer and never uploaded or changed</dd></dl>
+    <dl className="facts"><dt>Works with</dt><dd>Ruby, Sapphire, Emerald, FireRed, LeafGreen, and many hacks of them</dd><dt>Not included</dt><dd>Custom game code, menus and move animations</dd><dt>Privacy</dt><dd>The file is read on this computer and never uploaded or changed</dd></dl>
     <p className="hint">Use a copy you're allowed to have. Pokémon belongs to Nintendo, Creatures Inc. and GAME FREAK, so think about that before sharing a game made with these.</p>
     {error && <p className="notice bad" role="alert"><Icon name="warn" /><span>{error}</span></p>}
     {busy ? <div role="status" className="progress"><span>{busy.text}</span><progress value={busy.done} max={1} aria-label="Progress" /></div> :
