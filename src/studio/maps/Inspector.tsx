@@ -1,0 +1,153 @@
+import { useState } from 'react'
+import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
+import { freshId, type Block, type CharacterObject, type DoorObject, type Edge, type GameMap, type MapObject } from '../../engine/project'
+import { edit, editMap, go, openMap, useProject } from '../store'
+import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField, toast } from '../ui'
+import { characterChoices, itemChoices, mapChoices, musicChoices, speciesChoices, trainerChoices } from '../lists'
+import { newTrainer } from '../database/defaults'
+import { deleteObject, duplicateObject, updateObject } from './actions'
+import { DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
+import { MapPoint } from './MapPoint'
+import { undo } from '../store'
+
+const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger' }
+
+export function Inspector({ map, object }: { map: GameMap; object: MapObject }) {
+  const p = useProject()
+  const o = object
+  const up = <T extends MapObject>(label: string, fn: (o: T) => void, key = '') => updateObject<T>(map.id, o.id, label, fn, key && `${o.id}:${key}`)
+  const people = map.objects.filter((q) => q.kind === 'character' && q.id !== o.id).map((q) => ({ id: q.id, name: q.name }))
+  const script = (title: string, value: Block[]) => <section><h3>{title}</h3><ScriptEditor script={value} people={people} onChange={(b) => up<CharacterObject>('Edit event', (d) => { d.script = b }, 'script')} /></section>
+  return <div className="inspector" key={`${map.id}:${o.id}`}>
+    <header className="panelhead"><h2>{KIND_NAMES[o.kind]}</h2><IconButton icon="copy" label="Duplicate (Ctrl+D)" onClick={() => duplicateObject(map.id, o.id)} /><IconButton icon="trash" label="Delete (Del)" onClick={() => deleteObject(map.id, o.id)} /></header>
+    <TextField label="Name" required value={o.name} onChange={(v) => up('Rename', (d) => { d.name = v }, 'name')} />
+    {o.kind === 'character' && <>
+      <Field label="Looks like">{(id) => <Picker id={id} label="Looks like" value={o.sprite} choices={() => characterChoices(p)} onChange={(v) => up<CharacterObject>('Change sprite', (d) => { d.sprite = v })} />}</Field>
+      <div className="cols"><SelectField label="Facing" value={o.dir} options={DIR_NAMES} onChange={(v) => up<CharacterObject>('Turn', (d) => { d.dir = v })} />
+        <SelectField label="Movement" value={o.movement} options={[{ id: 'still', name: 'Stands still' }, { id: 'look', name: 'Looks around' }, { id: 'wander', name: 'Wanders' }]} onChange={(v) => up<CharacterObject>('Change movement', (d) => { d.movement = v })} /></div>
+      <section><h3>Battle</h3>
+        <Check label="Is a trainer" hint="Battles when they see the player" checked={!!o.trainer} onChange={(v) => edit(v ? 'Make a trainer' : 'Stop being a trainer', (d) => {
+          const c = d.maps[map.id].objects.find((q) => q.id === o.id) as CharacterObject
+          if (!v) { c.trainer = null; return }
+          // A fresh trainer, so editing it can't change somebody else's team.
+          const t = newTrainer(d, o.name, o.sprite)
+          d.trainers[t.id] = t
+          c.trainer = { id: t.id, sight: 3 }
+        })} />
+        {o.trainer && <><div className="cols"><Field label="Trainer">{(id) => <Picker id={id} label="Trainer" value={o.trainer!.id} choices={() => trainerChoices(p)} onChange={(v) => up<CharacterObject>('Change trainer', (d) => { d.trainer!.id = v })} />}</Field>
+          <NumberField label="Sees this far" value={o.trainer.sight} min={0} max={10} onChange={(v) => up<CharacterObject>('Change sight', (d) => { d.trainer!.sight = v }, 'sight')} /></div>
+          <Button small icon="users" onClick={() => go('trainers', o.trainer!.id)}>Edit team and speech</Button></>}
+      </section>
+      {script(o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
+    </>}
+    {o.kind === 'sign' && script('When examined', o.script)}
+    {o.kind === 'trigger' && <>
+      <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>
+      <Check label="Happens only once" checked={o.once} onChange={(v) => up('Change trigger', (d: any) => { d.once = v })} />
+      {script('When stepped on', o.script)}
+    </>}
+    {o.kind === 'item' && <>
+      <div className="cols"><Field label="Item">{(id) => <Picker id={id} label="Item" value={o.item} choices={() => itemChoices(p)} onChange={(v) => up('Change item', (d: any) => { if (d.name === p.items[d.item]?.name) d.name = p.items[v].name; d.item = v })} />}</Field>
+        <NumberField label="How many" value={o.qty} min={1} max={99} onChange={(v) => up('Change amount', (d: any) => { d.qty = v }, 'qty')} /></div>
+      <Check label="Hidden" hint="Can't be seen, but can be found" checked={!!o.hidden} onChange={(v) => up('Hide item', (d: any) => { d.hidden = v })} />
+    </>}
+    {o.kind === 'door' && <DoorFields map={map} door={o} />}
+    <section><ShowIf value={o.showIf} onChange={(c) => up('Change when it appears', (d) => { d.showIf = c }, 'showif')} /></section>
+  </div>
+}
+
+function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
+  const p = useProject()
+  const [choosing, setChoosing] = useState(false)
+  const [room, setRoom] = useState(false)
+  const dest = door.to && p.maps[door.to.map]
+  const set = (label: string, fn: (d: DoorObject) => void, key = '') => updateObject<DoorObject>(map.id, door.id, label, fn, key)
+  const makeRoom = (kind: string) => {
+    let made = ''
+    edit('Add a room', (d) => {
+      const r = buildInterior(d, kind, INTERIORS.find((i) => i.id === kind)!.name)
+      if (!r) return
+      d.maps[r.map.id] = r.map
+      d.mapOrder.splice(d.mapOrder.indexOf(map.id) + 1, 0, r.map.id)
+      r.map.objects.push({ kind: 'door', id: 'door1', name: 'Exit', ...r.mat, to: { map: map.id, x: door.x, y: door.y, dir: 'down' }, exit: 'down', showIf: null })
+      ;(d.maps[map.id].objects.find((o) => o.id === door.id) as DoorObject).to = { map: r.map.id, ...r.mat, dir: 'up' }
+      made = r.map.id
+    })
+    setRoom(false)
+    if (made) toast('Room added.', { action: { label: 'Open it', run: () => openMap(made) } })
+  }
+  return <>
+    <section><h3>Leads to</h3>
+      {dest ? <div className="dest"><button type="button" className="link" onClick={() => openMap(dest.id)}><Icon name="door" size={16} />{dest.name}</button><small>{door.to!.x}, {door.to!.y}</small></div> : <p className="hint">Nowhere yet.</p>}
+      <div className="row"><Button small onClick={() => setChoosing(true)}>{dest ? 'Change' : 'Choose a place'}</Button>{!dest && p.tilesets.indoors && <Button small icon="plus" onClick={() => setRoom(true)}>New room</Button>}</div>
+    </section>
+    {dest && <SelectField label="Facing on arrival" value={door.to!.dir} options={DIR_NAMES} onChange={(v) => set('Change door', (d) => { d.to!.dir = v })} />}
+    <SelectField label="Used by" value={door.exit ?? ''} options={[{ id: '', name: 'Walking onto it' }, ...DIR_NAMES.map((d) => ({ id: d.id as string, name: `Standing on it and pressing ${d.name.toLowerCase()}` }))]} onChange={(v) => set('Change door', (d) => { d.exit = (v || null) as DoorObject['exit'] })} />
+    {choosing && <MapPoint title={`Where does ${door.name} lead?`} value={door.to ?? { map: map.id, x: 0, y: 0 }} onClose={() => setChoosing(false)} onPick={(to, both) => {
+      edit('Link door', (d) => {
+        const here = d.maps[map.id].objects.find((o) => o.id === door.id) as DoorObject
+        here.to = { ...to, dir: here.to?.dir ?? 'down' }
+        if (!both) return
+        const other = d.maps[to.map]
+        const back = other.objects.find((o): o is DoorObject => o.kind === 'door' && o.x === to.x && o.y === to.y)
+        const way = { map: map.id, x: door.x, y: door.y, dir: 'down' as const }
+        if (back) back.to = way
+        else other.objects.push({ kind: 'door', id: newObjectId(other, 'door'), name: `Way to ${map.name}`, x: to.x, y: to.y, to: way, exit: null, showIf: null })
+      })
+      setChoosing(false)
+    }} />}
+    {room && <Dialog title="Add a room" size="small" onClose={() => setRoom(false)}><div className="cards">{INTERIORS.map((i) => <button key={i.id} type="button" className="card" onClick={() => makeRoom(i.id)}>{i.name}</button>)}</div></Dialog>}
+  </>
+}
+
+const EDGES: { id: Edge; name: string }[] = [{ id: 'north', name: 'North' }, { id: 'south', name: 'South' }, { id: 'west', name: 'West' }, { id: 'east', name: 'East' }]
+
+export function MapSettings({ map }: { map: GameMap }) {
+  const p = useProject()
+  const [size, setSize] = useState<{ w: number; h: number; ax: number; ay: number } | null>(null)
+  const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
+  const total = map.encounters.list.reduce((n, e) => n + e.weight, 0)
+  const remove = () => { if (p.mapOrder.length < 2) return toast('A game needs at least one map.', { tone: 'error' }); const name = map.name; edit(`Delete ${name}`, (d) => removeMap(d, map.id)); openMap(p.mapOrder.find((m) => m !== map.id)!); toast(`${name} deleted.`, { action: { label: 'Undo', run: undo } }) }
+  return <div className="inspector" key={map.id}>
+    <header className="panelhead"><h2>Map settings</h2><IconButton icon="copy" label="Duplicate map" onClick={() => {
+      const id = freshId(p.maps, map.name)
+      edit('Duplicate map', (d) => { d.maps[id] = { ...structuredClone(p.maps[map.id]), id, name: `${map.name} copy`, connections: {} }; d.mapOrder.splice(d.mapOrder.indexOf(map.id) + 1, 0, id) })
+      openMap(id)
+    }} /><IconButton icon="trash" label="Delete map" onClick={remove} /></header>
+    <TextField label="Name" required value={map.name} onChange={(v) => set('Rename map', (m) => { m.name = v }, 'name')} />
+    <div className="row"><span>{map.w} × {map.h} tiles</span><Button small onClick={() => setSize({ w: map.w, h: map.h, ax: 0, ay: 0 })}>Resize…</Button></div>
+    <Field label="Music">{(id) => <Picker id={id} label="Music" value={map.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (m) => { m.music = v })} />}</Field>
+    <SelectField label="Battle background" value={map.backdrop} options={[{ id: 'field', name: 'Field' }, { id: 'cave', name: 'Cave' }, { id: 'indoor', name: 'Indoors' }]} onChange={(v) => set('Change background', (m) => { m.backdrop = v })} />
+    <Check label="Indoors" hint="Hides the name banner and joined maps" checked={map.indoor} onChange={(v) => set('Change indoors', (m) => { m.indoor = v })} />
+    <section><h3>Wild Pokémon</h3>
+      <p className="hint">They appear in tall grass and on cave floors.</p>
+      {map.encounters.list.map((e, i) => <div key={i} className="encounter">
+        <Picker label={`Wild Pokémon ${i + 1}`} value={e.species} choices={() => speciesChoices(p)} onChange={(v) => set('Change wild Pokémon', (m) => { m.encounters.list[i].species = v })} />
+        <div className="row"><span>Lv</span><NumberInput label="Lowest level" value={e.min} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = m.encounters.list[i]; q.min = v; q.max = Math.max(v, q.max) }, 'enc')} /><span>to</span><NumberInput label="Highest level" value={e.max} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = m.encounters.list[i]; q.max = v; q.min = Math.min(v, q.min) }, 'enc')} />
+          <input type="range" aria-label="How common" min={1} max={100} value={e.weight} onChange={(ev) => set('Change how common', (m) => { m.encounters.list[i].weight = Number(ev.target.value) }, 'enc')} /><output>{Math.round((e.weight / total) * 100)}%</output>
+          <IconButton icon="x" label={`Remove ${p.species[e.species]?.name ?? 'Pokémon'}`} onClick={() => set('Remove wild Pokémon', (m) => { m.encounters.list.splice(i, 1) })} /></div>
+      </div>)}
+      <Picker label="Add a wild Pokémon" value="" empty="Add a Pokémon…" choices={() => speciesChoices(p)} onChange={(v) => set('Add wild Pokémon', (m) => { m.encounters.list.push({ species: v, min: 3, max: 5, weight: 30 }) })} />
+      {map.encounters.list.length > 0 && <Field label="How often">{(id) => <input id={id} type="range" min={1} max={40} value={map.encounters.rate} onChange={(e) => set('Change how often', (m) => { m.encounters.rate = Number(e.target.value) }, 'rate')} />}</Field>}
+    </section>
+    <section><h3>Joined maps</h3><p className="hint">Walk off one edge and straight onto the next map.</p>
+      {EDGES.map(({ id: e, name }) => <div key={e} className="row joined"><span>{name}</span>
+        <Picker label={`Map to the ${e}`} value={map.connections[e]?.map ?? ''} none="Nothing" choices={() => mapChoices(p).filter((c) => c.id !== map.id)} onChange={(v) => edit('Join maps', (d) => connect(d, map.id, e, v || null, map.connections[e]?.map === v ? map.connections[e]!.offset : 0))} />
+        {map.connections[e] && <NumberInput label={`Shift of the map to the ${e}`} value={map.connections[e]!.offset} min={-200} max={200} onChange={(v) => edit('Shift joined map', (d) => connect(d, map.id, e, map.connections[e]!.map, v), `shift:${map.id}:${e}`)} />}</div>)}
+    </section>
+    {size && <Dialog title="Resize map" size="small" onClose={() => setSize(null)} actions={<><Button onClick={() => setSize(null)}>Cancel</Button><Button look="primary" onClick={() => {
+      edit('Resize map', (d) => { const m = d.maps[map.id]; const fill = groundFill(m); resizeMap(d, m, size.w, size.h, Math.round(((size.w - map.w) * size.ax) / 2), Math.round(((size.h - map.h) * size.ay) / 2), fill) })
+      setSize(null)
+    }}>Resize</Button></>}>
+      <div className="cols"><NumberField label="Width" value={size.w} min={4} max={200} onChange={(w) => setSize({ ...size, w })} /><NumberField label="Height" value={size.h} min={4} max={200} onChange={(h) => setSize({ ...size, h })} /></div>
+      <fieldset><legend>Keep what's there at the</legend><div className="anchor">{[0, 1, 2].flatMap((y) => [0, 1, 2].map((x) => <button key={`${x}${y}`} type="button" aria-pressed={size.ax === x && size.ay === y} aria-label={`${['top', 'middle', 'bottom'][y]} ${['left', 'centre', 'right'][x]}`} onClick={() => setSize({ ...size, ax: x, ay: y })} />))}</div></fieldset>
+      {(size.w < map.w || size.h < map.h) && <p className="hint">Anything outside the new size is removed. You can undo this.</p>}
+    </Dialog>}
+  </div>
+}
+function groundFill(m: GameMap): number {
+  // The commonest ground tile reads as "more of the same".
+  const n = new Map<number, number>()
+  for (const v of m.layers.ground) n.set(v, (n.get(v) ?? 0) + 1)
+  return [...n].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0
+}
