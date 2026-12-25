@@ -72,7 +72,8 @@ Status: all five are built.
 
 Proposed meaning of "a lot": more than 2% of existing Pokémon (at least 10)
 with any changed base stat, type or ability, or any single base stat moving by
-more than 30.
+more than 30. Maps are watched too: over 2% fewer people, items or presents on
+them also waits for the owner.
 
 ### 5. Safeguards
 - Existing projects never update unless the user agrees.
@@ -132,6 +133,29 @@ in grass and caves.
 - Not carried over: music, bridges you can walk both over and under, water
   currents, moving floors, puzzles, diving, and the rooms for playing over a cable.
 
+A present is given once. `src/import/gifts.ts` wraps it in a story switch, and
+the same script followed again with the game's own flags set gives what the
+person says afterwards.
+
+## Importing from a ROM
+`importRom` in `src/import/rom.ts` turns a `.gba` file into an ordinary pack
+(id `rom-…`), so the library, updates and credits work as they do for
+emerald-expansion. The file never leaves the computer and isn't kept.
+
+- Tables come from the ROM editor's readers in `src/core`, which find them by
+  content. Extra ones (icons, portraits, Pokédex pages) are in `rom-bytes.ts`.
+  What can't be found is left out and named in the pack's notes.
+- `rom-scripts.ts` follows each person's script as the game would the first
+  time you talk to them, and turns it into blocks.
+- `rom-tables.ts` holds names and command sizes for each family of games. It is
+  generated: `python3 scripts/gen-rom-tables.py <pokeemerald> <pokefirered>
+  <pokeruby> <pokeemerald-expansion> > src/import/rom-tables.ts`.
+- Checked by importing ROMs built from the sources and comparing every map,
+  trainer and Pokémon with the sources themselves.
+
+Not imported: music, story scenes, custom code, and names for single buildings
+(a ROM only has the town's name, so rooms are numbered).
+
 ## Evolutions
 `src/engine/evolution.ts` decides. An evolution can need a time of day (the
 computer's clock), a held item, a map, a move, friendship, gender, nature,
@@ -156,5 +180,5 @@ edited like any other. `GameDex` gives the simulator an item per stone. The
 change lasts for one battle and is never written to the save.
 
 ## Later
-Other battle-only forms, Gigantamax and Tera. Importing from a ROM, DS-style
+Other battle-only forms, Gigantamax and Tera. DS-style
 looks, custom window icons on Windows, signed builds.

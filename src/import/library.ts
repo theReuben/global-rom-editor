@@ -1,5 +1,5 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import { walkBlocks, wildLists, type Assets, type Edge, type GameMap, type Project } from '../engine/project'
+import { walkBlocks, wildLists, type Assets, type Block, type Edge, type GameMap, type Project } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
 export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'maps'] as const
@@ -28,6 +28,15 @@ function placed<T>(o: T, pack: Pack, files: PackFiles, used: Map<string, string>
   return walk(o)
 }
 
+/** Items a script sells or gives. */
+const handed = (script: Block[]): string[] => [...walkBlocks(script)].flatMap((b) => (b.t === 'shop' ? b.items : b.t === 'giveItem' ? [b.item] : []))
+/** Names the story switches that maps from a pack rely on. */
+function nameSwitches(p: Project, pack: Pack, maps: Iterable<GameMap>) {
+  const add: Record<string, string> = {}
+  for (const m of maps) for (const o of m.objects) if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'switch' && !p.switches[b.id]) add[b.id] = pack.switches?.[b.id] ?? b.id
+  if (Object.keys(add).length) p.switches = { ...p.switches, ...add }
+}
+
 /** Adds what the picks can't work without: evolutions, team members, their items and moves. */
 export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
   const out = new Map<Kind, Set<string>>(KINDS.map((k) => [k, new Set<string>()]))
@@ -46,6 +55,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       add('characters', `mon-${id}`)
     }
     if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } if (t.music) add('audio', t.music) }
+    if (k === 'items') { const e = pack.items[id].effect; if (e.kind === 'teach') add('moves', e.move) }
     if (k === 'maps') {
       const m = pack.maps![id]
       for (const x of m.tilesets) add('tilesets', x)
@@ -55,7 +65,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
         if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id) }
         // Buildings come with the place they stand in; neighbouring places don't.
         if (o.kind === 'door' && o.to && pack.maps![o.to.map]?.indoor) add('maps', o.to.map)
-        if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'shop') for (const i of b.items) add('items', i)
+        if ('script' in o) for (const i of handed(o.script)) add('items', i)
       }
     }
   }
@@ -110,6 +120,7 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
         if (next !== to[i]) { if (mark(to[i]) === was) use.added[`maps/${i}`] = mark(next); to[i] = next }
       }
       p.mapOrder = [...p.mapOrder, ...fresh]
+      nameSwitches(p, pack, [...fresh].map((i) => to[i]))
     }
     ;(p as any)[k] = to
   }
@@ -157,6 +168,10 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
     t[id] = next
     now[key] = mark(next)
   }
+  // People may sell or give something this game doesn't have yet.
+  const updated = Object.entries(tables.get('maps')!).filter(([id, m]) => now[`maps/${id}`] === mark(m)).map(([, m]) => m as GameMap), wanted = updated.flatMap((m) => m.objects.flatMap((o) => ('script' in o ? handed(o.script) : [])))
+  for (const [k, ids] of withNeeds(pack, { items: wanted })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
+  nameSwitches(p, pack, updated)
   for (const [k, t] of tables) (p as any)[k] = t
   // An evolution may now lead to something this game doesn't have.
   for (const s of Object.values(tables.get('species')!)) for (const e of s.evolutions) if (!tables.get('species')![e.to] && now[`species/${s.id}`]) {

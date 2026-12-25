@@ -4,7 +4,7 @@ import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
 import { GameDex } from '../../src/engine/battle/dex'
 import { createMon } from '../../src/engine/battle/mon'
-import { cellSlot, cellTile, checkProject, LAYERS, STATS, wildLists, type Project } from '../../src/engine/project'
+import { cellSlot, cellTile, checkProject, LAYERS, STATS, walkBlocks, wildLists, type Project } from '../../src/engine/project'
 import { addFromPack, everything } from '../../src/import/library'
 import type { Pack, PackFiles } from '../../src/import/pack'
 import { pngInfo } from '../../src/import/png'
@@ -22,7 +22,7 @@ export const LIMITS = {
   redrawn: 0.05,
 }
 /** Far below any real release; catches an importer that silently read half the data. */
-export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500 }
+export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20 }
 
 /** Pixels of an indexed, non-interlaced PNG as RGBA numbers (0 = see-through). */
 export function pixels(b: Uint8Array): Uint32Array {
@@ -53,9 +53,15 @@ const label = (s: { name: string; form?: string }) => (s.form ? `${s.name} (${s.
 export const counts = (p: Pack) => ({ pokemon: Object.keys(p.species).length, characters: Object.keys(p.characters).filter((c) => !c.startsWith('mon-')).length, trainers: Object.keys(p.trainers).length, maps: Object.keys(p.maps ?? {}).length })
 export const movesUsed = (p: Pack) => new Set([...Object.values(p.species).flatMap((s) => s.learnset.map((l) => l.move)), ...Object.values(p.trainers).flatMap((t) => t.party.flatMap((m) => m.moves))])
 
+/** What stands on the maps: a whole region can go quiet without a single broken reference. */
+export function onMaps(p: Pack) {
+  const all = Object.values(p.maps ?? {}).flatMap((m) => m.objects)
+  return { people: all.filter((o) => o.kind === 'character').length, 'items on maps': all.filter((o) => o.kind === 'item').length, 'presents on maps': all.filter((o) => 'script' in o && [...walkBlocks(o.script)].some((b) => b.t === 'giveItem')).length }
+}
+
 /** Things that must be right in any version. Empty means good. */
 export function faults({ pack, files }: Loaded): string[] {
-  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size }
+  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size, ...onMaps(pack) }
   for (const [k, least] of Object.entries(LEAST)) if (n[k as keyof typeof n] < least) out.push(`Only ${n[k as keyof typeof n]} ${k} were read; at least ${least} were expected.`)
   const bad = new Map<string, string[]>(), say = (kind: string, what: string) => bad.set(kind, [...(bad.get(kind) ?? []), what])
   const look = (path: string | undefined, who: string, what: string, ok: (w: number, h: number) => boolean) => {
@@ -103,6 +109,8 @@ export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: s
     if (gone.length) hold.push(`${gone.length} ${noun} removed: ${list(gone.map((i) => label(a[i])))}`)
     if (added.length) summary.push(`${added.length} ${noun} added: ${list(added.map((i) => label(b[i])))}`)
   }
+  const [a, b] = [onMaps(old.pack), onMaps(now.pack)]
+  for (const k of Object.keys(a) as (keyof typeof a)[]) if (b[k] < a[k] * 0.98) hold.push(`Fewer ${k}: ${a[k]} before, ${b[k]} now`)
   const both = Object.keys(old.pack.species).filter((i) => now.pack.species[i])
   const changed: string[] = [], jumps: string[] = [], lost: string[] = [], redrawn: string[] = []
   for (const i of both) {

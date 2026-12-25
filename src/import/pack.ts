@@ -19,6 +19,8 @@ export interface Pack {
   /** Places, with links to each other that are kept only where both ends are in a game. */
   maps?: Record<string, GameMap>
   audio?: Project['audio']
+  /** Names for the story switches the maps use. */
+  switches?: Record<string, string>
   credits: Credit[]
   /** Things that were skipped or couldn't be matched, in plain words. */
   notes: string[]

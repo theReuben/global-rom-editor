@@ -4,7 +4,7 @@ import { pageUrl, type Approved } from '../../import/approved'
 import { everything, MINE, outdated, table, type Kind, type Update } from '../../import/library'
 import { Button, Dialog, Icon, IconButton, toast } from '../ui'
 import { openMap, useOpen, useStudio } from '../store'
-import { addToProject, applyUpdate, approvedVersion, bringIn, bundledVersion, downloadExpansion, droppedFiles, EXPANSION, keepInLibrary, loadPack, planUpdate, removePack, sourceFrom, useLibrary, type Card, type Loaded } from './store'
+import { addToProject, applyUpdate, approvedVersion, bringIn, bringInRom, bundledVersion, downloadExpansion, droppedFiles, EXPANSION, keepInLibrary, loadPack, planUpdate, removePack, sourceFrom, useLibrary, type Card, type Loaded } from './store'
 
 const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
 const about = (c: Card) => [c.counts.species && `${c.counts.species.toLocaleString()} Pokémon`, c.counts.characters && count(c.counts.characters, 'character'), c.counts.trainers && count(c.counts.trainers, 'trainer'), c.counts.maps && count(c.counts.maps, 'map'), c.id === MINE && c.counts.other && count(c.counts.other, 'other thing')].filter(Boolean).join(', ')
@@ -48,6 +48,36 @@ export function GetExpansion({ onClose, onDone }: { onClose: () => void; onDone?
         <p>{desktop ? 'Already have a copy, or no internet?' : 'Drop the ZIP here'}</p><Button small icon="folder" onClick={() => folder.current!.click()}>Choose a folder</Button><Button small onClick={() => zip.current!.click()}>Choose a ZIP</Button></div>
       <input ref={folder} type="file" hidden aria-label="Folder" onChange={(e) => { const f = [...(e.target.files ?? [])]; take(f) }} /><input ref={zip} type="file" hidden accept=".zip" aria-label="ZIP" onChange={(e) => { const f = [...(e.target.files ?? [])]; take(f) }} />
       <p className="hint"><a href={pageUrl(a)} target="_blank" rel="noreferrer">What's in version {a.version}</a></p></>}
+  </Dialog>
+}
+
+/* --------------------------------------------------- read a ROM */
+
+export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id: string) => void }) {
+  const [busy, setBusy] = useState<{ text: string; done?: number } | null>(null), [got, setGot] = useState<Loaded | null>(null)
+  const [error, setError] = useState(''), [over, setOver] = useState(false), file = useRef<HTMLInputElement>(null), inProject = useOpen()
+  const take = async (f: File | undefined) => {
+    if (!f) return
+    setError(''); setBusy({ text: 'Starting…' })
+    try { const x = await bringInRom(f, (text, done) => setBusy({ text, done })); setGot(x); onDone?.(x.pack.id) } catch (e) { setError(said(e)) } finally { setBusy(null) }
+  }
+  if (got) {
+    const n = (o?: object) => Object.keys(o ?? {}).length, p = got.pack
+    return <Dialog title={`${p.name} is in your library`} onClose={onClose} actions={<Button look="primary" onClick={onClose}>Done</Button>}>
+      <p>{[count(n(p.species), 'Pokémon', 'Pokémon'), count(Object.keys(p.characters).filter((c) => !c.startsWith('mon-')).length, 'character'), count(n(p.trainers), 'trainer'), count(n(p.maps), 'map')].join(', ')}.</p>
+      <p>You can use them in every project, without the internet. {inProject ? 'Choose what to add from the Maps, Assets, Pokémon or Trainers page.' : 'Once your game is open, add maps with "Add from library" on the Maps page.'}</p>
+      {p.notes.length > 0 && <details><summary>A few things were left out</summary><ul className="notes">{p.notes.map((t) => <li key={t}>{t}</li>)}</ul></details>}
+    </Dialog>
+  }
+  return <Dialog title="Import from a ROM" onClose={() => { if (!busy) onClose() }}>
+    <p>Bring in the Pokémon, characters, trainers, items and maps from a Game Boy Advance game or ROM hack you have. Then build on them here, and export your game as an app.</p>
+    <dl className="facts"><dt>Works with</dt><dd>Ruby, Sapphire, Emerald, FireRed, LeafGreen, and many hacks of them</dd><dt>Not included</dt><dd>Music, story scenes and custom game code</dd><dt>Privacy</dt><dd>The file is read on this computer and never uploaded or changed</dd></dl>
+    <p className="hint">Use a copy you're allowed to have. Pokémon belongs to Nintendo, Creatures Inc. and GAME FREAK, so think about that before sharing a game made with these.</p>
+    {error && <p className="notice bad" role="alert"><Icon name="warn" /><span>{error}</span></p>}
+    {busy ? <div role="status" className="progress"><span>{busy.text}</span><progress value={busy.done} max={1} aria-label="Progress" /></div> :
+      <div className={`dropzone slim ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); setOver(false); void take(e.dataTransfer.files[0]) }}>
+        <p>Drop a .gba file here</p><Button small look="primary" icon="folder" onClick={() => file.current!.click()}>Choose a ROM</Button></div>}
+    <input ref={file} type="file" hidden accept=".gba,.bin,.agb" aria-label="ROM" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void take(f) }} />
   </Dialog>
 }
 
@@ -109,7 +139,7 @@ function picture(k: Kind, o: any): { path?: string; w?: number; h?: number } {
 export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind; id?: string; onClose: () => void }) {
   const cards = useLibrary(), project = useStudio((s) => s.project)
   const [from, setFrom] = useState(id), [x, setX] = useState<Loaded | null>(null), [tab, setTab] = useState(kind), [q, setQ] = useState('')
-  const [picks, setPicks] = useState<ReadonlyMap<string, Kind>>(new Map()), [getting, setGetting] = useState(false), [updating, setUpdating] = useState(false)
+  const [picks, setPicks] = useState<ReadonlyMap<string, Kind>>(new Map()), [getting, setGetting] = useState<'expansion' | 'rom' | false>(false), [updating, setUpdating] = useState(false)
   const card = cards?.find((c) => c.id === from) ?? cards?.[0]
   useEffect(() => { setX(null); setPicks(new Map()); if (card) void attempt(async () => setX(await loadPack(card.id))) }, [card?.id, card?.hash])
   const tabs = x ? TABS.filter((t) => Object.keys(table(x.pack, t.id)).length) : [], shown = tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id
@@ -118,7 +148,11 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
     const n = q.trim().toLowerCase()
     return Object.values(table(x.pack, shown)).filter((o) => !(shown === 'characters' && o.id.startsWith('mon-') && !n)).map((o) => ({ o, name: o.form ? `${o.name} (${o.form})` : shown === 'trainers' ? `${o.title} ${o.name}`.trim() : o.name })).filter((e) => !n || e.name.toLowerCase().includes(n) || (e.o.types ?? []).some((t: string) => t.toLowerCase() === n)).sort((a, b) => (a.o.num ?? 0) - (b.o.num ?? 0) || place(a.o) - place(b.o) || (shown === 'species' ? 0 : a.name.localeCompare(b.name)))
   }, [x, shown, q])
-  if (getting || (cards && !cards.length)) return <GetExpansion onClose={() => (getting && cards?.length ? setGetting(false) : onClose())} />
+  const back = () => (cards?.length ? setGetting(false) : onClose())
+  if (getting === 'rom') return <GetRom onClose={back} onDone={setFrom} />
+  if (getting) return <GetExpansion onClose={back} />
+  if (cards && !cards.length) return <Dialog title="Your library is empty" onClose={onClose}><p>Get ready-made Pokémon, characters, trainers and maps from one of these. You only do it once, and then they work in every project.</p>
+    <div className="choices" role="group" aria-label="Get assets from"><button type="button" onClick={() => setGetting('expansion')}><strong>Add emerald-expansion assets</strong><small>Pokémon from every generation, from a free community project</small></button><button type="button" onClick={() => setGetting('rom')}><strong>Import from a ROM</strong><small>A Game Boy Advance game or ROM hack you have</small></button></div></Dialog>
   if (updating && x) return <ReviewUpdate x={x} onClose={() => setUpdating(false)} />
   const old = !!card && card.id !== MINE && outdated(project, card)
   const idOf = (o: any, k: Kind) => (k === 'audio' ? Object.keys(x!.pack.audio ?? {}).find((i) => x!.pack.audio![i] === o)! : o.id)
@@ -169,15 +203,15 @@ function ReviewUpdate({ x, onClose }: { x: Loaded; onClose: () => void }) {
 
 export function LibrarySection() {
   const cards = useLibrary(), project = useStudio((s) => s.project)
-  const [open, setOpen] = useState<string | null>(null), [getting, setGetting] = useState(false), [review, setReview] = useState<Loaded | null>(null)
+  const [open, setOpen] = useState<string | null>(null), [getting, setGetting] = useState(false), [rom, setRom] = useState(false), [review, setReview] = useState<Loaded | null>(null)
   if (!cards) return null
   const ex = cards.some((c) => c.id === EXPANSION)
   return <section><h2>Your library</h2><p className="hint">Things here work in every project, without the internet.</p>
     <ul className="library">{cards.map((c) => { const old = c.id !== MINE && outdated(project, c); return <li key={c.id}><div><strong>{c.name}{c.id !== MINE && ` ${c.version}`}</strong><small>{about(c)}</small>{old && <small>This game still uses {project.packs![c.id].version}. It only changes if you say so.</small>}</div>
       {old && <Button small onClick={() => attempt(async () => setReview(await loadPack(c.id)))}>Review update</Button>}<Button small look="primary" onClick={() => setOpen(c.id)}>Add to this game</Button>{c.id === EXPANSION && <Button small onClick={() => setGetting(true)}>Check for a new version</Button>}
       <IconButton icon="trash" label={`Remove ${c.name} from your library`} onClick={() => { if (confirm(`Remove ${c.name} from your library? Games that already use it keep working.`)) void attempt(() => removePack(c.id)) }} /></li> })}</ul>
-    {!ex && <Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button>}
-    {open && <AddFromLibrary id={open} onClose={() => setOpen(null)} />}{getting && <GetExpansion onClose={() => setGetting(false)} />}{review && <ReviewUpdate x={review} onClose={() => setReview(null)} />}
+    {!ex && <Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button>} <Button icon="import" onClick={() => setRom(true)}>Import from a ROM</Button>
+    {rom && <GetRom onClose={() => setRom(false)} />}{open && <AddFromLibrary id={open} onClose={() => setOpen(null)} />}{getting && <GetExpansion onClose={() => setGetting(false)} />}{review && <ReviewUpdate x={review} onClose={() => setReview(null)} />}
   </section>
 }
 

@@ -19,7 +19,7 @@
 import type { Rom } from '../rom'
 import type { RenderedImage } from '../games/schema'
 import { readGbaPointer } from '../freespace'
-import { decompressGraphics } from './compress'
+import { decompressGraphics, isKnownCodec } from './compress'
 import { decodeTile4bpp, readPalette, renderTilesRgba } from '../tiles'
 import {
   encodePic64,
@@ -79,9 +79,44 @@ export function findTrainerSprites(bytes: Uint8Array): { offset: number; count: 
   return best
 }
 
+/**
+ * From 1.18 each picture has a record of its own, and the table is pairs of
+ * pointers to them: `struct TrainerPicInfo { front, back }`, where front is
+ * { imageData, paletteData, animation, mugshot… } (include/data.h). There are
+ * no tags to count, so every front record must lead to a packed picture and
+ * the first few must really unpack to 64x64.
+ */
+export function findTrainerPicInfo(bytes: Uint8Array): { offset: number; count: number } | null {
+  const front = (o: number): boolean => {
+    const f = o < 0 || o + 8 > bytes.length ? null : readGbaPointer(bytes, o)
+    if (f === null || f % 4 !== 0 || f + 20 > bytes.length) return false
+    if (readGbaPointer(bytes, o + 4) === null && (bytes[o + 4] | bytes[o + 5] | bytes[o + 6] | bytes[o + 7]) !== 0) return false
+    const pic = readGbaPointer(bytes, f)
+    return pic !== null && readGbaPointer(bytes, f + 4) !== null && (readGbaPointer(bytes, f + 8) !== null || (bytes[f + 8] | bytes[f + 9] | bytes[f + 10] | bytes[f + 11]) === 0) && isKnownCodec(bytes, pic)
+  }
+  let best: { offset: number; count: number } | null = null
+  for (let o = 0; o + 8 * MIN_RUN <= bytes.length; o += 4) {
+    if ((bytes[o + 3] !== 8 && bytes[o + 3] !== 9) || !front(o) || front(o - 8)) continue
+    let count = 0
+    // Pictures switched off in this build leave short gaps.
+    for (let n = 0; n < count + 8 && n < MAX_RUN; n++) {
+      if (front(o + n * 8)) count = n + 1
+      else if (u16(bytes, o + n * 8) !== 0 || u16(bytes, o + n * 8 + 2) !== 0) break
+    }
+    if (count < MIN_RUN || (best !== null && count <= best.count)) continue
+    const real = [0, 1, 2, 3].every((i) => {
+      try { return decompressGraphics(bytes, readGbaPointer(bytes, readGbaPointer(bytes, o + i * 8)!)!)?.length === PIC_FRAME } catch { return false }
+    })
+    if (real) best = { offset: o, count }
+  }
+  return best
+}
+
 export interface TrainerSprites {
   offset: number
   count: number
+  /** Bytes per entry. */
+  stride: number
   render: (picId: number) => RenderedImage | null
   /**
    * Replaces a trainer's front pic with an imported image. Returns a
@@ -92,8 +127,15 @@ export interface TrainerSprites {
 
 export function buildTrainerSprites(rom: Rom): TrainerSprites | null {
   const bytes = rom.bytes
-  const table = findTrainerSprites(bytes)
+  const older = findTrainerSprites(bytes), table = older ?? findTrainerPicInfo(bytes)
   if (table === null) return null
+  /** Where one picture's own pointers are. */
+  const fields = (picId: number) => {
+    const o = table.offset + picId * ENTRY
+    if (older) return { pic: o + TS.frontPic, palette: o + TS.palette, size: o + TS.picSize }
+    const f = readGbaPointer(bytes, table.offset + picId * 8)
+    return f === null ? null : { pic: f, palette: f + 4, size: null }
+  }
   const cache = new Map<number, RenderedImage | null>()
 
   const render = (picId: number): RenderedImage | null => {
@@ -103,9 +145,9 @@ export function buildTrainerSprites(rom: Rom): TrainerSprites | null {
 
     let out: RenderedImage | null = null
     try {
-      const o = table.offset + picId * ENTRY
-      const gfxPtr = readGbaPointer(bytes, o + TS.frontPic)
-      const palPtr = readGbaPointer(bytes, o + TS.palette)
+      const at = fields(picId)
+      const gfxPtr = at && readGbaPointer(bytes, at.pic)
+      const palPtr = at && readGbaPointer(bytes, at.palette)
       if (gfxPtr !== null && palPtr !== null) {
         const gfx = decompressGraphics(bytes, gfxPtr)
         if (gfx !== null && gfx.length >= PIC_FRAME) {
@@ -126,17 +168,18 @@ export function buildTrainerSprites(rom: Rom): TrainerSprites | null {
     if (picId < 0 || picId >= table.count) return 'Unknown trainer sprite.'
     const encoded = encodePic64(image)
     if (typeof encoded === 'string') return encoded
-    const o = table.offset + picId * ENTRY
+    const at = fields(picId)
+    if (!at) return 'This picture is empty in this ROM.'
     // Every trainer pic in this table is a single 64x64 frame, which the
     // entry states in picSize - unlike species pics, which animate and
     // so carry several frames behind one pointer.
-    const gfxError = replaceSmolAware(rom, o + TS.frontPic, lz77Compress(encoded.frame))
+    const gfxError = replaceSmolAware(rom, at.pic, lz77Compress(encoded.frame))
     if (gfxError) return gfxError
-    rom.writeU16LE(o + TS.picSize, PIC_FRAME)
-    writePaletteBytes(rom, o + TS.palette, encoded.palBytes)
+    if (at.size !== null) rom.writeU16LE(at.size, PIC_FRAME)
+    writePaletteBytes(rom, at.palette, encoded.palBytes)
     cache.delete(picId)
     return null
   }
 
-  return { offset: table.offset, count: table.count, render, importFront }
+  return { offset: table.offset, count: table.count, stride: older ? ENTRY : 8, render, importFront }
 }

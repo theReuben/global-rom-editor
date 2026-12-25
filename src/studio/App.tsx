@@ -14,7 +14,7 @@ import { storage, type ProjectInfo } from './storage'
 import { closeProject, flush, go, openMap, openProject, redo, studio, undo, useOpen, useStudio, type Tab } from './store'
 import { TestWindow } from './TestWindow'
 import { addFromPack, everything, MINE } from '../import/library'
-import { GetExpansion } from './library/Library'
+import { GetExpansion, GetRom } from './library/Library'
 import { EXPANSION, loadPack, useLibrary } from './library/store'
 import { Button, Check, Dialog, Field, FileButton, Icon, IconButton, toast, Toasts, useDrop } from './ui'
 
@@ -99,7 +99,7 @@ function Welcome() {
 const when = (t: number) => { const d = Math.round((Date.now() - t) / 60000); return d < 1 ? 'Just now' : d < 60 ? `${d} min ago` : d < 1440 ? `${Math.round(d / 60)} h ago` : new Date(t).toLocaleDateString() }
 
 function NewGame({ onClose }: { onClose: () => void }) {
-  const packs = useLibrary()?.filter((c) => c.id !== MINE) ?? [], [use, setUse] = useState<string[]>([]), [getting, setGetting] = useState(false)
+  const packs = useLibrary()?.filter((c) => c.id !== MINE) ?? [], [use, setUse] = useState<string[]>([]), [getting, setGetting] = useState(false), [rom, setRom] = useState(false)
   const [title, setTitle] = useState(''), [kind, setKind] = useState<'starter' | 'blank'>('starter'), [busy, setBusy] = useState(false)
   const make = async () => {
     setBusy(true)
@@ -111,11 +111,12 @@ function NewGame({ onClose }: { onClose: () => void }) {
       openProject(p, assets, true)
     } catch (e) { setBusy(false); toast((e as Error).message, { tone: 'error' }) }
   }
-  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>{busy ? 'Creating…' : 'Create game'}</Button></>}>{getting && <GetExpansion onClose={() => setGetting(false)} onDone={() => setUse([EXPANSION])} />}<form onSubmit={(e) => { e.preventDefault(); void make() }}>
+  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>{busy ? 'Creating…' : 'Create game'}</Button></>}>{getting && <GetExpansion onClose={() => setGetting(false)} onDone={() => setUse((u) => [...new Set([...u, EXPANSION])])} />}{rom && <GetRom onClose={() => setRom(false)} onDone={(id) => setUse((u) => [...new Set([...u, id])])} />}<form onSubmit={(e) => { e.preventDefault(); void make() }}>
     <Field label="Title">{(id) => <input id={id} type="text" autoFocus maxLength={40} placeholder="My game" value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
     <div className="choices" role="group" aria-label="Start with"><button type="button" aria-pressed={kind === 'starter'} onClick={() => setKind('starter')}><strong>Small example game</strong><small>A village, a route, wild Pokémon and a rival, ready to change</small></button><button type="button" aria-pressed={kind === 'blank'} onClick={() => setKind('blank')}><strong>Empty map</strong><small>One grassy map and all the starter art</small></button></div>
     <fieldset className="group"><legend>Pokémon and characters</legend>
       {packs.map((c) => <Check key={c.id} label={`Include everything from ${c.name}`} hint={`${c.counts.species.toLocaleString()} Pokémon, ${c.counts.characters} characters and ${c.counts.trainers} trainers. You can also pick just some later.`} checked={use.includes(c.id)} onChange={(v) => setUse(v ? [...use, c.id] : use.filter((x) => x !== c.id))} />)}
-      {!packs.some((c) => c.id === EXPANSION) && <><Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button><p className="hint">Optional. Pokémon from every generation, from a free community project.</p></>}</fieldset>
+      {!packs.some((c) => c.id === EXPANSION) && <><Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button><p className="hint">Optional. Pokémon from every generation, from a free community project.</p></>}
+      <Button icon="import" onClick={() => setRom(true)}>Import from a ROM</Button><p className="hint">Optional. Start from a Game Boy Advance game or ROM hack you have.</p></fieldset>
     <button type="submit" hidden /></form></Dialog>
 }

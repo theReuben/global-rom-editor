@@ -5,6 +5,7 @@ import { APPROVED_URL, inUse, readApproved, type Approved } from '../../import/a
 import { EXPANSION, importExpansion } from '../../import/expansion'
 import { addFromPack, emptyPack, keep, MINE, updateFromPack, type Kind, type Picks, type Update } from '../../import/library'
 import { hashOf, openPack, savePack, type Pack, type PackFiles, type Source } from '../../import/pack'
+import { importRom } from '../../import/rom'
 import { zipSource } from '../../import/zip-source'
 import { commitProject, putAssets, studio } from '../store'
 
@@ -92,6 +93,14 @@ export async function downloadExpansion(a: Approved, say: Say): Promise<Loaded> 
 async function unzip(b: Uint8Array, say: Say) { say('Unpacking…'); await new Promise((r) => setTimeout(r, 50)); return zipSource(b) }
 export async function bringIn(src: Source, say: Say): Promise<Loaded> {
   const r = await importExpansion(src, (t, d) => say(`${t}…`, d))
+  await store(r)
+  return r
+}
+/** Reads a game file. It stays on this computer; only what was read goes in the library. */
+export async function bringInRom(file: File, say: Say): Promise<Loaded> {
+  if (/\.(zip|7z|rar)$/i.test(file.name)) throw new Error('Unpack this first, then choose the .gba file inside.')
+  if (file.size > 64 << 20) throw new Error('This file is too big to be a Game Boy Advance ROM.')
+  const r = await importRom(new Uint8Array(await file.arrayBuffer()), file.name, (t, d) => say(`${t}…`, d))
   await store(r)
   return r
 }

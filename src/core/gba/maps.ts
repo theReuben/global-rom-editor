@@ -8,7 +8,7 @@ import type { CellInfo, MapEntry, MapEvents, MapItemEntry, MapModule, EventKind,
 import { decompressGraphics } from './compress'
 import { decodeTile4bpp, readPalette } from '../tiles'
 import { discoverMaps, type Gen3MapIndex } from './mapscan'
-import { findRegionMap } from './regionmap'
+import { findRegionMap, findSectionNames } from './regionmap'
 import { GBA_ROM_BASE, findFreeSpaceAtEnd, readGbaPointer, relocate, writeGbaPointer } from '../freespace'
 import { compileScript, decompileScript, encodeScriptText } from './script'
 import { assembleScript, disassembleScript, resolveText } from './disasm'
@@ -148,7 +148,8 @@ export function buildGen3MapModule(rom: Rom, gameCode: string): { module: MapMod
   // Map headers carry a region-map section id at +0x14; that is where
   // human names like "Viridian City" come from. Without the table the
   // list falls back to bank.map numbers, as it always used to.
-  const regionMap = findRegionMap(bytes)
+  const sections = index.banks.flat().map((h) => bytes[h + MAP_SECTION_ID])
+  const regionMap = findRegionMap(bytes, sections) ?? findSectionNames(bytes, sections)
 
   const entries: MapEntry[] = []
   const headerByKey = new Map<string, number>()

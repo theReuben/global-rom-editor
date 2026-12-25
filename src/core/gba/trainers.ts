@@ -149,6 +149,14 @@ export function findTrainerTable(bytes: Uint8Array): { offset: number; count: nu
   // least loose-validate; truncate at the first that doesn't.
   let start = best[0]
   if (isZeroEntry(bytes, start - ENTRY) && looseValid(bytes, start - ENTRY)) start -= ENTRY
+  else {
+    // Built from the decomps, trainer 0 has an (empty) name, and FireRed
+    // follows it with a run of leftovers without names. Numbers in scripts
+    // count from there, so walk back to it; if it isn't there, stay put.
+    let o = start - ENTRY
+    while (looseValid(bytes, o) && bytes[o + 4] === 0xff && u32(bytes, o + 32) > 0) o -= ENTRY
+    if (looseValid(bytes, o) && bytes[o + 4] === 0xff && u32(bytes, o + 32) === 0 && bytes[o + 1] === 0 && bytes[o + 3] === 0) start = o
+  }
   const last = best[best.length - 1]
   let count = 0
   const span = Math.min((last - start) / ENTRY + 1, MAX_TRAINERS)

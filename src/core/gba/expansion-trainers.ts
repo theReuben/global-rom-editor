@@ -25,6 +25,15 @@
  * The 52-byte size is only legal because the GBA build uses
  * `-mabi=apcs-gnu`, where a u64 aligns to 4 rather than 8. Assuming the
  * modern ABI gives 56 and finds nothing.
+ *
+ * 1.18 kept the size but packed the small fields together (read from
+ * data.h and checked against a built 1.18.0 ROM):
+ *
+ *   +0x1C u8  trainerClass
+ *   +0x1D u8  encounterMusic:5 | multiTeamSize:1 | gender:1
+ *   +0x1E u8  battleType:2 | mugshotColor:3 | partySize:3
+ *   +0x20 u8  trainerPic
+ *   +0x21 u8  trainerName[11]
  */
 import type { Rom } from '../rom'
 import type { EntryHandle, PartyMon, SelectOption, TrainerData, TrainerModule } from '../games/schema'
@@ -38,12 +47,22 @@ export const TR = {
   items: 0x0c,
   trainerClass: 0x1c,
   music: 0x1d,
-  pic: 0x1e,
-  name: 0x1f,
   battleType: 0x2a,
-  partySize: 0x2b,
   backPic: 0x32,
 } as const
+/** Where the fields that moved are, and which bits of their byte are theirs. */
+interface Layout {
+  pic: number
+  name: number
+  music: number
+  gender: number
+  size: { at: number; shift: number; mask: number }
+}
+const OLDER: Layout = { pic: 0x1e, name: 0x1f, music: 0x7f, gender: 7, size: { at: 0x2b, shift: 0, mask: 0xff } }
+const PACKED: Layout = { pic: 0x20, name: 0x21, music: 0x1f, gender: 6, size: { at: 0x1e, shift: 5, mask: 7 } }
+/** The byte with the battle type in it: beside the mugshot colour either way. */
+const battleAt = (l: Layout) => (l === PACKED ? 0x1e : TR.battleType)
+const sizeAt = (bytes: Uint8Array, o: number, l: Layout) => (bytes[o + l.size.at] >> l.size.shift) & l.size.mask
 const NAME_LEN = 11
 const MAX_ITEMS = 4
 /** The game's hard limit on a trainer's party. */
@@ -198,18 +217,18 @@ function findTrainerClasses(bytes: Uint8Array): SelectOption[] | null {
 }
 
 /** Does this offset look like a filled-in `struct Trainer`? */
-function trainerValid(bytes: Uint8Array, off: number): boolean {
+function trainerValid(bytes: Uint8Array, off: number, l: Layout): boolean {
   if (off < 0 || off + TRAINER_ENTRY > bytes.length) return false
   // Cheapest, most selective test first: this runs at every 4-aligned
   // offset of a 32 MB ROM, and one byte read rejects nearly all of it.
-  const size = bytes[off + TR.partySize]
+  const size = sizeAt(bytes, off, l)
   if (size < 1 || size > 6) return false
   const party = readGbaPointer(bytes, off + TR.party)
   if (party === null) return false
   if (party + size * TRAINER_MON_ENTRY > bytes.length) return false
   // Terminator only: 30 of this ROM's trainers have an empty name, and
   // demanding text here truncated the table at entry 21.
-  return bytes.subarray(off + TR.name, off + TR.name + NAME_LEN).indexOf(0xff) >= 0
+  return bytes.subarray(off + l.name, off + l.name + NAME_LEN).indexOf(0xff) >= 0
 }
 
 /**
@@ -217,27 +236,32 @@ function trainerValid(bytes: Uint8Array, off: number): boolean {
  * whose only distinguishing mark is an empty party. Requiring a real
  * party pointer keeps this from swallowing arbitrary zeroed padding.
  */
-function isTrainerNone(bytes: Uint8Array, off: number): boolean {
+function isTrainerNone(bytes: Uint8Array, off: number, l: Layout): boolean {
   if (off < 0 || off + TRAINER_ENTRY > bytes.length) return false
-  return bytes[off + TR.partySize] === 0 && readGbaPointer(bytes, off + TR.party) !== null
+  return sizeAt(bytes, off, l) === 0 && readGbaPointer(bytes, off + TR.party) !== null
 }
 
-export function findTrainerTable(bytes: Uint8Array): { offset: number; count: number } | null {
-  let best: { offset: number; count: number } | null = null
+export function findTrainerTable(bytes: Uint8Array): { offset: number; count: number; layout: Layout } | null {
+  const found = [OLDER, PACKED].flatMap((l) => findRun(bytes, l) ?? [])
+  return found.sort((a, b) => b.count - a.count)[0] ?? null
+}
+
+function findRun(bytes: Uint8Array, l: Layout): { offset: number; count: number; layout: Layout } | null {
+  let best: { offset: number; count: number; layout: Layout } | null = null
   for (let o = 0; o + TRAINER_ENTRY * MIN_TRAINERS <= bytes.length; o += 4) {
     // Only maximal runs, so the skip below can't step over a longer one.
-    if (!trainerValid(bytes, o) || trainerValid(bytes, o - TRAINER_ENTRY)) continue
+    if (!trainerValid(bytes, o, l) || trainerValid(bytes, o - TRAINER_ENTRY, l)) continue
     let count = 0
-    while (count < MAX_TRAINERS && trainerValid(bytes, o + count * TRAINER_ENTRY)) count++
-    if (count >= MIN_TRAINERS && namedFraction(bytes, o, count) >= 0.5) {
+    while (count < MAX_TRAINERS && trainerValid(bytes, o + count * TRAINER_ENTRY, l)) count++
+    if (count >= MIN_TRAINERS && namedFraction(bytes, o, count, l) >= 0.5) {
       // Index 0 is TRAINER_NONE: a real entry, but with no party, so
       // trainerValid rejects it and the run starts at 1. Including it
       // keeps editor ids equal to the game's TRAINER_* constants, which
       // is what map scripts reference.
-      const withDummy = isTrainerNone(bytes, o - TRAINER_ENTRY)
+      const withDummy = isTrainerNone(bytes, o - TRAINER_ENTRY, l)
       const offset = withDummy ? o - TRAINER_ENTRY : o
       const total = withDummy ? count + 1 : count
-      if (best === null || total > best.count) best = { offset, count: total }
+      if (best === null || total > best.count) best = { offset, count: total, layout: l }
     }
     if (count > 1) o += (count - 1) * TRAINER_ENTRY
   }
@@ -245,10 +269,10 @@ export function findTrainerTable(bytes: Uint8Array): { offset: number; count: nu
 }
 
 /** Most trainers are named; pointer soup is not. */
-function namedFraction(bytes: Uint8Array, offset: number, count: number): number {
+function namedFraction(bytes: Uint8Array, offset: number, count: number, l: Layout): number {
   let named = 0
   for (let i = 0; i < count; i++) {
-    if (looksLikeText(bytes, offset + i * TRAINER_ENTRY + TR.name, NAME_LEN, 2)) named++
+    if (looksLikeText(bytes, offset + i * TRAINER_ENTRY + l.name, NAME_LEN, 2)) named++
   }
   return named / count
 }
@@ -260,10 +284,10 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
   const bytes = rom.bytes
   const table = findTrainerTable(bytes)
   if (table === null) return null
-  const { offset, count } = table
+  const { offset, count, layout: l } = table
   const base = (id: number) => offset + id * TRAINER_ENTRY
 
-  const readName = (id: number) => fixedName(bytes, base(id) + TR.name, NAME_LEN) ?? ''
+  const readName = (id: number) => fixedName(bytes, base(id) + l.name, NAME_LEN) ?? ''
   const entries: EntryHandle[] = []
   for (let id = 0; id < count; id++) {
     const name = readName(id)
@@ -286,7 +310,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
 
   /** How many mons the trainer's current party block has room for. */
   const capacity = (id: number) =>
-    moved.has(id) ? MAX_PARTY : rom.original[base(id) + TR.partySize]
+    moved.has(id) ? MAX_PARTY : sizeAt(rom.original, base(id), l)
 
   /**
    * Moves a party to free space with room for a full six, copying the
@@ -298,7 +322,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
     const dest = findFreeSpaceAtEnd(bytes, MAX_PARTY * TRAINER_MON_ENTRY)
     if (dest === null) return false
     const src = partyPtr(id)
-    const have = bytes[o + TR.partySize]
+    const have = sizeAt(bytes, o, l)
     const block = new Uint8Array(MAX_PARTY * TRAINER_MON_ENTRY)
     if (src !== null) block.set(bytes.subarray(src, src + have * TRAINER_MON_ENTRY), 0)
     for (let i = have; i < MAX_PARTY; i++) {
@@ -323,17 +347,17 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
       return {
         name: readName(id),
         trainerClass: bytes[o + TR.trainerClass],
-        pic: bytes[o + TR.pic],
-        music: bytes[o + TR.music] & 0x7f,
-        gender: bytes[o + TR.music] >> 7,
+        pic: bytes[o + l.pic],
+        music: bytes[o + TR.music] & l.music,
+        gender: (bytes[o + TR.music] >> l.gender) & 1,
         // battleType is an enum (0 singles, 1 doubles) sharing a byte
         // with mugshotColor, not vanilla's standalone u32 flag.
-        doubleBattle: bytes[o + TR.battleType] & 0x3,
+        doubleBattle: bytes[o + battleAt(l)] & 0x3,
         // 34 AI flags exist; the UI field is 32-bit, so the low word is
         // what is editable and the high bits are preserved on write.
         aiFlags: (bytes[o] | (bytes[o + 1] << 8) | (bytes[o + 2] << 16) | (bytes[o + 3] << 24)) >>> 0,
         items: Array.from({ length: MAX_ITEMS }, (_, i) => u16(bytes, o + TR.items + i * 2)),
-        partySize: bytes[o + TR.partySize],
+        partySize: sizeAt(bytes, o, l),
         // Growing past the original allocation moves the party to free
         // space first, so the game's own limit of six is the real cap.
         maxPartySize: MAX_PARTY,
@@ -346,13 +370,13 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
         case 'trainerClass':
           return rom.writeU8(o + TR.trainerClass, value)
         case 'pic':
-          return rom.writeU8(o + TR.pic, value)
+          return rom.writeU8(o + l.pic, value)
         case 'music':
-          return rom.writeU8(o + TR.music, (bytes[o + TR.music] & 0x80) | (value & 0x7f))
+          return rom.writeU8(o + TR.music, (bytes[o + TR.music] & ~l.music) | (value & l.music))
         case 'gender':
-          return rom.writeU8(o + TR.music, (bytes[o + TR.music] & 0x7f) | ((value & 1) << 7))
+          return rom.writeU8(o + TR.music, (bytes[o + TR.music] & ~(1 << l.gender)) | ((value & 1) << l.gender))
         case 'doubleBattle':
-          return rom.writeU8(o + TR.battleType, (bytes[o + TR.battleType] & ~0x3) | (value & 0x3))
+          return rom.writeU8(o + battleAt(l), (bytes[o + battleAt(l)] & ~0x3) | (value & 0x3))
         case 'aiFlags':
           rom.writeU16LE(o, value & 0xffff)
           rom.writeU16LE(o + 2, (value >>> 16) & 0xffff)
@@ -363,7 +387,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
           // shrink, or a regrow within a block already moved, writes in
           // place.
           if (want > capacity(id) && !growParty(id)) return
-          return rom.writeU8(o + TR.partySize, want)
+          return rom.writeU8(o + l.size.at, (bytes[o + l.size.at] & ~(l.size.mask << l.size.shift)) | (want << l.size.shift))
         }
       }
     },
@@ -371,7 +395,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
     setName(id, name) {
       const encoded = gen3Codec.encode(name, NAME_LEN - 1)
       if (!encoded || name.length === 0) return false
-      rom.writeBytes(base(id) + TR.name, [...encoded, 0xff].slice(0, NAME_LEN))
+      rom.writeBytes(base(id) + l.name, [...encoded, 0xff].slice(0, NAME_LEN))
       refresh(id)
       return true
     },
@@ -383,7 +407,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
     party(id): PartyMon[] {
       const p = partyPtr(id)
       if (p === null) return []
-      const size = bytes[base(id) + TR.partySize]
+      const size = sizeAt(bytes, base(id), l)
       const out: PartyMon[] = []
       for (let i = 0; i < size; i++) {
         const o = p + i * TRAINER_MON_ENTRY
@@ -403,7 +427,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
     writePartyField(id, slot, field, value) {
       const p = partyPtr(id)
       if (p === null) return
-      if (slot < 0 || slot >= bytes[base(id) + TR.partySize]) return
+      if (slot < 0 || slot >= sizeAt(bytes, base(id), l)) return
       const o = p + slot * TRAINER_MON_ENTRY
       if (field === 'species') return rom.writeU16LE(o + TM.species, Math.min(value, speciesCount))
       if (field === 'level') return rom.writeU8(o + TM.level, Math.max(1, Math.min(100, value)))
@@ -442,7 +466,7 @@ export function buildExpansionTrainers(rom: Rom, speciesCount: number, moveCount
       // slot.
       const origin = readGbaPointer(rom.original, o + TR.party)
       if (origin !== null) {
-        const size = Math.max(bytes[o + TR.partySize], rom.original[o + TR.partySize])
+        const size = Math.max(sizeAt(bytes, o, l), sizeAt(rom.original, o, l))
         rom.revertRange(origin, size * TRAINER_MON_ENTRY)
       }
       rom.revertRange(o, TRAINER_ENTRY)

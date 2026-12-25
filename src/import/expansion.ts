@@ -3,6 +3,7 @@
  * stats, moves and evolutions, plus characters, trainers and credits.
  * Field names and layouts were checked against the 1.18 sources.
  */
+import { without } from './gifts'
 import { Dex } from '@pkmn/sim'
 import { walkBlocks, wildLists } from '../engine/project'
 import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
@@ -82,7 +83,11 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     }
   }
   for (const f of ['pokemon', 'trainers', 'items']) await readGraphics(`src/data/graphics/${f}.h`)
+  // FireRed's people are only compiled into FireRed builds, but its maps are always here.
+  const kanto = cpp.macros.get('IS_FRLG')
+  cpp.define('IS_FRLG', '1')
   await readGraphics('src/data/object_events/object_event_graphics.h')
+  if (kanto) cpp.macros.set('IS_FRLG', kanto); else cpp.macros.delete('IS_FRLG')
 
   /** Copies a picture in, with the right palette, and returns its new path. */
   const take = async (symbol: string, to: string, paletteSymbol?: string): Promise<string | undefined> => {
@@ -146,6 +151,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     return a.exists ? a.id : ''
   }
   const itemsUsed = new Map<string, 'evolve' | 'held' | 'found'>()
+  // Some items go by two names: older ones (X Defend), and machines by number.
+  const alias = new Map([...clean(await read('include/constants/items.h')).matchAll(/\b(ITEM_\w+)\s*=\s*(ITEM_\w+)\s*,/g)].map((m) => [m[1], m[2]]))
+  for (const list of clean(await read('include/constants/tms_hms.h')).matchAll(/#define\s+FOREACH_([TH]M)\(F\)((?:\s*F\(\w+\))+)/g)) [...list[2].matchAll(/F\((\w+)\)/g)].forEach((m, i) => alias.set(`ITEM_${list[1]}${String(i + 1).padStart(2, '0')}`, `ITEM_${list[1]}_${m[1]}`))
+  const same = (c: string) => alias.get(c) ?? c
   let done = 0
   for (const [key, f] of rows) {
     if (++done % 40 === 0) { say('Reading Pokémon', 0.05 + (done / rows.size) * 0.75); await pause() }
@@ -188,7 +197,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   function evolutions(t: Tok[] | undefined): Evolution[] {
     const out: Evolution[] = [], trades: Evolution[] = []
-    const thing = (c: string, how: 'evolve' | 'held') => { if (how === 'evolve' || !itemsUsed.has(c)) itemsUsed.set(c, how); return toID(c.replace('ITEM_', '')) }
+    const thing = (by: string, how: 'evolve' | 'held') => { const c = same(by); if (how === 'evolve' || !itemsUsed.has(c)) itemsUsed.set(c, how); return toID(c.replace('ITEM_', '')) }
     const words = (s: string) => title(s.replace(/^(TIME|ITEM|MOVE|SPECIES|TYPE|REGION|MAPSEC|MAP|WEATHER)_/, ''))
     for (const e of parts(t)) {
       const [how, arg, target, cond] = parts(e), to = target ? speciesId(cpp.name(target)) : '', kind = cpp.name(how)
@@ -285,11 +294,11 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     // Standing: down, up, left. Special poses such as fishing are laid out differently.
     if (info.h !== frameH || order[0] !== 0 || order[1] !== 1 || order[2] !== 2) continue
     const walks = order.length >= 9 && order.slice(0, 9).every((x, i) => x === i)
-    if (/(Bike|Fishing|Surfing|Underwater|FieldMove|Decorating|Watering)/.test(m[1])) continue
+    if (/(Bike(?!r)|Fishing|Surfing|Underwater|FieldMove|Decorating|Watering)/.test(m[1])) continue
     const stem = src.path.split('/').pop()!.replace('.png', ''), path = `expansion/characters/${src.path.slice('graphics/object_events/pics/people/'.length)}`
     const id = `ex-${toID(m[1])}`
     if (!files.has(path)) files.set(path, recolour(b))
-    characters[id] = { id, name: title(m[1].replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/ Normal$/, '')) || title(stem), image: path, frameW, frameH, layout: walks ? 'walk9' : 'stand3', group: 'Emerald' }
+    characters[id] = { id, name: title(m[1].replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/ Normal$/, '')) || title(stem), image: path, frameW, frameH, layout: walks ? 'walk9' : 'stand3', group: /Frlg$/.test(m[1]) || /_frlg\b/.test(src.path) ? 'FireRed' : 'Emerald' }
   }
 
   // Things in the way: the first picture of each is it standing there.
@@ -342,10 +351,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   /* Maps */
   const looks = new Map([...clean(await read('src/data/object_events/object_event_graphics_info.h')).matchAll(/gObjectEventGraphicsInfo_(\w+)\s*=\s*\{[^;]*?\.images\s*=\s*sPicTable_(\w+)/g)].map((m) => [m[1], `ex-${toID(m[2])}`]))
   const cast = new Map([...clean(await read('src/data/object_events/object_event_graphics_info_pointers.h')).matchAll(/\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)/g)].map((m) => [m[1], looks.get(m[2]) ?? '']))
-  const { maps, tilesets } = await readMaps({
+  const { maps, tilesets, switches } = await readMaps({
     cpp, have, files, bytes, read, note, trainers, species: speciesId,
     character: (c) => { const mon = /SPECIES\w*\((\w+)\)/.exec(c)?.[1], id = mon ? `mon-${speciesId(`SPECIES_${mon.replace('SPECIES_', '')}`)}` : (cast.get(c) ?? ''); return characters[id] ? id : '' },
-    item: (c) => { if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
+    item: (by) => { const c = same(by); if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
     tick: async (d) => { say('Reading maps', 0.89 + d * 0.06); await pause() },
   })
 
@@ -409,6 +418,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   // Leave out what couldn't be found rather than point at nothing.
   for (const m of Object.values(maps)) {
     m.objects = m.objects.filter((o) => o.kind !== 'item' || items[o.item])
+    for (const o of m.objects) if ('script' in o) o.script = without(o.script, (b) => b.t === 'giveItem' && !items[b.item])
     for (const o of m.objects) if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'shop') b.items = b.items.filter((i) => items[i])
     for (const l of wildLists(m)) for (let i = l.length; i--;) if (!species[l[i].species]) l.splice(i, 1)
     if (!m.water?.list.length) delete m.water
@@ -434,7 +444,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   JSON.stringify([species, characters, trainers, items, tilesets], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)

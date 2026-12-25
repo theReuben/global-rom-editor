@@ -59,7 +59,10 @@ function entryLooksValid(bytes: Uint8Array, off: number): boolean {
 function nameAt(bytes: Uint8Array, off: number): string {
   const term = bytes.subarray(off, Math.min(off + MAX_NAME + 1, bytes.length)).indexOf(0xff)
   if (term < 1) return ''
-  return gen3DecodeText(bytes.subarray(off, off + term))
+  // Ruby marks where the name proper ends (EXT_CTRL_CODE 0, NAME_END in charmap.txt).
+  const raw = Array.from(bytes.subarray(off, off + term))
+  for (let i = raw.length - 2; i >= 0; i--) if (raw[i] === 0xfc && raw[i + 1] === 0) raw.splice(i, 2)
+  return gen3DecodeText(Uint8Array.from(raw))
 }
 
 function cleanNameFraction(bytes: Uint8Array, offset: number, count: number): number {
@@ -73,7 +76,18 @@ function cleanNameFraction(bytes: Uint8Array, offset: number, count: number): nu
   return clean / count
 }
 
-export function findRegionMap(bytes: Uint8Array): RegionMap | null {
+/**
+ * Menus are lists of words too, and some are longer. Places have a size of at
+ * least 1×1 on the region map, and the list reaches the last section in use.
+ */
+function sizedFraction(bytes: Uint8Array, offset: number, count: number): number {
+  let sized = 0
+  for (let o = offset; o < offset + count * ENTRY; o += ENTRY) if (bytes[o + 2] >= 1 && bytes[o + 2] <= 32 && bytes[o + 3] >= 1 && bytes[o + 3] <= 32) sized++
+  return sized / count
+}
+
+export function findRegionMap(bytes: Uint8Array, sections: number[] = []): RegionMap | null {
+  const last = sections.length ? Math.max(...sections) : 0
   let best: { offset: number; count: number } | null = null
   for (let o = 0; o + ENTRY * MIN_RUN <= bytes.length; o += 4) {
     if (!entryLooksValid(bytes, o)) continue
@@ -82,7 +96,7 @@ export function findRegionMap(bytes: Uint8Array): RegionMap | null {
     if (entryLooksValid(bytes, o - ENTRY)) continue
     let count = 0
     while (count < MAX_ENTRIES && entryLooksValid(bytes, o + count * ENTRY)) count++
-    if (count >= MIN_RUN && cleanNameFraction(bytes, o, count) >= 0.8) {
+    if (count >= MIN_RUN && count > last && sizedFraction(bytes, o, count) >= 0.7 && cleanNameFraction(bytes, o, count) >= 0.8) {
       if (best === null || count > best.count) best = { offset: o, count }
     }
     if (count > 1) o += (count - 1) * ENTRY
@@ -103,4 +117,33 @@ export function findRegionMap(bytes: Uint8Array): RegionMap | null {
       return text
     },
   }
+}
+
+/**
+ * FireRed and LeafGreen keep place names as a plain list of pointers, starting
+ * from their first map section. Other lists of short words look the same, so
+ * the list must also be the right length for the sections the maps really use.
+ */
+export function findSectionNames(bytes: Uint8Array, sections: number[]): RegionMap | null {
+  if (sections.length < 20) return null
+  const first = Math.min(...sections), need = Math.max(...sections) - first + 1
+  if (need < MIN_RUN) return null
+  const text = (o: number): string | null => {
+    const p = o < 0 || o + 4 > bytes.length ? null : readGbaPointer(bytes, o)
+    if (p === null) return null
+    for (let i = p; i <= p + MAX_NAME && i < bytes.length; i++) if (bytes[i] === 0xff) return nameAt(bytes, p)
+    return null
+  }
+  let best: { offset: number; count: number } | null = null
+  for (let o = 0; o + need * 4 <= bytes.length; o += 4) {
+    if (bytes[o + 3] !== 8 && bytes[o + 3] !== 9) continue
+    if (text(o) === null) continue
+    let count = 0, clean = 0
+    for (let t = text(o); t !== null && count < MAX_ENTRIES; t = text(o + count * 4)) { count++; if (t.length > 2 && !/[?0-9]{2}/.test(t)) clean++ }
+    if (count >= need && count <= need + 16 && clean >= count * 0.8 && (best === null || count < best.count)) best = { offset: o, count }
+    o += (count - 1) * 4
+  }
+  if (best === null) return null
+  const { offset, count } = best
+  return { offset, count, name: (s) => (s < first || s >= first + count ? '' : (text(offset + (s - first) * 4) ?? '')) }
 }

@@ -4,9 +4,11 @@
  * DrawMetatile in its field_camera.c; which palettes and tiles belong to
  * which half of a tileset follows fieldmap.c.
  */
-import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type TileKind, type Tileset, type Trainer } from '../engine/project'
+import { once } from './gifts'
+import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type Trainer } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
-import { pixelsOf, readPal, writePng } from './png'
+import { pixelsOf, readPal } from './png'
+import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
 import type { PackFiles } from './pack'
 
 export interface MapTools {
@@ -28,41 +30,6 @@ const words = (s: string) => s.replace(/_Frlg$/, '').replace(/_/g, ' ').replace(
 export const mapId = (name: string) => `ex-${toID(name)}`
 
 const EDGES: Record<string, Edge> = { up: 'north', down: 'south', left: 'west', right: 'east' }
-const BACK: Record<Dir, Dir> = { up: 'down', down: 'up', left: 'right', right: 'left' }
-const GRASS = new Set(['TALL_GRASS', 'LONG_GRASS', 'ASHGRASS', 'CYCLING_ROAD_PULL_DOWN_GRASS']), CAVE = new Set(['CAVE', 'DEEP_SAND', 'INDOOR_ENCOUNTER', 'FOOTPRINTS'])
-const WATER = /^(POND_WATER|INTERIOR_DEEP_WATER|DEEP_WATER|WATERFALL|SOOTOPOLIS_DEEP_WATER|OCEAN_WATER|NO_SURFACING|SEAWEED|SEAWEED_NO_SURFACING|(EAST|WEST|NORTH|SOUTH)WARD_CURRENT|FAST_WATER|CYCLING_ROAD_WATER)$/
-const kindOf = (b: string): TileKind =>
-  GRASS.has(b) ? 'grass' : CAVE.has(b) ? 'cave' : b === 'WATERFALL' ? 'waterfall' : WATER.test(b) ? 'water' : b === 'COUNTER' ? 'counter' : /^JUMP_SOUTH/.test(b) ? 'ledge-down' : b === 'JUMP_WEST' ? 'ledge-left' : b === 'JUMP_EAST' ? 'ledge-right' : /^JUMP_/.test(b) ? 'wall' : 'floor'
-/** For exits you walk off: the way you press. */
-function exitOf(b: string): Dir | null {
-  const m = /^(?:(NORTH|SOUTH|EAST|WEST)_ARROW_WARP|WATER_(SOUTH)_ARROW_WARP|DEEP_(SOUTH)_WARP|(?:UP|DOWN)_(LEFT|RIGHT)_STAIR_WARP)$/.exec(b)
-  return m ? ({ NORTH: 'up', SOUTH: 'down', EAST: 'right', WEST: 'left', LEFT: 'left', RIGHT: 'right' } as const)[(m[1] ?? m[2] ?? m[3] ?? m[4]) as 'NORTH'] : null
-}
-const opens = (b: string) => /(DOOR|LADDER|ESCALATOR|HOLE|WARP)$/.test(b) && !/SECRET_BASE|CLOSED/.test(b)
-
-/* ------------------------------------------------------------ pictures */
-
-interface Half { tiles: Uint8Array; meta: Uint16Array; attr: Uint32Array; pals: number[][][] }
-/** Colour 1 is the black that shows behind everything; colours 2+ are 13 palettes of 15. */
-const COLUMNS = 16
-class Sheet {
-  pics: Uint8Array[] = []
-  private seen = new Map<string, number>()
-  constructor(readonly colours: number[][]) {}
-  add(px: Uint8Array): number { return this.pics.push(px) - 1 }
-  /** Same picture, same number; -1 when there's nothing to see. */
-  share(px: Uint8Array): number {
-    if (!px.some((v) => v)) return -1
-    const k = px.join()
-    if (!this.seen.has(k)) this.seen.set(k, this.add(px))
-    return this.seen.get(k)!
-  }
-  png(): Uint8Array {
-    const w = COLUMNS * 16, h = Math.ceil(this.pics.length / COLUMNS) * 16, out = new Uint8Array(w * h)
-    this.pics.forEach((p, i) => { for (let y = 0; y < 16; y++) out.set(p.subarray(y * 16, y * 16 + 16), (Math.floor(i / COLUMNS) * 16 + y) * w + (i % COLUMNS) * 16) })
-    return writePng(w, h, out, this.colours)
-  }
-}
 const u16 = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset, b.byteLength); return Uint16Array.from({ length: b.length >> 1 }, (_, i) => v.getUint16(i * 2, true)) }
 
 /* --------------------------------------------------------------- words */
@@ -94,8 +61,8 @@ class Scripts {
    * What happens the first time you talk to someone. Story checks are
    * answered as they stand at the start of the game.
    */
-  play(label: string): { blocks: Block[]; fight?: { id: string; before: string; defeat: string } } {
-    const out: { fight?: { id: string; before: string; defeat: string } } = {}
+  play(label: string, also: string[] = []): { blocks: Block[]; fight?: { id: string; before: string; defeat: string }; set: string[] } {
+    const out: { fight?: { id: string; before: string; defeat: string }; set: string[] } = { set: [] }
     let budget = 400
     const walk = (label: string, depth: number): Block[] => {
       const a = this.find(label), list: Block[] = []
@@ -118,14 +85,18 @@ class Scripts {
           this.at.set(key, rest)
           const on = walk(key, depth + 1), jump = next ? walk(next[2], depth + 1) : on, yes = next && /^(YES|TRUE|1)$/.test(next[1])
           return [...list, { t: 'ask', text, yes: yes ? jump : on, no: yes ? on : jump }]
-        } else if (op === 'pokemart') {
+        } else if (op === 'giveitem') {
+          if (/^ITEM_[A-Z]/.test(args[0]) && args[0] !== 'ITEM_NONE') list.push({ t: 'giveItem', item: this.t.item(args[0]), qty: Number(args[1]) || 1 })
+        } else if (op === 'special' && args[0] === 'HealPlayerParty') list.push({ t: 'heal' })
+        else if (op === 'setflag') out.set.push(args[0])
+        else if (op === 'pokemart') {
           const shop = this.find(args[0]), items: string[] = []
           for (let j = shop?.[1] ?? 0; shop && j < shop[0].length; j++) { const it = /^\.2byte\s+(ITEM_\w+)/.exec(shop[0][j]); if (it) { if (it[1] !== 'ITEM_NONE') items.push(this.t.item(it[1])) } else if (shop[0][j] && !shop[0][j].startsWith('.align')) break }
           if (items.length) list.push({ t: 'shop', items })
         } else if (op.startsWith('trainerbattle')) {
           const id = args.find((x) => /^TRAINER_/.test(x)), texts = args.filter((x) => this.text(x)), quiet = op === 'trainerbattle_no_intro'
           if (id && !out.fight) { out.fight = { id, before: quiet ? '' : this.text(texts[0] ?? ''), defeat: this.text(texts[quiet ? 0 : 1] ?? '') }; list.length = 0 } else if (out.fight) return list
-        } else if (/^(goto|call)_if_/.test(op) && this.holds(op.replace(/^(goto|call)_if_/, ''), args)) {
+        } else if (/^(goto|call)_if_/.test(op) && this.holds(op.replace(/^(goto|call)_if_/, ''), args, also)) {
           const then = walk(args[args.length - 1], depth + 1)
           if (op.startsWith('goto')) return [...list, ...then]
           list.push(...then)
@@ -136,9 +107,10 @@ class Scripts {
     const blocks = walk(label, 0)
     return { blocks: blocks.length > 40 ? blocks.slice(0, 40) : blocks, ...out }
   }
-  private holds(how: string, a: string[]): boolean {
-    if (how === 'set') return this.flags.has(a[0])
-    if (how === 'unset') return !this.flags.has(a[0])
+  private holds(how: string, a: string[], also: string[]): boolean {
+    const on = this.flags.has(a[0]) || also.includes(a[0])
+    if (how === 'set') return on
+    if (how === 'unset') return !on
     if (how === 'not_defeated') return true
     // Only story numbers, which begin at 0. The rest are worked out by code.
     if (!/^VAR_[A-Z]/.test(a[0]) || /^VAR_(RESULT|FACING|LAST_TALKED|TEMP)/.test(a[0])) return false
@@ -149,12 +121,13 @@ class Scripts {
 
 /* ---------------------------------------------------------------- maps */
 
-export async function readMaps(t: MapTools): Promise<{ maps: Record<string, GameMap>; tilesets: Record<string, Tileset> }> {
+export async function readMaps(t: MapTools): Promise<{ maps: Record<string, GameMap>; tilesets: Record<string, Tileset>; switches: Record<string, string> }> {
+  const switches: Record<string, string> = {}
   const maps: Record<string, GameMap> = {}, tilesets: Record<string, Tileset> = {}
   const { read, bytes, note } = t
   const json = async (p: string) => { try { return JSON.parse(await read(p)) } catch { return null } }
   const layouts = new Map<string, any>(((await json('data/layouts/layouts.json'))?.layouts ?? []).filter((l: any) => l?.id).map((l: any) => [l.id, l]))
-  if (!layouts.size) return { maps, tilesets }
+  if (!layouts.size) return { maps, tilesets, switches }
 
   /* Tile pictures */
   const symbols = new Map<string, string[]>()
@@ -181,53 +154,16 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     return out
   }
 
-  interface Look { slot: number; ground: number; over: number; kind: TileKind; does: string }
-  interface Pair { ids: string[]; look: (n: number) => Look | null }
-  const sheets = new Map<string, { sheet: Sheet; name: string; looks: Map<number, Look>; votes: Map<number, number>; kinds: Map<number, TileKind> }>()
+  const sheets = new TileSheets(behaviours)
   const pairs = new Map<string, Pair | null>()
   const pair = async (l: any): Promise<Pair | null> => {
     const key = `${l.primary_tileset}+${l.secondary_tileset}`
-    if (pairs.has(key)) return pairs.get(key)!
-    const wide = l.layout_version === 'frlg', N = wide ? 640 : 512, P = wide ? 7 : 6
-    const a = await half(l.primary_tileset, wide), b = await half(l.secondary_tileset, wide)
-    if (!a || !b) { pairs.set(key, null); return null }
-    const colours: number[][] = [[0, 0, 0], [0, 0, 0]]
-    for (let p = 0; p < 13; p++) for (let c = 1; c < 16; c++) colours.push((p < P ? a : b).pals[p]?.[c] ?? [0, 0, 0])
-    const short = (s: string) => s.replace('gTileset_', ''), one = `ex-${toID(short(l.primary_tileset))}`, two = `${one}-${toID(short(l.secondary_tileset))}`
-    const sheetOf = (id: string, name: string) => { if (!sheets.has(id)) sheets.set(id, { sheet: new Sheet(colours), name, looks: new Map(), votes: new Map(), kinds: new Map() }); return sheets.get(id)! }
-    const main = sheetOf(one, words(short(l.primary_tileset))), extra = sheetOf(two, words(short(l.secondary_tileset)))
-    const draw = (e: Uint16Array, into: Uint8Array) => {
-      for (let q = 0; q < 4; q++) {
-        const v = e[q], n = v & 0x3ff, from = n < N ? a.tiles : b.tiles, at = (n < N ? n : n - N) * 64, pal = v >> 12
-        for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
-          const c = from[at + (v & 0x800 ? 7 - y : y) * 8 + (v & 0x400 ? 7 - x : x)] ?? 0
-          if (c && pal < 13) into[((q >> 1) * 8 + y) * 16 + (q & 1) * 8 + x] = 2 + pal * 15 + c - 1
-        }
-      }
+    if (!pairs.has(key)) {
+      const wide = l.layout_version === 'frlg', a = await half(l.primary_tileset, wide), b = await half(l.secondary_tileset, wide), short = (s: string) => s.replace('gTileset_', '')
+      const one = `ex-${toID(short(l.primary_tileset))}`
+      pairs.set(key, a && b ? sheets.pair(a, b, [one, `${one}-${toID(short(l.secondary_tileset))}`], [words(short(l.primary_tileset)), words(short(l.secondary_tileset))], wide) : null)
     }
-    const make = (n: number): Look | null => {
-      const h = n < N ? a : b, i = n < N ? n : n - N
-      if ((i + 1) * 8 > h.meta.length || i >= h.attr.length) return null
-      const e = h.meta.subarray(i * 8, i * 8 + 8), layer = h.attr[i] >> 16
-      // A shared tile that borrows from the other half looks different on every map set.
-      const slot = n >= N || e.some((v) => (v & 0x3ff) >= N || v >> 12 >= P) ? 1 : 0, s = slot ? extra : main
-      if (s.looks.has(n)) return s.looks.get(n)!
-      const ground = new Uint8Array(256), over = new Uint8Array(256)
-      draw(e.subarray(0, 4), ground)
-      draw(e.subarray(4, 8), layer === 1 ? ground : over)
-      for (let k = 0; k < 256; k++) ground[k] ||= 1
-      const does = behaviours.get(h.attr[i] & 0xffff) ?? ''
-      const look: Look = { slot, ground: s.sheet.add(ground), over: s.sheet.share(over), kind: kindOf(does), does }
-      s.looks.set(n, look)
-      s.kinds.set(look.ground, look.kind)
-      return look
-    }
-    // The whole set, in its own order, so it's useful for making new maps too.
-    for (let n = 0; n < Math.min(N, a.meta.length >> 3); n++) if (!a.meta.subarray(n * 8, n * 8 + 8).some((v) => (v & 0x3ff) >= N || v >> 12 >= P)) make(n)
-    for (let n = 0; n < b.meta.length >> 3; n++) make(N + n)
-    const out = { ids: [one, two], look: make }
-    pairs.set(key, out)
-    return out
+    return pairs.get(key)!
   }
 
   /* What's known at the start of the story */
@@ -253,12 +189,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     if (!p || !b || b.length < w * h * 2) { note('Maps that couldn’t be read', words(name)); continue }
     raw.set(j.id, { j, name, id: mapId(name), p, grid: u16(b), w, h })
   }
-  // A tile is solid if most maps say so; the exceptions are marked on the map itself.
-  for (const { grid, p } of raw.values()) for (const v of grid) {
-    const k = p.look(v & 0x3ff)
-    if (k?.kind === 'floor') { const s = sheets.get(p.ids[k.slot])!; s.votes.set(k.ground, (s.votes.get(k.ground) ?? 0) + (v & 0xc00 ? 1 : -1)) }
-  }
-  for (const s of sheets.values()) for (const [i, v] of s.votes) if (v > 0) s.kinds.set(i, 'wall')
+  for (const { grid, p } of raw.values()) for (const v of grid) sheets.vote(p, v & 0x3ff, (v & 0xc00) !== 0)
+  sheets.settle()
 
   /* Second pass: everything else */
   n = 0
@@ -272,9 +204,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0
       m.layers.detail[i] = 0
       m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0
-      const solid = (grid[i] & 0xc00) !== 0, usual = k ? sheets.get(p.ids[k.slot])!.kinds.get(k.ground)! : 'wall'
-      // Ledges, water and counters are solid in their own way.
-      m.solid[i] = usual === 'floor' || usual === 'grass' || usual === 'cave' ? (solid ? 1 : 0) : usual === 'wall' && !solid ? 2 : 0
+      m.solid[i] = sheets.mark(p, k, (grid[i] & 0xc00) !== 0)
     }
     const edge = await bytes(layouts.get(j.layout).border_filepath), be = edge && edge.length > 1 ? p.look(u16(edge)[0] & 0x3ff) : null
     m.border = be ? cell(be.slot, be.ground) : 0
@@ -295,6 +225,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     ;(j.object_events || []).forEach((o: any, k: number) => {
       if (o.type === 'clone' || !o.graphics_id || hidden.has(o.flag)) return
       if (/ITEM_BALL/.test(o.graphics_id)) { const it = item(o.trainer_sight_or_berry_tree_id) || item(/^\s*finditem\s+(\w+)/m.exec(s.lines(o.script))?.[1] ?? ''); if (it) put({ kind: 'item', name: 'Item', x: o.x, y: o.y, item: it, qty: 1 }, k); return }
+      // Nobody to see, but something still happens when you press the button here.
+      if (/_INVISIBLE$/.test(o.movement_type ?? '')) { const r = s.play(o.script); if (r.blocks.length && !r.fight) put({ kind: 'sign', name: 'Hidden event', x: o.x, y: o.y, script: r.blocks }, k); return }
       const sprite = t.character(o.graphics_id)
       const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
       if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }
@@ -309,7 +241,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
         if (after?.t === 'say') fight.after = after.text
       }
       put({ kind: 'character', name: fight ? fight.name : words(String(o.script ?? '').replace(/^.*EventScript_/, '')).replace(/^0x0$/, '') || 'Person', x: o.x, y: o.y, sprite, dir,
-        movement: /WANDER|WALK_/.test(mv) ? 'wander' : /LOOK_AROUND|ROTATE|FACE_\w+_AND_/.test(mv) ? 'look' : 'still', script: fight ? [] : r.blocks,
+        movement: /WANDER|WALK_/.test(mv) ? 'wander' : /LOOK_AROUND|ROTATE|FACE_\w+_AND_/.test(mv) ? 'look' : 'still', script: fight ? [] : once(r.blocks, () => s.play(o.script, r.set).blocks, `${id}-gift${k + 1}`, words(String(o.script ?? '').replace(/^.*EventScript_/, '')) || 'someone', switches),
         trainer: fight ? { id: fight.id, sight: o.trainer_type === 'TRAINER_TYPE_NONE' ? 0 : Math.max(0, Math.min(9, Number(o.trainer_sight_or_berry_tree_id) || 0)) } : null }, k)
     })
     ;(j.bg_events || []).forEach((e: any, k: number) => {
@@ -342,13 +274,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     maps[id] = m
   }
 
-  for (const [id, s] of sheets) {
-    if (!s.sheet.pics.length) continue
-    const image = `expansion/tilesets/${id.slice(3)}.png`
-    t.files.set(image, s.sheet.png())
-    tilesets[id] = { id, name: s.name, image, columns: COLUMNS, count: s.sheet.pics.length, kinds: Object.fromEntries([...s.kinds].filter(([, k]) => k !== 'floor')), terrains: [], stamps: [] }
-  }
+  Object.assign(tilesets, sheets.finish(t.files, (id) => `expansion/tilesets/${id.slice(3)}.png`))
   // A few maps have nothing in one of their two halves.
   for (const m of Object.values(maps)) if (m.tilesets.some((x) => !tilesets[x])) { note('Maps that couldn’t be read', m.name); delete maps[m.id] }
-  return { maps, tilesets }
+  return { maps, tilesets, switches }
 }

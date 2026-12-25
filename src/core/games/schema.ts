@@ -82,6 +82,8 @@ export interface GameAdapter {
   /* ------------------------------------------------- Pokémon species */
   species: EntryHandle[]
   speciesFields: FieldSpec[]
+  /** Where the expansion keeps its main tables, for the studio's importer. */
+  tables?: { species: { base: number; stride: number; pointers: number | null }; items: { base: number; stride: number } | null }
   readSpecies(id: number): Record<string, FieldValue>
   writeSpeciesField(id: number, key: string, value: FieldValue): void
   /** Max name length in characters; null = names not editable. */
