@@ -356,3 +356,9 @@ games never set it.
 
 ## Later
 Custom window icons on Windows, signed builds.
+
+## Checking on every system
+`.github/workflows/desktop.yml` runs on real Windows, Mac and Linux machines
+when the desktop code changes. `scripts/play-export.ts` exports the starter
+game, unzips it as that system would, plays, saves and reopens it, then the
+installer is built and the studio opened. Only original art is used.

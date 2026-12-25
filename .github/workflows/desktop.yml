@@ -1,0 +1,54 @@
+name: Desktop apps
+
+# Exports the starter game, which is all original art, on each system and plays
+# it there. Then builds the studio's installer and opens the studio.
+on:
+  push:
+    branches: [main]
+    paths:
+      - desktop/**
+      - scripts/play-export.ts
+      - src/player/**
+      - electron-builder.yml
+      - package-lock.json
+      - .github/workflows/desktop.yml
+  pull_request:
+    paths:
+      - desktop/**
+      - scripts/play-export.ts
+      - src/player/**
+      - electron-builder.yml
+      - package-lock.json
+      - .github/workflows/desktop.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  play:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx tsx desktop/build.ts --runtime
+      - name: Play an exported game
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run play:export
+        timeout-minutes: 8
+      - name: Build the installer
+        run: npx electron-builder --publish never
+      - name: Open the studio
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run play:export -- --studio
+        timeout-minutes: 5

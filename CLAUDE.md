@@ -15,6 +15,7 @@ npm run dev      # local dev server
 npm run desktop      # build and open the desktop game studio
 npm run dist         # installers for this computer's system
 npm run play:starter # plays the starter game in the desktop app (after a build)
+npm run play:export  # exports the starter game for this system and plays it
 npm run check:expansion  # the weekly emerald-expansion check, read-only
 
 npm run audit:formchanges <rom.gba>   # every battle form can revert

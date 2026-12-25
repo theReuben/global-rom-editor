@@ -19,6 +19,7 @@
     "dist": "npm run build && tsx desktop/build.ts --runtime && electron-builder",
     "import:expansion": "tsx scripts/import-expansion.ts",
     "play:starter": "tsx desktop/build.ts && tsx scripts/play-starter.ts",
+    "play:export": "tsx scripts/play-export.ts",
     "check:expansion": "tsx scripts/expansion/check.ts"
   },
   "dependencies": {
