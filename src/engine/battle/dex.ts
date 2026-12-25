@@ -1,0 +1,147 @@
+/** Turns a project's Pokémon and moves into rules the battle simulator runs. */
+import { Dex, toID } from '@pkmn/sim'
+import type { CustomMove, Project } from '../project'
+
+export type SimDex = typeof Dex
+
+export interface MoveInfo {
+  id: string
+  name: string
+  type: string
+  category: 'Physical' | 'Special' | 'Status'
+  power: number
+  accuracy: number
+  pp: number
+  desc: string
+  /** False for a move the project defined itself. */
+  builtin: boolean
+}
+
+let counter = 0
+const builtinCache = new Map<number, MoveInfo[]>()
+
+export const baseDex = (gen: number): SimDex => (gen >= 9 ? Dex : Dex.forGen(gen))
+
+function info(dex: SimDex, id: string): MoveInfo {
+  const m = dex.moves.get(id)
+  return {
+    id: m.id, name: m.name, type: m.type, category: m.category, power: m.basePower,
+    accuracy: m.accuracy === true ? 0 : m.accuracy, pp: m.pp, desc: m.shortDesc || m.desc, builtin: true,
+  }
+}
+
+/** Every ordinary move the simulator knows, minus Z, Max and joke moves. */
+export function builtinMoves(gen: number): MoveInfo[] {
+  let list = builtinCache.get(gen)
+  if (!list) {
+    const dex = baseDex(gen)
+    list = Object.keys(dex.data.Moves)
+      .map((id) => dex.moves.get(id))
+      .filter((m) => m.exists && !m.isZ && !m.isMax && m.isNonstandard !== 'CAP' && m.isNonstandard !== 'Custom' && m.isNonstandard !== 'LGPE' && !(m as any).realMove)
+      .map((m) => info(dex, m.id))
+      .sort((a, b) => a.name.localeCompare(b.name))
+    builtinCache.set(gen, list)
+  }
+  return list
+}
+
+export function builtinAbilities(): { id: string; name: string; desc: string }[] {
+  return Object.keys(Dex.data.Abilities)
+    .map((id) => Dex.abilities.get(id))
+    .filter((a) => a.exists && a.id !== 'noability' && a.isNonstandard !== 'CAP' && a.isNonstandard !== 'Custom')
+    .map((a) => ({ id: a.id, name: a.name, desc: a.shortDesc }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Items that do something when held. */
+export function builtinHeldItems(): { id: string; name: string; desc: string }[] {
+  return Object.keys(Dex.data.Items)
+    .map((id) => Dex.items.get(id))
+    .filter((i) => i.exists && !i.isPokeball && !i.zMove && !i.megaStone && i.isNonstandard !== 'CAP' && i.isNonstandard !== 'Custom')
+    .map((i) => ({ id: i.id, name: i.name, desc: i.shortDesc }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** Everything a battle needs to know about one project's data. */
+export class GameDex {
+  readonly dex: SimDex
+  readonly format: any
+  private readonly customMoves: Record<string, CustomMove>
+
+  constructor(p: Project) {
+    const gen = p.rules.mechanics
+    const base = baseDex(gen)
+    const modId = `studio${++counter}`
+    this.customMoves = p.moves
+
+    const Pokedex: Record<string, any> = {}
+    const FormatsData: Record<string, any> = {}
+    for (const s of Object.values(p.species)) {
+      const abilities: Record<string, string> = { 0: Dex.abilities.get(s.abilities[0]).name || 'No Ability' }
+      if (s.abilities[1]) abilities[1] = Dex.abilities.get(s.abilities[1]).name
+      if (s.abilities[2]) abilities.H = Dex.abilities.get(s.abilities[2]).name
+      Pokedex[s.id] = {
+        // Keeping the built-in entry underneath preserves things like formes
+        // that some abilities and moves look up by name.
+        ...(base.data.Pokedex[s.id as keyof typeof base.data.Pokedex] ?? {}),
+        num: s.num || 1, name: Dex.species.get(s.id).exists ? Dex.species.get(s.id).name : s.id,
+        types: s.types.filter(Boolean), baseStats: { ...s.stats }, abilities,
+        heightm: s.height, weightkg: s.weight, color: 'Green', eggGroups: ['Monster'],
+      }
+      FormatsData[s.id] = {}
+    }
+
+    const Moves: Record<string, any> = {}
+    for (const m of Object.values(p.moves)) {
+      const from: any = base.data.Moves[m.basedOn as keyof typeof base.data.Moves] ?? base.data.Moves['tackle' as keyof typeof base.data.Moves]
+      Moves[m.id] = {
+        ...from, num: 9000 + Object.keys(Moves).length, name: m.id, realMove: undefined, inherit: undefined,
+        type: m.type, category: m.category, basePower: m.power, accuracy: m.accuracy || true, pp: m.pp, noPPBoosts: true,
+        shortDesc: m.desc, desc: m.desc,
+      }
+      if (m.category === 'Status') Moves[m.id].basePower = 0
+    }
+
+    // Older rule sets don't know newer types; bring them along so any
+    // type can be used with any generation's mechanics.
+    const TypeChart: Record<string, any> = {}
+    for (const [id, t] of Object.entries(Dex.data.TypeChart) as [string, any][]) {
+      const old: any = base.data.TypeChart[id as keyof typeof base.data.TypeChart]
+      TypeChart[id] = old && !old.isNonstandard
+        ? { ...old, damageTaken: { ...t.damageTaken, ...old.damageTaken } }
+        : { ...t, isNonstandard: null }
+    }
+
+    this.dex = Dex.mod(modId as any, {
+      Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen },
+      Pokedex, FormatsData, Moves, TypeChart,
+    } as any)
+    this.format = {
+      id: modId, name: modId, effectType: 'Format', mod: modId, ruleset: [], banlist: [], unbanlist: [], restricted: [],
+      gameType: 'singles', playerCount: 2, exists: true, debug: true,
+    }
+  }
+
+  move(id: string): MoveInfo {
+    const c = this.customMoves[id]
+    if (c) return { id, name: c.name, type: c.type, category: c.category, power: c.power, accuracy: c.accuracy, pp: c.pp, desc: c.desc, builtin: false }
+    return info(this.dex, id)
+  }
+  readonly ppOf = (id: string) => (id === 'struggle' ? 1 : this.move(id).pp || 5)
+
+  abilityName(id: string) {
+    return this.dex.abilities.get(id).name || '—'
+  }
+
+  /** Damage multiplier of an attacking type against a set of types. */
+  effectiveness(type: string, against: string[]): number {
+    let k = 1
+    for (const t of against) {
+      const v = this.dex.types.get(t).damageTaken?.[type]
+      k *= v === 1 ? 2 : v === 2 ? 0.5 : v === 3 ? 0 : 1
+    }
+    return k
+  }
+}
+
+export { toID }

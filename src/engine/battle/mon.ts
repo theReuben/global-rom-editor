@@ -1,0 +1,105 @@
+/** An individual Pokémon, as it lives in the party, the box and the save file. */
+import { STATS, type Project, type Species, type Stats } from '../project'
+import { calcStats, expForLevel, NATURES, type Status } from './formulas'
+
+export interface Mon {
+  uid: string
+  species: string
+  nickname: string
+  level: number
+  exp: number
+  ivs: Stats
+  evs: Stats
+  nature: string
+  ability: string
+  gender: 'M' | 'F' | 'N'
+  shiny: boolean
+  moves: { id: string; pp: number }[]
+  hp: number
+  status: Status
+  item: string
+  friendship: number
+}
+
+const stats = (f: () => number) => Object.fromEntries(STATS.map((s) => [s, f()])) as Stats
+export const zeroStats = () => stats(() => 0)
+
+/** Looks up a move's base PP; supplied by the battle dex so this file stays light. */
+export type PpOf = (move: string) => number
+
+/** The last four moves learned by this level, oldest first. */
+export function movesAt(s: Species, level: number): string[] {
+  const out: string[] = []
+  for (const l of [...s.learnset].sort((a, b) => a.level - b.level))
+    if (l.level <= level && !out.includes(l.move)) out.push(l.move)
+  return out.slice(-4)
+}
+
+export function createMon(
+  p: Project,
+  species: string,
+  level: number,
+  ppOf: PpOf,
+  opts: { moves?: string[]; item?: string; perfect?: boolean; random?: () => number } = {},
+): Mon {
+  const s = p.species[species]
+  if (!s) throw new Error(`Unknown Pokémon "${species}"`)
+  const random = opts.random ?? Math.random
+  const pick = (n: number) => Math.floor(random() * n)
+  const abilities = s.abilities.slice(0, 2).filter(Boolean)
+  const natures = Object.keys(NATURES)
+  let moves = opts.moves?.filter(Boolean) ?? []
+  if (!moves.length) moves = movesAt(s, level)
+  if (!moves.length) moves = ['struggle']
+  const mon: Mon = {
+    uid: Math.floor(random() * 2 ** 48).toString(36) + pick(1e6).toString(36),
+    species, nickname: '', level,
+    exp: expForLevel(s.growth, level),
+    ivs: stats(() => (opts.perfect ? 31 : pick(32))),
+    evs: zeroStats(),
+    nature: natures[pick(natures.length)],
+    ability: abilities[pick(abilities.length)] ?? '',
+    gender: s.female === null ? 'N' : random() * 100 < s.female ? 'F' : 'M',
+    shiny: p.rules.shinyOdds > 0 && pick(p.rules.shinyOdds) === 0,
+    moves: moves.map((id) => ({ id, pp: ppOf(id) })),
+    hp: 0, status: '', item: opts.item ?? '', friendship: 70,
+  }
+  mon.hp = monStats(p, mon).hp
+  return mon
+}
+
+export const monStats = (p: Project, m: Mon) => calcStats(p.species[m.species].stats, m.level, m.ivs, m.evs, m.nature)
+export const monName = (p: Project, m: Mon) => m.nickname || p.species[m.species]?.name || '???'
+
+export function healMon(p: Project, m: Mon, ppOf: PpOf) {
+  m.hp = monStats(p, m).hp
+  m.status = ''
+  for (const mv of m.moves) mv.pp = ppOf(mv.id)
+}
+
+/** Raises EXP to match, keeping damage taken as it was. */
+export function setLevel(p: Project, m: Mon, level: number) {
+  const before = monStats(p, m).hp
+  m.level = level
+  if (m.hp > 0) m.hp += monStats(p, m).hp - before
+}
+
+export function evolveMon(p: Project, m: Mon, to: string) {
+  const from = p.species[m.species]
+  const next = p.species[to]
+  const before = monStats(p, m).hp
+  const slot = Math.max(0, from.abilities.indexOf(m.ability))
+  m.species = to
+  m.ability = next.abilities[slot] || next.abilities[0] || m.ability
+  if (m.hp > 0) m.hp = Math.max(1, m.hp + monStats(p, m).hp - before)
+}
+
+export function evolutionFor(p: Project, m: Mon, item?: string): string | null {
+  for (const e of p.species[m.species].evolutions) {
+    if (!p.species[e.to]) continue
+    if (item) { if (e.method === 'item' && e.item === item) return e.to; continue }
+    if (e.method === 'level' && m.level >= (e.level ?? 1)) return e.to
+    if (e.method === 'friendship' && m.friendship >= 160) return e.to
+  }
+  return null
+}

@@ -1,0 +1,490 @@
+/**
+ * The game project: everything a creator makes, as plain JSON plus a bag of
+ * binary assets. The editor edits it, the runtime plays it, the exporter
+ * ships it. Nothing in here depends on the DOM.
+ */
+
+export const PROJECT_FORMAT = 1
+export const TILE = 16
+
+export type Dir = 'down' | 'up' | 'left' | 'right'
+export const DIRS: Dir[] = ['down', 'up', 'left', 'right']
+export const DELTA: Record<Dir, [number, number]> = { down: [0, 1], up: [0, -1], left: [-1, 0], right: [1, 0] }
+export const OPPOSITE: Record<Dir, Dir> = { down: 'up', up: 'down', left: 'right', right: 'left' }
+
+/* ------------------------------------------------------------- tilesets */
+
+/** What a tile does when something stands on it or walks into it. */
+export type TileKind =
+  | 'floor'
+  | 'wall'
+  | 'grass'
+  | 'cave'
+  | 'water'
+  | 'ledge-down'
+  | 'ledge-left'
+  | 'ledge-right'
+  /** Solid, but you can talk to someone standing behind it. */
+  | 'counter'
+
+export const TILE_KINDS: { id: TileKind; label: string; hint: string }[] = [
+  { id: 'floor', label: 'Walkable', hint: 'Anyone can walk here' },
+  { id: 'wall', label: 'Solid', hint: 'Blocks movement' },
+  { id: 'grass', label: 'Tall grass', hint: 'Wild Pokémon appear here' },
+  { id: 'cave', label: 'Cave floor', hint: 'Walkable; wild Pokémon appear here' },
+  { id: 'water', label: 'Water', hint: 'Blocks movement' },
+  { id: 'ledge-down', label: 'Ledge ↓', hint: 'Can only be hopped downwards' },
+  { id: 'ledge-left', label: 'Ledge ←', hint: 'Can only be hopped to the left' },
+  { id: 'ledge-right', label: 'Ledge →', hint: 'Can only be hopped to the right' },
+  { id: 'counter', label: 'Counter', hint: 'Solid, but you can talk across it' },
+]
+
+export type LayerName = 'ground' | 'detail' | 'over'
+export const LAYERS: LayerName[] = ['ground', 'detail', 'over']
+
+/** Smart terrain: paints matching edges by itself. */
+export interface Terrain {
+  id: string
+  name: string
+  layer: LayerName
+  /** Tile index per entry of BLOB_MASKS (see terrain.ts), 47 long, or 1 for a plain fill. */
+  tiles: number[]
+  /** Extra look-alike tiles sprinkled in when filling plain terrain. */
+  variants?: number[]
+}
+
+/** A multi-tile object that is dropped on the map in one go. */
+export interface Stamp {
+  id: string
+  name: string
+  category: string
+  w: number
+  h: number
+  /** w*h tile indices per layer; -1 leaves the map alone. */
+  layers: Partial<Record<LayerName, number[]>>
+  /** Where the door is, relative to the top-left, for buildings you can enter. */
+  door?: [number, number]
+  /** Interior template offered when the building is dropped. */
+  interior?: string
+}
+
+export interface Tileset {
+  id: string
+  name: string
+  /** Asset path of the tile sheet (16×16 tiles). */
+  image: string
+  columns: number
+  count: number
+  kinds: Record<number, TileKind>
+  terrains: Terrain[]
+  stamps: Stamp[]
+}
+
+/* ----------------------------------------------------------------- maps */
+
+/** A cell holds 0 (empty) or `(tilesetSlot << 16) | (tileIndex + 1)`. */
+export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
+export const cellSlot = (v: number) => v >>> 16
+export const cellTile = (v: number) => (v & 0xffff) - 1
+
+export interface Condition {
+  /** 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon. */
+  kind: 'switch' | 'var' | 'item' | 'party'
+  /** Switch / variable / item id. */
+  id: string
+  op?: '>=' | '<=' | '='
+  value?: number | boolean
+}
+
+interface ObjectBase {
+  id: string
+  name: string
+  x: number
+  y: number
+  /** Only present in the world while this holds. */
+  showIf?: Condition | null
+}
+export interface CharacterObject extends ObjectBase {
+  kind: 'character'
+  sprite: string
+  dir: Dir
+  movement: 'still' | 'look' | 'wander'
+  script: Block[]
+  /** Makes them battle when they spot the player. */
+  trainer?: { id: string; sight: number } | null
+}
+export interface DoorObject extends ObjectBase {
+  kind: 'door'
+  to: { map: string; x: number; y: number; dir: Dir } | null
+  /** Walk onto it, or press towards it from this side (used for exit mats). */
+  exit?: Dir | null
+}
+export interface SignObject extends ObjectBase {
+  kind: 'sign'
+  script: Block[]
+}
+export interface ItemObject extends ObjectBase {
+  kind: 'item'
+  item: string
+  qty: number
+  hidden?: boolean
+}
+export interface TriggerObject extends ObjectBase {
+  kind: 'trigger'
+  w: number
+  h: number
+  once: boolean
+  script: Block[]
+}
+export type MapObject = CharacterObject | DoorObject | SignObject | ItemObject | TriggerObject
+export type ObjectKind = MapObject['kind']
+
+export interface Encounter {
+  species: string
+  min: number
+  max: number
+  weight: number
+}
+
+export type Edge = 'north' | 'south' | 'west' | 'east'
+export interface Connection {
+  map: string
+  /** Shift of the neighbour along the shared edge, in tiles. */
+  offset: number
+}
+
+export interface GameMap {
+  id: string
+  name: string
+  w: number
+  h: number
+  /** Tileset ids; cells refer to them by position. */
+  tilesets: string[]
+  layers: Record<LayerName, number[]>
+  /** Per-cell override: 0 = follow the tiles, 1 = solid, 2 = walkable. */
+  solid: number[]
+  /** What fills the view beyond the edge of the map. */
+  border: number
+  objects: MapObject[]
+  connections: Partial<Record<Edge, Connection>>
+  encounters: { rate: number; list: Encounter[] }
+  music: string
+  backdrop: 'field' | 'cave' | 'indoor'
+  indoor: boolean
+}
+
+/* --------------------------------------------------------------- events */
+
+export type Block =
+  | { t: 'say'; text: string; name?: string }
+  | { t: 'ask'; text: string; yes: Block[]; no: Block[] }
+  | { t: 'if'; cond: Condition; then: Block[]; else: Block[] }
+  | { t: 'switch'; id: string; on: boolean }
+  | { t: 'var'; id: string; op: 'set' | 'add'; value: number }
+  | { t: 'giveItem'; item: string; qty: number }
+  | { t: 'takeItem'; item: string; qty: number }
+  | { t: 'money'; amount: number }
+  | { t: 'givePokemon'; species: string; level: number }
+  | { t: 'trainerBattle'; trainer: string }
+  | { t: 'wildBattle'; species: string; level: number }
+  | { t: 'heal' }
+  | { t: 'shop'; items: string[] }
+  | { t: 'warp'; map: string; x: number; y: number; dir: Dir }
+  | { t: 'move'; who: string; steps: Dir[] }
+  | { t: 'face'; who: string; dir: Dir | 'player' }
+  | { t: 'wait'; ms: number }
+  | { t: 'sound'; id: string }
+  | { t: 'music'; id: string }
+  | { t: 'end' }
+export type BlockType = Block['t']
+
+/* ------------------------------------------------------------- database */
+
+export type StatId = 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe'
+export const STATS: StatId[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe']
+export type Stats = Record<StatId, number>
+
+export type Growth = 'mediumFast' | 'mediumSlow' | 'fast' | 'slow' | 'erratic' | 'fluctuating'
+
+export interface Evolution {
+  method: 'level' | 'item' | 'friendship' | 'other'
+  level?: number
+  item?: string
+  /** For 'other': a note on what the source game required. */
+  note?: string
+  to: string
+}
+
+export interface Species {
+  id: string
+  name: string
+  /** National-dex style number, only used for ordering and display. */
+  num: number
+  types: string[]
+  stats: Stats
+  /** Ability ids: first, second, hidden ('' when absent). */
+  abilities: [string, string, string]
+  catchRate: number
+  expYield: number
+  growth: Growth
+  /** Chance of being female in percent, or null for genderless. */
+  female: number | null
+  height: number
+  weight: number
+  category: string
+  dex: string
+  learnset: { level: number; move: string }[]
+  evolutions: Evolution[]
+  sprites: { front: string; back: string; shinyFront?: string; shinyBack?: string; icon?: string; overworld?: string }
+}
+
+export type MoveCategory = 'Physical' | 'Special' | 'Status'
+/** A creator-made move. Its effect is borrowed from a built-in one. */
+export interface CustomMove {
+  id: string
+  name: string
+  type: string
+  category: MoveCategory
+  power: number
+  /** 0 = never misses. */
+  accuracy: number
+  pp: number
+  desc: string
+  basedOn: string
+}
+
+export type ItemEffect =
+  | { kind: 'none' }
+  | { kind: 'ball'; bonus: number }
+  | { kind: 'heal'; hp: number }
+  | { kind: 'cure'; status: 'all' | 'psn' | 'par' | 'slp' | 'brn' | 'frz' }
+  | { kind: 'revive'; percent: number }
+  | { kind: 'evolve' }
+  /** Held in battle; behaves like this built-in item. */
+  | { kind: 'held'; as: string }
+
+export interface Item {
+  id: string
+  name: string
+  desc: string
+  pocket: 'items' | 'balls' | 'key'
+  price: number
+  icon: string
+  effect: ItemEffect
+}
+
+export interface TrainerMon {
+  species: string
+  level: number
+  moves: string[]
+  item: string
+}
+export interface Trainer {
+  id: string
+  name: string
+  title: string
+  sprite: string
+  party: TrainerMon[]
+  money: number
+  before: string
+  defeat: string
+  after: string
+  skill: 'easy' | 'normal' | 'smart'
+  music: string
+}
+
+/* -------------------------------------------------------------- project */
+
+/** A 'sheet' is a 9-frame walk cycle; see spriteFrame in render.ts. */
+export interface CharacterSprite {
+  id: string
+  name: string
+  image: string
+  frameW: number
+  frameH: number
+}
+
+export interface Rules {
+  /** Which generation's battle mechanics to use. */
+  mechanics: 3 | 4 | 5 | 6 | 7 | 8 | 9
+  /** Whole party earns EXP, as in later games. */
+  sharedExp: boolean
+  shinyOdds: number
+  running: boolean
+  /** Money lost on a blackout, percent. */
+  blackoutLoss: number
+}
+
+export interface Credit {
+  /** What it covers, e.g. "Pokémon sprites". */
+  what: string
+  who: string
+}
+
+export interface Project {
+  format: number
+  id: string
+  title: string
+  author: string
+  view: 'classic' | 'wide'
+  start: { map: string; x: number; y: number; dir: Dir; sprite: string; name: string; money: number }
+  startItems: { item: string; qty: number }[]
+  rules: Rules
+  maps: Record<string, GameMap>
+  mapOrder: string[]
+  tilesets: Record<string, Tileset>
+  characters: Record<string, CharacterSprite>
+  species: Record<string, Species>
+  moves: Record<string, CustomMove>
+  items: Record<string, Item>
+  trainers: Record<string, Trainer>
+  /** Names for story switches and variables, keyed by id. */
+  switches: Record<string, string>
+  variables: Record<string, string>
+  /** Music and sound ids → asset path or `chip:` built-in. */
+  audio: Record<string, { name: string; src: string; kind: 'music' | 'sound' }>
+  credits: Credit[]
+}
+
+/** Binary files by project-relative path, e.g. `pokemon/leafling/front.png`. */
+export type Assets = Map<string, Uint8Array>
+
+export const VIEWS = { classic: { w: 240, h: 160 }, wide: { w: 320, h: 180 } } as const
+
+export const TYPES = [
+  'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice', 'Fighting', 'Poison', 'Ground',
+  'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy',
+] as const
+
+export function slug(name: string): string {
+  return (
+    name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '') || 'item'
+  )
+}
+
+/** First of `base`, `base2`, `base3`… that is not taken. */
+export function freshId(taken: Record<string, unknown> | Set<string>, base: string): string {
+  const has = (k: string) => (taken instanceof Set ? taken.has(k) : Object.prototype.hasOwnProperty.call(taken, k))
+  const root = slug(base)
+  if (!has(root)) return root
+  let n = 2
+  while (has(root + n)) n++
+  return root + n
+}
+
+export function emptyMap(id: string, name: string, w: number, h: number, tileset: string, fill = 0): GameMap {
+  const n = w * h
+  return {
+    id, name, w, h,
+    tilesets: [tileset],
+    layers: { ground: Array(n).fill(fill), detail: Array(n).fill(0), over: Array(n).fill(0) },
+    solid: Array(n).fill(0),
+    border: fill,
+    objects: [],
+    connections: {},
+    encounters: { rate: 10, list: [] },
+    music: '',
+    backdrop: 'field',
+    indoor: false,
+  }
+}
+
+/** Behaviour of a cell: the topmost tile with an opinion wins; `solid` overrides. */
+export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
+  if (x < 0 || y < 0 || x >= m.w || y >= m.h) return 'wall'
+  const i = y * m.w + x
+  if (m.solid[i] === 1) return 'wall'
+  let kind: TileKind = 'floor'
+  for (const layer of ['ground', 'detail'] as const) {
+    const v = m.layers[layer][i]
+    if (!v) continue
+    const k = p.tilesets[m.tilesets[cellSlot(v)]]?.kinds[cellTile(v)]
+    // Detail tiles only speak up when they do something, so a flower on
+    // water leaves it water - but a bridge must be marked walkable.
+    if (k) kind = k
+    else if (layer === 'ground') kind = 'floor'
+  }
+  if (m.solid[i] === 2 && (kind === 'wall' || kind === 'water' || kind === 'counter')) return 'floor'
+  return kind
+}
+
+/** Every nested block list of a script, for searching and validation. */
+export function* walkBlocks(list: Block[]): Generator<Block> {
+  for (const b of list) {
+    yield b
+    if (b.t === 'ask') { yield* walkBlocks(b.yes); yield* walkBlocks(b.no) }
+    if (b.t === 'if') { yield* walkBlocks(b.then); yield* walkBlocks(b.else) }
+  }
+}
+
+export interface Problem {
+  severity: 'error' | 'warning'
+  text: string
+  map?: string
+  object?: string
+}
+
+/**
+ * Things that would break or confuse a player. Shown in the editor before
+ * playing or exporting, each linking to where it can be fixed.
+ */
+export function checkProject(p: Project, assets?: Assets): Problem[] {
+  const out: Problem[] = []
+  const start = p.maps[p.start.map]
+  if (!start) out.push({ severity: 'error', text: 'The game has no starting place. Choose one in Settings.' })
+  else if (kindAt(p, start, p.start.x, p.start.y) === 'wall')
+    out.push({ severity: 'error', text: `The player starts inside something solid in ${start.name}.`, map: start.id })
+  for (const m of Object.values(p.maps)) {
+    const at = (o: MapObject) => ({ map: m.id, object: o.id })
+    for (const [edge, c] of Object.entries(m.connections))
+      if (c && !p.maps[c.map]) out.push({ severity: 'error', text: `${m.name} joins a map to the ${edge} that no longer exists.`, map: m.id })
+    for (const e of m.encounters.list)
+      if (!p.species[e.species]) out.push({ severity: 'error', text: `${m.name} has a wild Pokémon that no longer exists.`, map: m.id })
+    for (const o of m.objects) {
+      if (o.x < 0 || o.y < 0 || o.x >= m.w || o.y >= m.h)
+        out.push({ severity: 'warning', text: `${o.name} is outside ${m.name}.`, ...at(o) })
+      if (o.kind === 'door') {
+        const dest = o.to && p.maps[o.to.map]
+        if (!o.to) out.push({ severity: 'warning', text: `${o.name} in ${m.name} doesn't lead anywhere yet.`, ...at(o) })
+        else if (!dest) out.push({ severity: 'error', text: `${o.name} in ${m.name} leads to a map that no longer exists.`, ...at(o) })
+        else if (o.to.x < 0 || o.to.y < 0 || o.to.x >= dest.w || o.to.y >= dest.h)
+          out.push({ severity: 'error', text: `${o.name} in ${m.name} leads outside ${dest.name}.`, ...at(o) })
+        else if (kindAt(p, dest, o.to.x, o.to.y) === 'wall')
+          out.push({ severity: 'warning', text: `${o.name} in ${m.name} leads into something solid.`, ...at(o) })
+      }
+      if (o.kind === 'character') {
+        if (!p.characters[o.sprite]) out.push({ severity: 'warning', text: `${o.name} in ${m.name} has no sprite.`, ...at(o) })
+        if (o.trainer) {
+          const t = p.trainers[o.trainer.id]
+          if (!t) out.push({ severity: 'error', text: `${o.name} in ${m.name} uses a trainer that no longer exists.`, ...at(o) })
+          else if (!t.party.length) out.push({ severity: 'error', text: `Trainer ${t.name} has no Pokémon.`, ...at(o) })
+        }
+      }
+      if (o.kind === 'item' && !p.items[o.item])
+        out.push({ severity: 'error', text: `${o.name} in ${m.name} holds an item that no longer exists.`, ...at(o) })
+      if ('script' in o)
+        for (const b of walkBlocks(o.script)) {
+          const bad =
+            ((b.t === 'giveItem' || b.t === 'takeItem') && !p.items[b.item] && 'an item') ||
+            ((b.t === 'givePokemon' || b.t === 'wildBattle') && !p.species[b.species] && 'a Pokémon') ||
+            (b.t === 'trainerBattle' && !p.trainers[b.trainer] && 'a trainer') ||
+            (b.t === 'warp' && !p.maps[b.map] && 'a map')
+          if (bad) out.push({ severity: 'error', text: `The event on ${o.name} in ${m.name} uses ${bad} that isn't in the game.`, ...at(o) })
+        }
+    }
+  }
+  for (const t of Object.values(p.trainers))
+    for (const mon of t.party)
+      if (!p.species[mon.species]) out.push({ severity: 'error', text: `Trainer ${t.name} uses a Pokémon that no longer exists.` })
+  for (const s of Object.values(p.species)) {
+    if (!s.learnset.length) out.push({ severity: 'warning', text: `${s.name} doesn't know any moves.` })
+    if (assets && !assets.has(s.sprites.front)) out.push({ severity: 'warning', text: `${s.name} has no front sprite.` })
+    for (const e of s.evolutions)
+      if (!p.species[e.to]) out.push({ severity: 'warning', text: `${s.name} evolves into a Pokémon that isn't in the game.` })
+  }
+  return out
+}
