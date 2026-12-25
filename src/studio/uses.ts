@@ -39,10 +39,10 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })
   for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id)) || (kind === 'abilities' && m.ability === id)) || (kind === 'items' && t.items?.includes(id))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)
   for (const s of Object.values(p.species)) {
-    if (kind === 'species' && (s.evolutions.some((e) => e.to === id) || s.mega?.some((m) => m.to === id))) on(`${s.name} turns into it`, 'pokemon', s.id)
+    if (kind === 'species' && (s.evolutions.some((e) => e.to === id) || s.mega?.some((m) => m.to === id) || s.forms?.some((f) => f.to === id))) on(`${s.name} turns into it`, 'pokemon', s.id)
     if (kind === 'abilities' && s.abilities.includes(id)) on(`${s.name} can have it`, 'pokemon', s.id)
     if (kind === 'moves' && s.learnset.some((l) => l.move === id)) on(`${s.name} learns it`, 'pokemon', s.id)
-    if (kind === 'items' && (s.evolutions.some((e) => e.item === id || e.needs?.some((n) => 'item' in n && n.item === id)) || s.mega?.some((m) => m.item === id))) on(`${s.name} needs it to change`, 'pokemon', s.id)
+    if (kind === 'items' && (s.evolutions.some((e) => e.item === id || e.needs?.some((n) => 'item' in n && n.item === id)) || s.mega?.some((m) => m.item === id) || s.forms?.some((f) => f.item === id))) on(`${s.name} needs it to change`, 'pokemon', s.id)
   }
   if (kind === 'moves') for (const i of Object.values(p.items)) if (i.effect.kind === 'teach' && i.effect.move === id) on(`${i.name} teaches it`, 'items', i.id)
   if (kind === 'items' && p.startItems.some((i) => i.item === id)) out.push({ text: 'In the bag from the start' })

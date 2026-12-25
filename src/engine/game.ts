@@ -916,7 +916,7 @@ export class Game {
     await this.intro()
     const scene = new BattleScene(this)
     void this.fadeTo(0, 12, '16,16,24').catch(() => {})
-    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather], ...more })
+    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather], powers: [this.p.rules.tera?.item, this.p.rules.dynamax?.item].filter((x): x is string => !!x && (this.s.bag[x] ?? 0) > 0), ...more })
     await this.fadeTo(1, 12)
     const party = [...this.s.party]
     if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)

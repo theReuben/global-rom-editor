@@ -6,7 +6,7 @@
 import { without } from './gifts'
 import { Dex } from '@pkmn/sim'
 import { walkBlocks, wildLists, type Block } from '../engine/project'
-import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
+import type { BattleForm, CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readMaps } from './maps'
@@ -259,11 +259,49 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   /* Mega Evolution. Every form of a Pokémon points at the same table; only ordinary ones can change. */
   const changes = new Map([...clean(await read('src/data/pokemon/form_change_tables.h')).matchAll(/\bs(\w+)FormChangeTable\[\]\s*=\s*\{([\s\S]*?)\n\};/g)].map((m) => [`s${m[1]}FormChangeTable`, m[2]]))
   const megas = new Set<string>()
-  for (const t of changes.values()) for (const m of t.matchAll(/MEGA_EVOLUTION_\w+\s*,\s*(SPECIES_\w+)/g)) megas.add(speciesId(m[1]))
+  for (const t of changes.values()) for (const m of t.matchAll(/(?:MEGA_EVOLUTION_\w+|ULTRA_BURST)\s*,\s*(SPECIES_\w+)/g)) megas.add(speciesId(m[1]))
+  /* Every other change of form during a battle. */
+  const battleForms = (s: Species, t: string) => {
+    const lines = [...t.matchAll(/\{\s*FORM_CHANGE_(\w+)\s*,\s*(SPECIES_\w+)\s*(?:,([^}]*))?\}/g)].map((m) => ({ on: m[1], to: speciesId(m[2]), more: (m[3] ?? '').split(',').map((x) => x.trim()) }))
+    const usual = lines.find((l) => l.on === 'END_BATTLE')?.to, out: BattleForm[] = []
+    for (const { on, to, more } of lines) {
+      if (!species[to] || to === s.id) continue
+      const able = more.find((x) => x.startsWith('ABILITY_')), ability = able && abilityId(able), item = more.find((x) => x.startsWith('ITEM_'))
+      // The simulator already plays this one out in full.
+      if (ability === 'gulpmissile') continue
+      const put = (f: Omit<BattleForm, 'to'>) => {
+        const one = { to, ...f, ...(ability ? { ability } : {}) }, held = item && item !== 'ITEM_NONE' ? toID(item.replace('ITEM_', '')) : ''
+        if (item === 'ITEM_NONE') return
+        if (held) { if (!itemsUsed.has(item!)) itemsUsed.set(item!, 'held'); (one as BattleForm).item = held }
+        if (!out.some((x) => JSON.stringify(x) === JSON.stringify(one))) out.push(one)
+      }
+      if (on === 'ITEM_HOLD' || on === 'BATTLE_PRIMAL_REVERSION') put({ when: 'start', keep: true })
+      else if (on === 'BATTLE_SWITCH_IN' || (on === 'BEGIN_BATTLE' && usual && usual !== to)) put({ when: 'start', keep: true })
+      else if (on === 'BATTLE_SWITCH_OUT' && usual && usual !== to) put({ when: 'out', keep: true })
+      else if (on === 'BATTLE_GIGANTAMAX') put({ when: 'dynamax' })
+      else if (on === 'BATTLE_TERASTALLIZATION') put({ when: 'tera', type: title(more[0].replace('TYPE_', '')), keep: true })
+      else if (on === 'BATTLE_BOND') put({ when: 'win', keep: true })
+      else if (on === 'BATTLE_TURN_END') put({ when: 'turn' })
+      else if (on === 'BATTLE_AFTER_MOVE' || on === 'BATTLE_BEFORE_MOVE') put({ when: on === 'BATTLE_AFTER_MOVE' ? 'after' : 'move', move: moveId(more[0]) })
+      else if (on === 'BATTLE_BEFORE_MOVE_CATEGORY') put({ when: 'attack' })
+      else if (on === 'BATTLE_HP_PERCENT_TURN_END' || on === 'BATTLE_HP_PERCENT_SEND_OUT') put({ when: more[1] === 'HP_HIGHER_THAN' ? 'hpAbove' : 'hpBelow', percent: Number(more[2]) || 50, ...(Number(more[3]) ? { level: Number(more[3]) } : {}), ...(ability === 'powerconstruct' ? { keep: true } : {}) })
+      else if (on === 'BATTLE_HIT_BY_MOVE_CATEGORY') {
+        const hit = /SPECIAL/.test(more[1] ?? '') ? 'special' as const : 'physical' as const, twin = out.find((x) => x.when === 'hit' && x.to === to && x.hit && x.hit !== hit)
+        if (twin) delete twin.hit
+        else put({ when: 'hit', hit, blocks: true })
+      } else if (on === 'BATTLE_WEATHER') {
+        const sky = /~|NONE/.test(more[0]) ? undefined : /RAIN/.test(more[0]) ? 'rain' as const : /SUN/.test(more[0]) ? 'sun' as const : /SAND/.test(more[0]) ? 'sand' as const : /ICY|HAIL|SNOW/.test(more[0]) ? 'snow' as const : undefined
+        if (sky) put({ when: 'weather', weather: sky })
+      }
+    }
+    if (out.length) s.forms = out
+  }
   for (const [key, f] of rows) {
     const s = species[speciesId(key)], t = changes.get(cpp.name(f.get('formChangeTable')))
-    if (!s || !t || megas.has(s.id) || /_GMAX$/.test(key)) continue
-    for (const m of t.matchAll(/FORM_CHANGE_BATTLE_MEGA_EVOLUTION_(ITEM|MOVE)\s*,\s*(SPECIES_\w+)\s*,\s*(\w+)/g)) {
+    if (!s || !t || /_GMAX$/.test(key)) continue
+    if (!megas.has(s.id)) battleForms(s, t)
+    if (megas.has(s.id)) continue
+    for (const m of t.matchAll(/FORM_CHANGE_BATTLE_(?:MEGA_EVOLUTION_|ULTRA_)(ITEM|MOVE|BURST)\s*,\s*(SPECIES_\w+)\s*,\s*(\w+)/g)) {
       const to = speciesId(m[2])
       if (!species[to] || to === s.id || s.mega?.some((x) => x.to === to)) continue
       if (m[1] === 'MOVE') { const move = moveId(m[3]); if (move) (s.mega ??= []).push({ to, move }); continue }
@@ -369,7 +407,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   const training = (lines: string[], sp: string): Partial<Trainer['party'][number]> => {
     const of = (k: string) => lines.find((l) => l.startsWith(`${k}:`))?.slice(k.length + 1).trim(), nature = toID((of('Nature') ?? '').replace(/^NATURE_/, '')), own = of('Ability')
     const ability = own && abilityId(/^ABILITY_/.test(own) ? own : `ABILITY_${own.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`), ivs = spread(of('IVs'), 31), evs = spread(of('EVs'), 0)
-    return { ...(ability && species[sp].abilities.includes(ability) ? { ability } : {}), ...(nature && NATURES[nature] ? { nature } : {}), ...(ivs ? { ivs } : {}), ...(evs ? { evs } : {}), ...(/^yes/i.test(of('Shiny') ?? '') ? { shiny: true } : {}) }
+    return { ...(ability && species[sp].abilities.includes(ability) ? { ability } : {}), ...(nature && NATURES[nature] ? { nature } : {}), ...(ivs ? { ivs } : {}), ...(evs ? { evs } : {}), ...(/^yes/i.test(of('Shiny') ?? '') ? { shiny: true } : {}), ...(of('Tera Type') ? { tera: title(of('Tera Type')!.trim()) } : {}), ...(of('Dynamax Level') || /^yes/i.test(of('Gigantamax') ?? '') ? { huge: true } : {}) }
   }
   for (const block of `${clean(await read('src/data/trainers.party'))}\n${clean(await read('src/data/trainers_frlg.party'))}\n${clean(await read('src/data/battle_partners.party'))}`.split(/^===\s*/m).slice(1)) {
     const key = /^(?:TRAINER_|(?=PARTNER_))(\w+)/.exec(block)?.[1]
@@ -477,6 +515,8 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     if (/_EscapeRope$/.test(use)) return { kind: 'escape' }
     if (/_Itemfinder$/.test(use)) return { kind: 'finder' }
     if (/_Rod$/.test(use)) return { kind: 'rod', rod: k === 'ITEM_SUPER_ROD' ? 3 : k === 'ITEM_GOOD_ROD' ? 2 : 1 }
+    const shard = /^ITEM_(\w+)_TERA_SHARD$/.exec(k)
+    if (shard) return { kind: 'tera', type: title(shard[1]) }
     return cpp.name(f.get('battleUsage')) === 'EFFECT_ITEM_ESCAPE' ? { kind: 'flee' } : null
   }
   const items: Record<string, Item> = {}, carried = new Set(Object.values(trainers).flatMap((t) => t.party.map((m) => m.item)))

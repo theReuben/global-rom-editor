@@ -486,6 +486,8 @@ export interface Species {
   teach?: string[]
   /** Stronger forms it can take on during a battle, by holding an item or knowing a move. */
   mega?: { to: string; item?: string; move?: string }[]
+  /** Other forms it takes during a battle. */
+  forms?: BattleForm[]
   evolutions: Evolution[]
   sprites: { front: string; back: string; shinyFront?: string; shinyBack?: string; icon?: string; overworld?: string }
   /** Who it can have eggs with; left out, as in the games it comes from. */
@@ -509,6 +511,29 @@ export interface CustomMove {
   basedOn: string
 }
 
+/**
+ * Becoming another Pokémon entry for a while. `start`: on coming in; `move`: as it
+ * uses that move; `after`: once it has; `attack`: as it uses any move that does
+ * damage; `out`: after being called back; `win`: after knocking out a foe.
+ */
+export interface BattleForm {
+  to: string
+  when: 'start' | 'weather' | 'hpBelow' | 'hpAbove' | 'attack' | 'move' | 'after' | 'turn' | 'hit' | 'out' | 'win' | 'tera' | 'dynamax'
+  percent?: number
+  weather?: 'rain' | 'sun' | 'sand' | 'snow'
+  move?: string
+  /** For `tera`, only with this type. */
+  type?: string
+  /** For `hit`, only by this kind of move; `blocks`: the hit does nothing. */
+  hit?: 'physical' | 'special'
+  blocks?: boolean
+  /** Only with this item held, this ability, or from this level. */
+  item?: string
+  ability?: string
+  level?: number
+  /** Lasts until the battle ends instead of until it's called back. */
+  keep?: boolean
+}
 /** One thing an ability does. A `type` of '' means every type. */
 export type AbilityPart =
   | { do: 'power'; type: string; times: number; when: 'always' | 'low' | 'full' | 'contact' }
@@ -546,6 +571,8 @@ export type ItemEffect =
   | { kind: 'pp'; amount: number; all: boolean }
   | { kind: 'ppUp'; times: number }
   | { kind: 'train'; stat: keyof Stats }
+  /** Changes the type a Pokémon Terastallizes to. */
+  | { kind: 'tera'; type: string }
   /** For the rest of the battle. */
   | { kind: 'boost'; stat: 'atk' | 'def' | 'spa' | 'spd' | 'spe' | 'accuracy' | 'crit'; stages: number }
   /** Always gets you out of a wild battle. */
@@ -591,6 +618,10 @@ export interface TrainerMon {
   ivs?: Stats
   evs?: Stats
   shiny?: boolean
+  /** The type it Terastallizes to; left out, it doesn't. */
+  tera?: string
+  /** Dynamaxes when it's sent out. */
+  huge?: boolean
 }
 export interface Trainer {
   id: string
@@ -641,6 +672,9 @@ export interface Rules {
   mechanics: 3 | 4 | 5 | 6 | 7 | 8 | 9
   /** Whole party earns EXP, as in later games. */
   sharedExp: boolean
+  /** Once per battle a Pokémon can Terastallize or Dynamax. `item`: only while the player owns it. */
+  tera?: { item?: string }
+  dynamax?: { item?: string }
   shinyOdds: number
   running: boolean
   /** Chance in percent that two wild Pokémon appear at once. */
@@ -1045,6 +1079,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
   for (const s of Object.values(p.species)) {
     if (!s.learnset.length) out.push({ severity: 'warning', text: `${s.name} doesn't know any moves.` })
     if (assets && !assets.has(s.sprites.front)) out.push({ severity: 'warning', text: `${s.name} has no front sprite.` })
+    for (const f of s.forms ?? [])
+      if (!p.species[f.to] || (f.item !== undefined && !p.items[f.item]) || ((f.when === 'move' || f.when === 'after') && !f.move)) out.push({ severity: 'warning', text: `A battle form of ${s.name} is missing something it needs.` })
     for (const m of s.mega ?? [])
       if (!p.species[m.to] || (m.move === undefined && p.items[m.item ?? '']?.effect.kind !== 'mega')) out.push({ severity: 'warning', text: `A Mega Evolution of ${s.name} is missing its form or its item.` })
     for (const e of s.evolutions)

@@ -97,6 +97,7 @@ export function faults({ pack, files }: Loaded): string[] {
     if (!s.types.length || s.types.some((t) => !Dex.types.get(t).exists)) say('Unknown type', who)
     if (s.abilities.some((a) => a && !Dex.abilities.get(a).exists)) say('Unknown ability', who)
     for (const l of s.learnset) if (!Dex.moves.get(l.move).exists) say('Unknown move', `${who}: ${l.move}`)
+    for (const f of s.forms ?? []) if (!pack.species[f.to] || (f.item && !pack.items[f.item])) say('A battle form is broken', who)
     for (const m of s.mega ?? []) if (!pack.species[m.to] || (m.item && pack.items[m.item]?.effect.kind !== 'mega')) say('Mega Evolution is broken', who)
     for (const e of s.evolutions) { if (!pack.species[e.to]) say('Evolution leads nowhere', who); if (e.item && !pack.items[e.item]) say('Evolution item missing', who)
       for (const n of e.needs ?? []) if (((n.k === 'hold' || n.k === 'bag') && !pack.items[n.item]) || (n.k === 'member' && !pack.species[n.species])) say('Evolution condition is broken', who) }

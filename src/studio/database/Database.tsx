@@ -3,7 +3,7 @@ import { Sound } from '../../engine/audio'
 import { NATURES } from '../../engine/battle/formulas'
 import { EGG_GROUPS, eggGroups } from '../../engine/nursery'
 import { builtinAbilities, builtinMoves } from '../../engine/battle/dex'
-import { CONTESTS, freshId, FIELD_MOVES, STATS, typesOf, type AbilityPart, type CustomAbility, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
+import { CONTESTS, freshId, FIELD_MOVES, STATS, typesOf, type AbilityPart, type BattleForm, type CustomAbility, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
 import { Select, Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
 import { characterChoices, abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
@@ -116,6 +116,7 @@ export function PokemonTab() {
           {m.move !== undefined ? <Picker label="Move" value={m.move} choices={() => moveChoices(p)} onChange={(v) => set('Change Mega Evolution', (d) => { d.mega![i].move = v })} /> : <Picker label="Item" value={m.item ?? ''} empty="Choose an item…" choices={() => itemChoices(p).filter((c) => p.items[c.id].effect.kind === 'mega')} onChange={(v) => set('Change Mega Evolution', (d) => { d.mega![i].item = v })} />}
           <IconButton icon="x" label="Remove Mega Evolution" onClick={() => set('Remove Mega Evolution', (d) => { d.mega!.splice(i, 1); if (!d.mega!.length) delete d.mega })} /></div>)}
         <Picker label="Add a Mega Evolution" value="" empty="Add a Mega Evolution…" choices={() => speciesChoices(p).filter((c) => c.id !== s.id)} onChange={(to) => set('Add Mega Evolution', (d) => { (d.mega ??= []).push({ to, item: '' }) })} /></section>
+      <BattleForms s={s} set={set} />
       <section><h2>In the wild</h2><div className="cols three">
         <Field label="Easy to catch" hint={`${s.catchRate} of 255`}>{(id) => <input id={id} type="range" min={1} max={255} value={s.catchRate} onChange={(e) => set('Change catch rate', (d) => { d.catchRate = Number(e.target.value) }, 'rate')} />}</Field>
         <NumberField label="Experience given" value={s.expYield} min={1} max={999} onChange={(v) => set('Change experience', (d) => { d.expYield = v }, 'exp')} />
@@ -167,6 +168,7 @@ export function TrainersTab() {
         <div className="cols"><Field label="Ability">{(id) => <Picker id={id} label="Ability" value={m.ability ?? ''} none="Either of its usual ones" choices={() => abilityChoices(p).filter((c) => p.species[m.species]?.abilities.includes(c.id) || c.id === m.ability)} onChange={(v) => set('Change ability', (d) => { d.party[i].ability = v || undefined })} />}</Field>
           <SelectField label="Nature" value={m.nature ?? ''} options={[{ id: '', name: 'Any' }, ...Object.keys(NATURES).map((n) => ({ id: n, name: n[0].toUpperCase() + n.slice(1) }))]} onChange={(v) => set('Change nature', (d) => { d.party[i].nature = v || undefined })} /></div>
         <SelectField label="Potential" value={!m.ivs ? '' : POTENTIAL.some((x) => x.id === iv(m)) ? iv(m) : 'own'} options={[{ id: '', name: 'As good as the trainer' }, ...POTENTIAL, ...(m.ivs && !POTENTIAL.some((x) => x.id === iv(m)) ? [{ id: 'own', name: 'As imported' }] : [])]} onChange={(v) => { if (v !== 'own') set('Change potential', (d) => { const n = Number(v); d.party[i].ivs = v ? { hp: n, atk: n, def: n, spa: n, spd: n, spe: n } : undefined }) }} />
+        <div className="cols"><SelectField label="Terastallizes into" value={m.tera ?? ''} options={[{ id: '', name: "Doesn't" }, ...typesOf(p), ...(m.tera && !typesOf(p).some((t) => t.id === m.tera) ? [{ id: m.tera, name: m.tera }] : [])]} onChange={(v) => set('Change Tera type', (d) => { d.party[i].tera = v || undefined })} /><Check label="Dynamaxes" checked={!!m.huge} onChange={(v) => set('Change Dynamax', (d) => { d.party[i].huge = v || undefined })} /></div>
         <Check label="Shiny" checked={!!m.shiny} onChange={(v) => set('Change shiny', (d) => { d.party[i].shiny = v || undefined })} />
         <Check label="Choose its moves" hint="Otherwise it knows what it would have learned by now" checked={m.moves.length > 0} onChange={(v) => set('Change moves', (d) => { d.party[i].moves = v ? [...new Set((p.species[m.species]?.learnset ?? []).filter((l) => l.level <= m.level).map((l) => l.move))].slice(-4) : [] })} />
         {m.moves.length > 0 && [0, 1, 2, 3].slice(0, Math.min(4, m.moves.length + 1)).map((k) => <Picker key={k} label={`Move ${k + 1}`} value={m.moves[k] ?? ''} none="No move" choices={() => moveChoices(p)} onChange={(v) => set('Change moves', (d) => { const l = d.party[i].moves; if (v) l[k] = v; else l.splice(k, 1) })} />)}</div>)}</div>
@@ -179,10 +181,37 @@ export function TrainersTab() {
 const EFFECTS: { id: ItemEffect['kind']; name: string; make: ItemEffect }[] = [
   { id: 'none', name: 'Nothing', make: { kind: 'none' } }, { id: 'heal', name: 'Restores HP', make: { kind: 'heal', hp: 20 } }, { id: 'cure', name: 'Cures a status problem', make: { kind: 'cure', status: 'all' } }, { id: 'revive', name: 'Revives a fainted Pokémon', make: { kind: 'revive', percent: 50 } },
   { id: 'ball', name: 'Catches wild Pokémon', make: { kind: 'ball', bonus: 1 } }, { id: 'evolve', name: 'Makes a Pokémon evolve', make: { kind: 'evolve' } }, { id: 'held', name: 'Helps when held', make: { kind: 'held', as: 'leftovers' } },
-  { id: 'mega', name: 'Mega Evolves its holder', make: { kind: 'mega' } }, { id: 'teach', name: 'Teaches a move', make: { kind: 'teach', move: 'cut' } }, { id: 'level', name: 'Raises a level', make: { kind: 'level' } }, { id: 'train', name: 'Trains a stat', make: { kind: 'train', stat: 'hp' } },
+  { id: 'mega', name: 'Mega Evolves its holder', make: { kind: 'mega' } }, { id: 'teach', name: 'Teaches a move', make: { kind: 'teach', move: 'cut' } }, { id: 'level', name: 'Raises a level', make: { kind: 'level' } }, { id: 'train', name: 'Trains a stat', make: { kind: 'train', stat: 'hp' } }, { id: 'tera', name: 'Changes a Tera type', make: { kind: 'tera', type: 'Normal' } },
   { id: 'pp', name: 'Restores PP', make: { kind: 'pp', amount: 10, all: false } }, { id: 'ppUp', name: 'Raises the PP of a move', make: { kind: 'ppUp', times: 1 } }, { id: 'boost', name: 'Raises a stat for one battle', make: { kind: 'boost', stat: 'atk', stages: 1 } }, { id: 'flee', name: 'Escapes a wild battle', make: { kind: 'flee' } },
   { id: 'repel', name: 'Keeps weak wild Pokémon away', make: { kind: 'repel', steps: 100 } }, { id: 'bike', name: 'Can be ridden', make: { kind: 'bike' } }, { id: 'escape', name: 'Leaves a cave', make: { kind: 'escape' } }, { id: 'decor', name: 'Furniture for decorating', make: { kind: 'decor', sprite: '' } }, { id: 'finder', name: 'Finds hidden items', make: { kind: 'finder' } }, { id: 'rod', name: 'Catches fish', make: { kind: 'rod', rod: 1 } }, { id: 'tool', name: 'Does what a field move does', make: { kind: 'tool', move: 'surf' } },
 ]
+const FORM_WHEN: { id: BattleForm['when']; name: string }[] = [
+  { id: 'start', name: 'as it comes in' }, { id: 'weather', name: 'while the weather is' }, { id: 'hpBelow', name: 'when its HP is low' }, { id: 'hpAbove', name: 'when its HP is high' }, { id: 'attack', name: 'as it attacks' },
+  { id: 'move', name: 'as it uses a move' }, { id: 'after', name: 'after it used a move' }, { id: 'turn', name: 'at the end of each turn' }, { id: 'hit', name: 'when it gets hit' }, { id: 'out', name: 'after being called back' }, { id: 'win', name: 'after knocking out a foe' }, { id: 'tera', name: 'when it Terastallizes' }, { id: 'dynamax', name: 'when it Dynamaxes' },
+]
+function BattleForms({ s, set }: { s: Species; set: (label: string, fn: (d: Species) => void, key?: string) => void }) {
+  const p = useProject(), others = () => speciesChoices(p).filter((c) => c.id !== s.id)
+  return <section><h2>Battle forms</h2><p className="hint">Other forms it takes during a battle. Each is a Pokémon of its own. To let it change back, add the way back on the other form’s page.</p>
+    <div className="team">{(s.forms ?? []).map((f, i) => { const edit = (fn: (x: BattleForm) => void, key?: string) => set('Change battle form', (d) => fn(d.forms![i]), key && `${key}${i}`); return <div className="mon" key={i}>
+      <header><Pic path={p.species[f.to]?.sprites.front} size={64} /><Picker label="Turns into" value={f.to} choices={others} onChange={(v) => edit((x) => { x.to = v })} /><IconButton icon="x" label="Remove battle form" onClick={() => set('Remove battle form', (d) => { d.forms!.splice(i, 1); if (!d.forms!.length) delete d.forms })} /></header>
+      <SelectField label="When" value={f.when} options={FORM_WHEN} onChange={(when) => edit((x) => {
+        for (const k of ['percent', 'weather', 'move', 'type', 'hit', 'blocks'] as const) delete x[k]
+        x.when = when
+        if (when === 'weather') x.weather = 'rain'
+        if (when === 'hpBelow' || when === 'hpAbove') x.percent = 50
+        if (when === 'move' || when === 'after') x.move = s.learnset[0]?.move ?? 'tackle'
+      })} />
+      {f.when === 'weather' && <SelectField label="Weather" value={f.weather ?? 'rain'} options={[{ id: 'rain', name: 'Rain' }, { id: 'sun', name: 'Strong sunlight' }, { id: 'sand', name: 'A sandstorm' }, { id: 'snow', name: 'Hail or snow' }]} onChange={(v) => edit((x) => { x.weather = v as BattleForm['weather'] })} />}
+      {(f.when === 'hpBelow' || f.when === 'hpAbove') && <NumberField label={f.when === 'hpBelow' ? 'At or below this much HP (%)' : 'Above this much HP (%)'} value={f.percent ?? 50} min={1} max={100} onChange={(v) => edit((x) => { x.percent = v }, 'percent')} />}
+      {(f.when === 'move' || f.when === 'after') && <Field label="Move">{(id) => <Picker id={id} label="Move" value={f.move ?? ''} choices={() => moveChoices(p)} onChange={(v) => edit((x) => { x.move = v })} />}</Field>}
+      {f.when === 'tera' && <SelectField label="Only into this type" value={f.type ?? ''} options={[{ id: '', name: 'Any type' }, ...typesOf(p), ...(f.type && !typesOf(p).some((t) => t.id === f.type) ? [{ id: f.type, name: f.type }] : [])]} onChange={(v) => edit((x) => { x.type = v || undefined })} />}
+      {f.when === 'hit' && <><SelectField label="Hit by" value={f.hit ?? ''} options={[{ id: '', name: 'Any move' }, { id: 'physical', name: 'Physical moves' }, { id: 'special', name: 'Special moves' }]} onChange={(v) => edit((x) => { x.hit = (v || undefined) as BattleForm['hit'] })} /><Check label="That hit does no damage" checked={!!f.blocks} onChange={(v) => edit((x) => { x.blocks = v || undefined })} /></>}
+      <div className="cols"><Field label="Only holding">{(id) => <Picker id={id} label="Only holding" value={f.item ?? ''} none="Anything" choices={() => itemChoices(p).filter((c) => p.items[c.id].effect.kind === 'held' || c.id === f.item)} onChange={(v) => edit((x) => { x.item = v || undefined })} />}</Field>
+        <Field label="Only with the ability">{(id) => <Picker id={id} label="Only with the ability" value={f.ability ?? ''} none="Any" choices={() => abilityChoices(p).filter((c) => s.abilities.includes(c.id) || c.id === f.ability)} onChange={(v) => edit((x) => { x.ability = v || undefined })} />}</Field></div>
+      <NumberField label="From level" value={f.level ?? 1} min={1} max={100} onChange={(v) => edit((x) => { x.level = v > 1 ? v : undefined }, 'level')} />
+      {f.when !== 'dynamax' && <Check label="Lasts until the battle ends" hint="Otherwise it changes back when it’s called back" checked={!!f.keep} onChange={(v) => edit((x) => { x.keep = v || undefined })} />}</div> })}</div>
+    <Picker label="Add a battle form" value="" empty="Add a battle form…" choices={others} onChange={(to) => set('Add battle form', (d) => { (d.forms ??= []).push({ to, when: 'start' }) })} /></section>
+}
 export function ItemsTab() {
   const p = useProject()
   return <Database<Item> kind="items" noun="item" make={newItem} icon={(i) => <Pic path={i.icon} size={28} />} note={(i) => (i.price ? `$${i.price}` : '')}>
@@ -196,6 +225,7 @@ export function ItemsTab() {
         {e.kind === 'decor' && <Field label="Looks like">{(id) => <Picker id={id} label="Looks like" value={e.sprite} choices={() => characterChoices(p)} onChange={(v) => eff((x) => { x.sprite = v })} />}</Field>}
         {e.kind === 'teach' && <Field label="Move">{(id) => <Picker id={id} label="Move" value={e.move} choices={() => moveChoices(p)} onChange={(v) => eff((x) => { x.move = v })} />}</Field>}
         {e.kind === 'train' && <SelectField label="Stat" value={e.stat} options={STATS.map((k) => ({ id: k, name: STAT_NAMES[k] }))} onChange={(v) => eff((x) => { x.stat = v })} />}
+        {e.kind === 'tera' && <SelectField label="New type" value={e.type} options={typesOf(p)} onChange={(v) => eff((x) => { x.type = v })} />}
         {e.kind === 'pp' && <><NumberField label="PP restored" value={e.amount} min={1} max={99} onChange={(v) => eff((x) => { x.amount = v }, 'pp')} /><SelectField label="Works on" value={e.all ? 'all' : 'one'} options={[{ id: 'one', name: 'One move' }, { id: 'all', name: 'Every move' }]} onChange={(v) => eff((x) => { x.all = v === 'all' })} /></>}
         {e.kind === 'ppUp' && <NumberField label="Steps" hint="A move can go up 3 steps in all" value={e.times} min={1} max={3} onChange={(v) => eff((x) => { x.times = v }, 'times')} />}
         {e.kind === 'boost' && <><SelectField label="Stat" value={e.stat} options={[...STATS.filter((k) => k !== 'hp').map((k) => ({ id: k as typeof e.stat, name: STAT_NAMES[k] })), { id: 'accuracy', name: 'Accuracy' }, { id: 'crit', name: 'Critical hits' }]} onChange={(v) => eff((x) => { x.stat = v })} />{e.stat !== 'crit' && <NumberField label="Steps" hint="Stats go up 6 steps at most" value={e.stages} min={1} max={6} onChange={(v) => eff((x) => { x.stages = v }, 'stages')} />}</>}

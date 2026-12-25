@@ -10,10 +10,10 @@ import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
 import type { Talk } from '../friends'
 import { animFor, animPictures, Effects, playAnim, type Stage } from './anims'
-import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
+import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Power, type Result, type Who } from './session'
 
-interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; tint?: { color: string; much: number }; shown: boolean; look: string; key: string }
-const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '', key: '' })
+interface Fighter { /** Colour of its Tera type, and how big Dynamax made it. */ tera: string; big: number; mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; tint?: { color: string; much: number }; shown: boolean; look: string; key: string }
+const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '', key: '', tera: '', big: 1 })
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; color: string; size: number; g: number }
 
 const BACKDROPS: Record<string, { sky: string[]; ground: string[]; pad: string[] }> = {
@@ -35,7 +35,7 @@ export class BattleScene {
   private flash = 0
   private fx = new Effects()
   private stage: Stage | null = null
-  private mega = false
+  private power: Power | undefined
   private shake = 0
   private session!: BattleSession
   private scratch = document.createElement('canvas')
@@ -177,7 +177,7 @@ export class BattleScene {
       if (i < 0) return null
       last = i
       if (i === 0) {
-        const a = await this.pickMove(slot, before.some((x) => x.kind === 'move' && x.mega))
+        const a = await this.pickMove(slot, before.flatMap((x) => (x.kind === 'move' && x.power ? [x.power] : [])))
         if (a && (await fine(a))) return a
         ask()
       } else if (i === 1 && s.setup.friend) { await this.say("You can't use items when battling a friend."); ask()
@@ -210,23 +210,23 @@ export class BattleScene {
     return out
   }
 
-  private async pickMove(slot: number, noMega: boolean): Promise<Action | null> {
+  private async pickMove(slot: number, used: Power[]): Promise<Action | null> {
     const g = this.g
-    const moves = this.session.moves(slot), can = this.session.megaAt(slot) && !noMega
-    this.mega = false
+    const moves = this.session.moves(slot), can = this.session.powersAt(slot).filter((x) => !used.includes(x)), names = { mega: 'Mega Evolve', tera: `Tera ${this.session.teraAt(slot)}`, dynamax: 'Dynamax' }
+    this.power = undefined
     const w = g.W - 74
     const i = await this.grid(moves.map((m) => m.name), 0, 0, w, true, (k) => {
       const m = moves[k]
       panel(g.c, w, g.H - 48, 74, 48, '#c87858')
-      if (can) { panel(g.c, 0, g.H - 70, 118, 22, this.mega ? '#d868a8' : '#8890a8'); drawText(g.c, this.mega ? 'Mega Evolve ready!' : 'Shift: Mega Evolve', 9, g.H - 62, { color: this.mega ? '#b83888' : INK }) }
+      if (can.length) { panel(g.c, 0, g.H - 70, 122, 22, this.power ? '#d868a8' : '#8890a8'); drawText(g.c, this.power ? `${names[this.power]} ready!` : `Shift: ${names[can[0]]}`, 9, g.H - 62, { color: this.power ? '#b83888' : INK }) }
       drawText(g.c, m.pp === null ? 'PP -' : `PP ${m.pp}/${m.maxPp}`, w + 10, g.H - 36, { color: m.pp === 0 ? '#d04848' : INK })
       badge(g.c, ...g.kind(m.type), w + 9, g.H - 22, 42)
       const foe = this.session.active('foe', this.session.standing('foe')[0] ?? 0)
       const eff = m.category === 'Status' ? 1 : g.gd.effectiveness(m.type, g.p.species[foe.species].types)
       if (g.s.owned[foe.species] || g.s.beaten[foe.species]) drawText(g.c, eff > 1 ? '▲' : eff === 0 ? '×' : eff < 1 ? '▼' : '', w + 56, g.H - 20, { color: eff > 1 ? '#38a860' : '#d06048', shadow: null })
-    }, moves.map((m) => m.disabled || m.pp === 0), can ? () => { this.mega = !this.mega } : undefined)
+    }, moves.map((m) => m.disabled || m.pp === 0), can.length ? () => { this.power = can[this.power ? can.indexOf(this.power) + 1 : 0] } : undefined)
     if (i < 0) return null
-    const { aim } = moves[i], a: Action = { kind: 'move', slot: i, mega: this.mega }
+    const { aim } = moves[i], a: Action & { kind: 'move' } = { kind: 'move', slot: i, power: this.power }
     if (!aim || moves[i].disabled || moves[i].pp === 0) return a
     const spots: [Who, number][] = [...(aim === 'any' || aim === 'foe' ? this.session.standing('foe').map((n): [Who, number] => ['foe', n]) : []), ...this.session.standing('you').filter((n) => (aim === 'mine' || (aim !== 'foe' && n !== slot))).map((n): [Who, number] => ['you', n])]
     if (spots.length < 2) return spots[0] ? { ...a, target: spots[0][0] === 'foe' ? spots[0][1] + 1 : -(spots[0][1] + 1) } : a
@@ -382,6 +382,16 @@ export class BattleScene {
         f.white = 0
         return
       }
+      case 'tera':
+        g.sound.play('levelup')
+        f.tera = g.kind(e.type)[1]
+        this.burst(x, y - 26, f.tera, 28)
+        return this.tween(24, (k) => { f.white = Math.sin(k * Math.PI) })
+      case 'huge': {
+        const from = f.big
+        g.sound.play(e.on ? 'up' : 'down')
+        return this.tween(30, (k) => { f.big = from + ((e.on ? 1.5 : 1) - from) * k })
+      }
       case 'status': f.status = e.status; return
       case 'stat':
         g.sound.play(e.up ? 'up' : 'down')
@@ -531,15 +541,15 @@ export class BattleScene {
     if (aimed && this.g.ticks % 20 < 8) return
     const { w: iw, h: ih } = frameOf(img)
     const foot = Math.min(ih, this.g.images.baseline(this.g.images.get(path) ? path : s.front))
-    const dw = Math.round(iw * f.scale), dh = Math.round(ih * f.scale)
+    const size = f.scale * f.big, dw = Math.round(iw * size), dh = Math.round(ih * size)
     if (dw < 1) return
-    const px = Math.round(x + f.dx - dw / 2), py = Math.round(y + f.dy - foot * f.scale)
+    const px = Math.round(x + f.dx - dw / 2), py = Math.round(y + f.dy - foot * size)
     c.save()
     // Keep a falling sprite behind the text box / its platform.
     c.beginPath(); c.rect(0, 0, this.g.W, w === 'you' ? this.g.H - 48 : y + 6); c.clip()
     c.globalAlpha = f.alpha
     c.drawImage(img, 0, 0, iw, ih, px, py, dw, dh)
-    const tint = f.white > 0 ? { color: '#fff', much: f.white } : f.tint
+    const tint = f.white > 0 ? { color: '#fff', much: f.white } : f.tint ?? (f.tera ? { color: f.tera, much: 0.22 + 0.1 * Math.sin(this.g.ticks / 14) } : undefined)
     if (tint) {
       const t = this.scratch
       t.width = iw; t.height = ih

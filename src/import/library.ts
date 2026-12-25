@@ -106,6 +106,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
   const parents = new Map<string, string[]>()
   for (const s of Object.values(pack.species)) for (const e of s.evolutions) parents.set(e.to, [...(parents.get(e.to) ?? []), s.id])
   for (const s of Object.values(pack.species)) for (const m of s.mega ?? []) parents.set(m.to, [...(parents.get(m.to) ?? []), s.id])
+  for (const s of Object.values(pack.species)) for (const f of s.forms ?? []) parents.set(f.to, [...(parents.get(f.to) ?? []), s.id])
   const add = (k: Kind, id: string | undefined) => {
     if (!id || out.get(k)!.has(id) || !table(pack, k)[id]) return
     out.get(k)!.add(id)
@@ -113,6 +114,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       const s = pack.species[id]
       for (const e of s.evolutions) { add('species', e.to); add('items', e.item); for (const n of e.needs ?? []) { if (n.k === 'hold' || n.k === 'bag') add('items', n.item); if (n.k === 'member') add('species', n.species); if (n.k === 'move') add('moves', n.move) } }
       for (const m of s.mega ?? []) { add('species', m.to); add('items', m.item); add('moves', m.move) }
+      for (const f of s.forms ?? []) { add('species', f.to); add('items', f.item); add('moves', f.move); add('abilities', f.ability) }
       for (const x of parents.get(id) ?? []) add('species', x)
       for (const l of s.learnset) add('moves', l.move)
       for (const a of s.abilities) add('abilities', a)

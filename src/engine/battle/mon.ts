@@ -20,6 +20,8 @@ export interface Mon {
   status: Status
   item: string
   friendship: number
+  /** The type it Terastallizes to; left out, its first. */
+  tera?: string
   /** Walked at the front of the party. */
   steps?: number
   /** Steps until this egg hatches; it has no HP until then. */

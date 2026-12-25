@@ -1,7 +1,8 @@
 /** Turns a project's Pokémon and moves into rules the battle simulator runs. */
-import { Dex, toID } from '@pkmn/sim'
+import { Dex, Pokemon, toID } from '@pkmn/sim'
 import type { CustomAbility, CustomMove, Project } from '../project'
 import { simAbility, wordsFor } from './abilities'
+import { formHandlers, hugeCondition, powerScripts } from './forms'
 
 export type SimDex = typeof Dex
 
@@ -95,7 +96,7 @@ export class GameDex {
         // Keeping the built-in entry underneath preserves things like formes
         // that some abilities and moves look up by name.
         ...(base.data.Pokedex[s.id as keyof typeof base.data.Pokedex] ?? {}),
-        num: s.num || 1, name: Dex.species.get(s.id).exists ? Dex.species.get(s.id).name : s.id,
+        num: s.num || 1, name: Dex.species.get(s.id).id === s.id ? Dex.species.get(s.id).name : s.id,
         types: s.types.filter(Boolean), baseStats: { ...s.stats }, abilities,
         heightm: s.height, weightkg: s.weight, color: 'Green', eggGroups: ['Monster'],
       }
@@ -130,6 +131,12 @@ export class GameDex {
       }
     }
 
+    const changing = new Set(Object.values(p.species).flatMap((s) => (s.forms?.length ? [s.id, ...s.forms.map((f) => f.to)] : [])))
+    const handlers = changing.size ? formHandlers(p) : {}
+    for (const id of changing) if (Pokedex[id]) Object.assign(Pokedex[id], handlers)
+    for (const s of Object.values(p.species)) for (const f of s.forms ?? []) if (f.when === 'dynamax') Pokedex[s.id].canGigantamax ??= Dex.species.get(f.to).canGigantamax ?? Dex.species.get(s.id).canGigantamax
+    const huge = (Dex.data as any).Conditions.dynamax
+
     // Older rule sets don't know newer types; bring them along so any
     // type can be used with any generation's mechanics.
     const TypeChart: Record<string, any> = {}
@@ -148,9 +155,13 @@ export class GameDex {
     }
 
     this.dex = Dex.mod(modId as any, {
-      Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen },
+      Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen, ...powerScripts(p, (Pokemon.prototype as any).getDynamaxRequest) },
+      Conditions: { dynamax: hugeCondition(p, huge) },
       Pokedex, FormatsData, Moves, TypeChart, Items, Abilities,
     } as any)
+    // The simulator knows nicknames for some ids; this game's own entries come first.
+    const dex = this.dex as any, alias = dex.getAlias.bind(dex)
+    dex.getAlias = (id: string) => (id in Pokedex || id in Moves || id in Items || id in Abilities ? undefined : alias(id))
     this.format = {
       id: modId, name: modId, effectType: 'Format', mod: modId, ruleset: [], banlist: [], unbanlist: [], restricted: [],
       gameType: 'singles', playerCount: 2, exists: true, debug: true,

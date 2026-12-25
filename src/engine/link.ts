@@ -7,7 +7,7 @@
 import { MAX_LEVEL, NATURES, expForLevel } from './battle/formulas'
 import type { GameDex } from './battle/dex'
 import { maxPp, monStats, zeroStats, type Mon } from './battle/mon'
-import { STATS, type Project } from './project'
+import { typesOf, STATS, type Project } from './project'
 
 export interface Friend { name: string; at: string }
 export interface Wire {
@@ -68,6 +68,7 @@ export function readMon(p: Project, gd: GameDex, raw: unknown): Mon | null {
   if (x.met && has(p.maps, x.met.map)) mon.met = { map: x.met.map, level: whole(x.met.level, 0, MAX_LEVEL, level) }
   if (Array.isArray(x.ribbons)) mon.ribbons = x.ribbons.slice(0, 40).map((r) => plain(r, 40)).filter(Boolean)
   if (x.flair && typeof x.flair === 'object') mon.flair = Object.fromEntries((['cool', 'beauty', 'cute', 'smart', 'tough'] as const).map((k) => [k, whole(x.flair[k], 0, 255, 0)]))
+  if (typeof x.tera === 'string' && typesOf(p).some((t) => t.id === x.tera)) mon.tera = x.tera
   mon.hp = mon.egg !== undefined ? 0 : whole(x.hp, 0, monStats(p, mon).hp, monStats(p, mon).hp)
   return mon
 }

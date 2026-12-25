@@ -26,6 +26,8 @@ export type BattleEvent =
   | { t: 'status'; who: Who; slot: number; status: Status }
   | { t: 'stat'; who: Who; slot: number; up: boolean }
   /** Took on another form; `species` is one of the project's. */
+  | { t: 'tera'; who: Who; slot: number; type: string }
+  | { t: 'huge'; who: Who; slot: number; on: boolean }
   | { t: 'form'; who: Who; slot: number; species: string }
   /** The two on that side changed places. */
   | { t: 'swap'; who: Who }
@@ -39,7 +41,7 @@ export type BattleEvent =
 export type Result = 'win' | 'lose' | 'run' | 'caught'
 export type Action =
   /** `target`: 1 or 2 for the foe's spots, -1 or -2 for your own; only for moves that `aim`. */
-  | { kind: 'move'; slot: number; mega?: boolean; target?: number }
+  | { kind: 'move'; slot: number; power?: Power; target?: number }
   | { kind: 'switch'; index: number }
   | { kind: 'item'; item: string; index: number }
   | { kind: 'ball'; item: string }
@@ -78,6 +80,8 @@ export interface BattleSetup {
   shy?: boolean
   /** Another person: both sides work out the same battle and swap choices. `seat` is who set it up (0) or joined (1). */
   friend?: { seat: 0 | 1 }
+  /** Key items in the bag that let someone Terastallize or Dynamax. */
+  powers?: string[]
   /** Winning teaches nothing. */
   noExp?: boolean
   seed?: [number, number, number, number]
@@ -113,6 +117,10 @@ export function applyItem(p: Project, item: Item, m: Mon): string | null {
   }
   return null
 }
+
+/** What a Pokémon can do to itself once in a battle, and what the simulator calls it. */
+export type Power = 'mega' | 'tera' | 'dynamax'
+const WORD = { mega: 'mega', tera: 'terastallize', dynamax: 'dynamax' } as const
 
 export class BattleSession {
   readonly wild: boolean
@@ -220,15 +228,19 @@ export class BattleSession {
   }
 
   moves(slot = 0): MoveChoice[] {
-    const req = this.side('you').activeRequest?.active?.[slot]
-    return (req?.moves ?? []).map((m: any) => {
-      const i = this.gd.move(m.id)
+    const req = this.side('you').activeRequest?.active?.[slot], big = this.activeSim('you', slot)?.volatiles.dynamax && req?.maxMoves?.maxMoves
+    return (req?.moves ?? []).map((m: any, k: number) => {
+      const i = big?.[k] ? { ...this.gd.move(big[k].move), category: this.gd.move(m.id).category } : this.gd.move(m.id)
       return { id: m.id, name: i.name, type: i.type, category: i.category, pp: m.pp ?? null, maxPp: m.maxpp ?? null, disabled: !!m.disabled, aim: this.double ? (AIMS[m.target] ?? '') : '' }
     })
   }
-  /** Could the Pokémon out now Mega Evolve this turn? */
-  get canMega(): boolean { return this.megaAt(0) }
-  megaAt(slot: number): boolean { return !!this.side('you').activeRequest?.active?.[slot]?.canMegaEvo }
+  /** What the Pokémon in this spot could do to itself this turn. */
+  powersAt(slot: number, who: Who = 'you'): Power[] {
+    const r = this.side(who).activeRequest?.active?.[slot]
+    return [...(r?.canMegaEvo ? ['mega' as const] : []), ...(r?.canTerastallize ? ['tera' as const] : []), ...(r?.canDynamax ? ['dynamax' as const] : [])]
+  }
+  /** What it would Terastallize to. */
+  teraAt(slot: number): string { return this.activeSim('you', slot)?.teraType ?? '' }
   private trapped(slot: number): boolean {
     const a = this.side('you').activeRequest?.active?.[slot]
     return !!(a?.trapped || a?.maybeTrapped)
@@ -333,7 +345,7 @@ export class BattleSession {
       if (d !== 'you') return d === 'other' && !this.result ? this.plan('you', slot, used) : 'skip'
       const a = todo.shift()
       if (!a || this.result) return 'skip'
-      if (a.kind === 'move') return `move ${a.slot + 1}${a.target && this.moves(slot)[a.slot]?.aim ? ` ${a.target}` : ''}${a.mega && this.megaAt(slot) ? ' mega' : ''}`
+      if (a.kind === 'move') return `move ${a.slot + 1}${a.target && this.moves(slot)[a.slot]?.aim ? ` ${a.target}` : ''}${a.power && this.powersAt(slot).includes(a.power) ? ` ${WORD[a.power]}` : ''}`
       if (a.kind === 'switch') return `switch ${s.pokemon.indexOf(this.sim('you', a.index)) + 1}`
       if (a.kind === 'run') { if (this.run(slot)) return 'skip'; todo.length = 0; return 'skip' }
       if (a.kind === 'ball') this.throw(a.item)
@@ -358,7 +370,7 @@ export class BattleSession {
   both(theirs: string[]): { ok: boolean; events: BattleEvent[] } {
     let ok = true
     const events = this.collect(() => {
-      const pass = (who: Who): string[] => this.side(who).active.map(() => 'skip'), usual = (x: unknown) => typeof x === 'string' && /^(skip|move [1-4]( -?[12])?( mega)?|switch [1-6])$/.test(x)
+      const pass = (who: Who): string[] => this.side(who).active.map(() => 'skip'), usual = (x: unknown) => typeof x === 'string' && /^(skip|move [1-4]( -?[12])?( (mega|terastallize|dynamax))?|switch [1-6])$/.test(x)
       if (!this.tell('you', this.mine.length ? this.mine : pass('you'))) this.side('you').autoChoose()
       const list = this.theirTurn ? theirs : pass('foe')
       ok = list.length === this.side('foe').active.length && list.every(usual) && (!this.theirTurn || list.some((x) => x !== 'skip')) && this.tell('foe', list)
@@ -384,9 +396,15 @@ export class BattleSession {
       if (s.choice.actions.length > slot) continue
       const [what, n, ...more] = plan.split(' ')
       if (what === 'skip') s.choice.actions.push({ choice: 'pass' })
-      else if (what === 'switch' ? !s.chooseSwitch(n) : !s.chooseMove(Number(n), Number(more.find((x) => /^-?\d+$/.test(x)) ?? 0), more.includes('mega') && !s.choice.mega ? 'mega' : '')) return false
+      else if (what === 'switch' ? !s.chooseSwitch(n) : !this.choose(s, Number(n), more)) return false
     }
     return true
+  }
+  private choose(s: any, n: number, more: string[]): boolean {
+    const power = more.find((x) => x in s.choice && !s.choice[x]) ?? '', b = this.battle as any, { gen } = b
+    // The simulator only lets the ninth generation Terastallize; here the game's own rules have already decided.
+    if (power === 'terastallize') b.gen = 9
+    try { return s.chooseMove(n, Number(more.find((x) => /^-?\d+$/.test(x)) ?? 0), power) } finally { b.gen = gen }
   }
   /** Lets the foe choose, if it has to, and plays the turn. */
   private answer() {
@@ -542,7 +560,7 @@ export class BattleSession {
       return `switch ${options[0].i + 1}`
     }
     if (owner && this.medicate(me, who === 'you' ? 2 : owner === this.setup.second?.trainer ? 1 : 0, owner)) return 'skip'
-    const req = side.activeRequest?.active?.[slot], mega = req?.canMegaEvo && owner ? ' mega' : ''
+    const req = side.activeRequest?.active?.[slot], strongest = me.hp > me.maxhp * 0.5, power = owner ? this.powersAt(slot, who).find((x) => x !== 'dynamax' || strongest) : undefined, mega = power ? ` ${WORD[power]}` : ''
     const moves: { m: any; i: number }[] = (req?.moves ?? []).map((m: any, i: number) => ({ m, i })).filter(({ m }: any) => !m.disabled && m.pp !== 0)
     if (!moves.length) return 'move 1'
     const pal = side.active.find((x: any, i: number) => i !== slot && x && !x.fainted)
@@ -590,13 +608,17 @@ export class BattleSession {
   /* ------------------------------------------------- simulator plumbing */
 
   private set(m: Mon, key: string) {
-    const held = this.p.items[m.item]?.effect
+    const held = this.p.items[m.item]?.effect, trainer = this.owner(key), own = key[0] === 'm' || !!this.setup.friend
+    const like = trainer?.party?.find((x) => x.species === m.species && x.level === m.level), may = (r?: { item?: string }) => !!r && (!r.item || !!this.setup.friend || !!this.setup.powers?.includes(r.item))
     return {
       name: key, species: this.gd.dex.species.get(m.species).name, level: m.level,
       ability: this.gd.dex.abilities.get(m.ability).name || 'No Ability',
       item: held?.kind === 'mega' ? this.gd.stoneId(m.item) : held?.kind === 'held' || held?.kind === 'evolve' ? (held.as ?? '') : '',
       moves: m.moves.map((x) => x.id), nature: m.nature, gender: m.gender,
       evs: { ...m.evs }, ivs: { ...m.ivs }, shiny: m.shiny, happiness: m.friendship,
+      holding: m.item, teraType: (own ? m.tera : like?.tera) || this.p.species[m.species].types[0],
+      shines: own ? may(this.p.rules.tera) : !!like?.tera, grows: own ? may(this.p.rules.dynamax) : !!like?.huge,
+      gigantamax: !!this.p.species[m.species].forms?.some((f) => f.when === 'dynamax'),
     }
   }
 
@@ -620,7 +642,9 @@ export class BattleSession {
     for (const who of ['you', 'foe'] as const)
       (who === 'you' ? this.party : this.foes).forEach((m, i) => {
         const s = this.sim(who, i)
-        m.hp = Math.max(0, s.hp)
+        // Forms with more HP, and Dynamax, give back their share when it's over.
+        const full = monStats(this.p, m).hp
+        m.hp = Math.max(0, s.maxhp === full || !s.hp ? s.hp : Math.max(1, Math.min(full, Math.round((s.hp / s.maxhp) * full))))
         m.status = m.hp > 0 ? s.status : ''
         if (who === 'foe') return
         for (const slot of s.baseMoveSlots) {
@@ -721,6 +745,17 @@ export class BattleSession {
         case '-transform':
           { const into = /[mfa]\d+/.exec(line[2] ?? '')?.[0]; if (into) this.out.push({ t: 'form', who, slot, species: this.forms.get(into) ?? this.monAt(into).species }) }
           this.say(line, kw)
+          break
+        case '-terastallize':
+          this.msg(`${cap(this.names.mon(ident))} Terastallized into the ${line[2]} type!`)
+          if (slot >= 0) this.out.push({ t: 'tera', who, slot, type: line[2] })
+          break
+        case '-start':
+        case '-end':
+          if (line[2] === 'Dynamax') {
+            this.msg(`${cap(this.names.mon(ident))} ${cmd === '-end' ? 'returned to its usual size!' : line[3] ? 'Gigantamaxed!' : 'Dynamaxed!'}`)
+            if (slot >= 0) this.out.push({ t: 'huge', who, slot, on: cmd === '-start' })
+          } else this.say(line, kw)
           break
         case '-mega': this.msg(`${cap(this.names.mon(ident))} Mega Evolved!`); break
         case '-status':

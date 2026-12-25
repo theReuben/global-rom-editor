@@ -396,6 +396,7 @@ export class UI {
       if (art) { const f = frameOf(art); this.c.drawImage(art, 0, 0, f.w, f.h, 46 - f.w / 2, 88 - g.images.baseline(m.shiny ? s.sprites.shinyFront || s.sprites.front : s.sprites.front), f.w, f.h) }
       drawText(this.c, clip(monName(g.p, m), 72), 46, 94, { align: 'center' })
       drawText(this.c, `Lv${m.level} ${m.gender === 'M' ? '♂' : m.gender === 'F' ? '♀' : ''}${m.shiny ? ' ★' : ''}`, 46, 108, { align: 'center', color: SOFT })
+      if (g.p.rules.tera) drawText(this.c, `Tera: ${g.kind(m.tera || s.types[0])[0]}`, 46, 136, { align: 'center', color: SOFT })
       s.types.forEach((t, k) => badge(this.c, ...g.kind(t), 46 - (s.types.length > 1 ? 39 : 19) + k * 40, 121, 38))
       const x = 92, w = this.W - 96
       panel(this.c, x, 21, w, this.H - 25)
@@ -512,7 +513,7 @@ export class UI {
       const no = g.fieldItem(it)
       return no ? this.say(no) : undefined
     }
-    const usable = ['heal', 'cure', 'revive', 'evolve', 'teach', 'level', 'pp', 'ppUp', 'train'].includes(e.kind)
+    const usable = ['heal', 'cure', 'revive', 'evolve', 'teach', 'level', 'pp', 'ppUp', 'train', 'tera'].includes(e.kind)
     if (!usable) return e.kind === 'boost' || e.kind === 'flee' ? this.say('Use this in a battle.') : this.say(it.effect.kind === 'ball' ? 'Use this when you meet a wild Pokémon.' : it.effect.kind === 'held' ? 'Give this to a Pokémon to hold.' : "It can't be used right now.")
     if (!g.s.party.length) return this.say("You don't have any Pokémon yet.")
     const i = await this.party({ title: `Use ${it.name} on…` })
@@ -546,6 +547,11 @@ export class UI {
       m.evs[e.stat] += add
       if (m.hp > 0) m.hp += monStats(g.p, m).hp - before
       return used(`${name} got a little stronger!`)
+    }
+    if (e.kind === 'tera') {
+      if ((m.tera || g.p.species[m.species].types[0]) === e.type) return this.say("It won't have any effect.")
+      m.tera = e.type
+      return used(`${name} can now Terastallize into the ${g.kind(e.type)[0]} type!`)
     }
     if (e.kind === 'pp' || e.kind === 'ppUp') {
       const good = (x: Mon['moves'][0]) => (e.kind === 'pp' ? x.pp < maxPp(g.gd.ppOf, x) : (x.ups ?? 0) < 3 && g.gd.ppOf(x.id) >= 5)
