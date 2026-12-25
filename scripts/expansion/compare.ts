@@ -116,7 +116,7 @@ export function faults({ pack, files }: Loaded): string[] {
   }
   if (pack.story) {
     const whole = told(pack), scripts: [string, Block[]][] = [...Object.entries(pack.story.objects).flatMap(([m, l]) => l.flatMap((o): [string, Block[]][] => ('script' in o ? [[`${maps[m]?.name}: ${o.name}`, o.script]] : []))), ...Object.values(pack.story.events).map((e): [string, Block[]] => [e.name, e.script])]
-    for (const [who, l] of scripts) for (const [k, id] of wants(l)) if (id && !id.startsWith('@') && !table(whole, k)[id]) say('Story event with something missing', `${who} (${id})`)
+    for (const [who, l] of scripts) for (const [k, id] of wants(l)) if (id && !id.startsWith('@') && !table(whole, k)[id] && !(k === 'moves' && Dex.moves.get(id).exists)) say('Story event with something missing', `${who} (${id})`)
     for (const [m, l] of Object.entries(pack.story.objects)) for (const o of l) if (o.kind === 'character' && (!pack.characters[o.sprite] || o.looks?.some((x) => !pack.characters[x.sprite]))) say('Nobody to show in the story', `${maps[m]?.name}: ${o.name}`)
     for (const b of pack.story.badges) look(b.icon, b.name, 'badge', (w, h) => w === 16 && h === 16)
   }

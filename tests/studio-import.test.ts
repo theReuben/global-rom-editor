@@ -239,6 +239,7 @@ describe('emerald-expansion importer', () => {
     const trees = x.pack.maps!['ex-field'].objects.filter((o) => o.kind === 'character' && o.patch)
     expect(trees).toMatchObject([{ sprite: 'ex-berryzing', script: [], patch: { item: 'zingberry' } }, { sprite: 'ex-berryzing', patch: { item: '' } }])
     expect(x.pack.items.zingberry.grows).toMatchObject({ crop: 2, sprite: 'ex-berryzing' })
+    expect(addFromPack(tinyProject(), x.pack, x.files, { maps: ['ex-field'] }).project.items.zingberry?.grows).toBeTruthy()
     expect(x.pack.characters['ex-berryzing']).toMatchObject({ frameH: 32, still: 5 })
   })
   it('reads Mega Evolution and what items can teach', () => {

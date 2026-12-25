@@ -134,6 +134,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
         // Buildings come with the place they stand in; neighbouring places don't.
         if (o.kind === 'door' && o.to && pack.maps![o.to.map]?.indoor) add('maps', o.to.map)
         if ('script' in o) for (const [w, i] of wants(o.script)) add(w, i)
+        if (o.kind === 'character') add('items', o.patch?.item)
       }
     }
     if (k === 'events') for (const [w, i] of wants(pack.events![id].script)) add(w, i)
