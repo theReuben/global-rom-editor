@@ -1,8 +1,8 @@
 /**
  * Gym puzzles that the original runs from its own code instead of scripts,
- * read out of that code: Mauville's beams and the turning gates of Fortree and the Trick House.
+ * read out of that code: Mauville's beams, Mossdeep's moving floor and the turning gates of Fortree and the Trick House.
  */
-import type { Block, Cells, GateObject } from '../engine/project'
+import type { Block, Cells, Dir, GateObject } from '../engine/project'
 
 export interface PuzzlePlace {
   map: string
@@ -19,8 +19,21 @@ const body = (src: string, fn: string) => new RegExp(`\\b${fn}\\(void\\)\\s*\\{(
 
 /** What a routine does to the ground, by its name; null when this isn't one of them. */
 export function groundRoutine(code: string, name: string, arg: number | null, p: PuzzlePlace): Block[] | null {
+  if (name === 'moverotatingtileobjects') return arg === null ? null : arrows(arg, p)
   if (/^MauvilleGym/.test(name)) return beams(code, name, arg, p)
   return null
+}
+
+/** Mossdeep's moving floor: five colours of arrows, eight tiles a row, right down left up. */
+function arrows(colour: number, p: PuzzlePlace): Block[] | null {
+  const first = p.number(/TrickHouse/.test(p.map) ? 'METATILE_TrickHousePuzzle_Arrow_YellowOnWhite_Right' : 'METATILE_MossdeepGym_YellowArrow_Right')
+  if (first === null) return null
+  const tiles: { x: number; y: number; dir: Dir }[] = []
+  for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) {
+    const k = p.at(x, y).id - first - colour * 8
+    if (k >= 0 && k < 4) tiles.push({ x, y, dir: (['right', 'down', 'left', 'up'] as Dir[])[k] })
+  }
+  return tiles.length ? [{ t: 'shift', tiles, turn: true }] : null
 }
 
 function beams(code: string, name: string, arg: number | null, p: PuzzlePlace): Block[] | null {

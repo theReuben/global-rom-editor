@@ -415,7 +415,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         if (!exit && !opens(b)) return // only somewhere to arrive
         const to = places.get(`${bytes[o + 7]}.${bytes[o + 6]}`), at = to && events(to, 1)[bytes[o + 5]], inside = to && at !== undefined && s16(bytes, at) >= 0 && s16(bytes, at + 2) >= 0 && s16(bytes, at) < to.w && s16(bytes, at + 2) < to.h
         const there = to && at !== undefined ? exitOf(does(to, s16(bytes, at), s16(bytes, at + 2))) : null
-        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: inside ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(exit ? { exit } : {}) }, k)
+        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: inside ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.key === r.key ? { keep: true } : {}) }, k)
       })
       events(r, 0).forEach((o, k) => {
         const look = bytes[o + 1], x = s16(bytes, o + 4), y = s16(bytes, o + 6), script = ptr(bytes, o + 16), flag = u16(bytes, o + 20)

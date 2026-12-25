@@ -263,7 +263,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       let go: { map: string; x: number; y: number; dir: Dir } | null = null
       if (to && at) { const there = exitOf(to.p.look(to.grid[at.y * to.w + at.x] & 0x3ff)?.does ?? ''); go = { map: to.id, x: at.x, y: at.y, dir: there ? BACK[there] : 'down' } }
       if (!go && /UNION_ROOM|TRADE_CENTER|RECORD_CORNER|COLOSSEUM/.test(e.dest_map)) return
-      put({ kind: 'door', name: exit ? 'Exit' : 'Door', x: e.x, y: e.y, to: go, ...(exit ? { exit } : {}) }, k)
+      put({ kind: 'door', name: exit ? 'Exit' : 'Door', x: e.x, y: e.y, to: go, ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.id === id ? { keep: true } : {}) }, k)
     })
     const item = (c: string) => (/^ITEM_/.test(c ?? '') && c !== 'ITEM_NONE' ? t.item(c) : '')
     ;(j.object_events || []).forEach((o: any, k: number) => {
@@ -373,6 +373,9 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
   const outdoors = (r: Raw) => (r.j.connections ?? []).length > 0
 
   const fields = clean(await read('src/field_specials.c'))
+  /** The one place where breaking rocks is part of the story. */
+  const tunnel = /\bu8 TryUpdate\w+State\(void\)\s*\{([\s\S]*?)\n\}/.exec(fields)?.[1] ?? ''
+  const clearing = { map: /MAP_NUM\(MAP_(\w+)\)/.exec(tunnel)?.[1] ?? '-', steps: new Map([...tunnel.matchAll(/FlagGet\((\w+)\)\)\s*\{\s*VarSet\((\w+),\s*(\d+)\)/g)].map((m) => [m[1], [m[2], Number(m[3])] as [string, number]])) }
 
   const place = (r: Raw, s: Scripts): StoryPlace => {
     const kanto = /_Frlg$/.test(r.name)
@@ -381,7 +384,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
       find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item,
-      trainer: (c) => { const k = `ex-${toID(c.replace(/^TRAINER_/, ''))}`; return /^TRAINER_/.test(c) && t.trainers[k] ? k : '' },
+      trainer: (c) => { const k = `ex-${toID(c.replace(/^TRAINER_/, ''))}`; return /^(TRAINER|PARTNER)_/.test(c) && t.trainers[k] ? k : '' },
       sound: (c) => t.song(c),
       who: (id) => {
         if (id === 'VAR_LAST_TALKED') return 'self'
@@ -450,7 +453,13 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
       if (o.type === 'clone' || !o.graphics_id || !inside(o)) return
       const plain = byId.get(`character${k + 1}`) ?? byId.get(`item${k + 1}`), showIf = here(o.flag)
       if (plain?.kind === 'item') { out.push(/FLAG_HIDE/.test(o.flag ?? '') ? { ...plain, showIf } : plain); return }
-      if (plain?.kind === 'character' && (plain.obstacle || /_BERRY_TREE$/.test(o.graphics_id))) { out.push(plain); return }
+      if (plain?.kind === 'character' && (plain.obstacle || /_BERRY_TREE$/.test(o.graphics_id))) {
+        if (!plain.obstacle || !/^FLAG_HIDE/.test(o.flag ?? '')) { out.push(plain); return }
+        // Gone for good once cleared, and it may move the story on.
+        const next = clearing.map.replace(/_/g, '') === r.name.replace(/_/g, '').toUpperCase() ? clearing.steps.get(o.flag) : undefined
+        out.push({ ...plain, showIf, script: plain.obstacle === 'strength' ? [] : [{ t: 'switch', id: new Story(p).flag(o.flag), on: true }, ...(next ? [{ t: 'var', id: new Story(p).number(next[0]), op: 'set', value: next[1] } as Block] : [])] })
+        return
+      }
       const script = s.find(o.script) ? play(o.script) : []
       if (/_INVISIBLE$/.test(o.movement_type ?? '')) { if (script.length) out.push({ kind: 'sign', id: `character${k + 1}`, name: 'Hidden event', x: o.x, y: o.y, script, showIf }); return }
       const vary = /^OBJ_EVENT_GFX_VAR_(\w)$/.exec(o.graphics_id)?.[1], sprite = vary ? '' : t.character(o.graphics_id)

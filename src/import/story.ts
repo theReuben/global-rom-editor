@@ -56,6 +56,7 @@ const FACING: Record<string, Dir> = { DIR_SOUTH: 'down', DIR_NORTH: 'up', DIR_WE
 const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 'lose', B_OUTCOME_DREW: 'lose', B_OUTCOME_RAN: 'run', B_OUTCOME_CAUGHT: 'caught' }
 /** Things that only matter to the original's own workings. */
 const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor braillemsgbox incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
+  'initrotatingtilepuzzle turnrotatingtileobjects freerotatingtilepuzzle ' +
   'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents setflashlevel animateflash messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
 const SPECIAL_QUIET = /^(CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
 
@@ -325,6 +326,7 @@ export class Story {
           if (f) push(...this.setFlag(f, true))
           continue
         }
+        case 'moverotatingtileobjects': push(...(this.t.routine(op, this.num(env, a[0])) ?? [])); continue
         case 'setmetatile': {
           const x = this.num(env, a[0]), y = this.num(env, a[1]), cells = this.t.tile(this.raw(env, a[2]), /^(TRUE|1)$/.test(a[3] ?? ''))
           if (x !== null && y !== null && cells) push({ t: 'tile', x, y, cells })
@@ -360,6 +362,14 @@ export class Story {
         if (to) push({ t: 'settle' }, { t: 'warp', ...to })
         continue
       }
+      if (/^multi_\d_vs_\d$/.test(op)) {
+        const two = op.endsWith('2'), one = this.t.trainer(a[0] ?? ''), other = two ? this.t.trainer(a[2] ?? '') : '', friend = this.t.trainer(a[two ? 4 : 2] ?? '')
+        if (one) push({ t: 'settle' }, { t: 'trainerBattle', trainer: one, ...(other ? { second: other } : {}), ...(friend ? { partner: friend } : {}) })
+        this.t.loses(one, this.t.text(a[1] ?? '')); if (other) this.t.loses(other, this.t.text(a[3] ?? ''))
+        set(RESULT, { c: '1' })
+        continue
+      }
+      if (op === 'choosepartyforbattle') { set(RESULT, { c: '1' }); continue }
       if (/^trainerbattle/.test(op)) {
         const done = this.fight(op, a, env, push)
         if (done) { const r = this.from(lines, i + 1, new Map(env), depth + 1); push({ t: 'if', cond: { kind: 'beaten', id: done.id, value: true }, then: r.list, else: done.first }); return { list, env: null } }

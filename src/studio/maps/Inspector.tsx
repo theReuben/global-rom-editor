@@ -28,7 +28,7 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
       <div className="cols"><SelectField label="Facing" value={o.dir} options={DIR_NAMES} onChange={(v) => up<CharacterObject>('Turn', (d) => { d.dir = v })} />
         <SelectField label="Movement" value={o.movement} options={[{ id: 'still', name: 'Stands still' }, { id: 'look', name: 'Looks around' }, { id: 'wander', name: 'Wanders' }]} onChange={(v) => up<CharacterObject>('Change movement', (d) => { d.movement = v })} /></div>
       <SelectField label="In the way" value={o.obstacle ?? ''} options={[{ id: '', name: 'No, this is a person' }, { id: 'cut', name: 'Until cut down (Cut)' }, { id: 'rocksmash', name: 'Until broken (Rock Smash)' }, { id: 'strength', name: 'Until pushed aside (Strength)' }]} onChange={(v) => up<CharacterObject>('Change obstacle', (d) => { d.obstacle = (v || null) as CharacterObject['obstacle']; if (v) { d.trainer = null; d.movement = 'still' } })} />
-      {o.obstacle && <p className="hint">Players need a Pokémon that knows the move, or an item that does the same. It's back in place the next time they come by.</p>}
+      {o.obstacle && <p className="hint">Players need a Pokémon that knows the move, or an item that does the same. It's back in place the next time they come by, unless a switch hides it.</p>}
       {!o.obstacle && <section><h3>Battle</h3>
         <Check label="Is a trainer" hint="Battles when they see the player" checked={!!o.trainer} onChange={(v) => edit(v ? 'Make a trainer' : 'Stop being a trainer', (d) => {
           const c = d.maps[map.id].objects.find((q) => q.id === o.id) as CharacterObject
@@ -42,7 +42,7 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
           <NumberField label="Sees this far" value={o.trainer.sight} min={0} max={10} onChange={(v) => up<CharacterObject>('Change sight', (d) => { d.trainer!.sight = v }, 'sight')} /></div>
           <Button small icon="users" onClick={() => go('trainers', o.trainer!.id)}>Edit team and speech</Button></>}
       </section>}
-      {!o.obstacle && script(o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
+      {o.obstacle !== 'strength' && script(o.obstacle ? 'Once cleared' : o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
@@ -98,6 +98,7 @@ function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
     </section>
     {dest && <SelectField label="Facing on arrival" value={door.to!.dir} options={DIR_NAMES} onChange={(v) => set('Change door', (d) => { d.to!.dir = v })} />}
     <SelectField label="Used by" value={door.exit ?? ''} options={[{ id: '', name: 'Walking onto it' }, ...DIR_NAMES.map((d) => ({ id: d.id as string, name: `Standing on it and pressing ${d.name.toLowerCase()}` }))]} onChange={(v) => set('Change door', (d) => { d.exit = (v || null) as DoorObject['exit'] })} />
+    {dest?.id === map.id && <Check label="Leave everyone where they are" hint="Otherwise people and pushed things go back to their places" checked={!!door.keep} onChange={(v) => set('Change door', (d) => { d.keep = v || undefined })} />}
     {choosing && <MapPoint title={`Where does ${door.name} lead?`} value={door.to ?? { map: map.id, x: 0, y: 0 }} onClose={() => setChoosing(false)} onPick={(to, both) => {
       edit('Link door', (d) => {
         const here = d.maps[map.id].objects.find((o) => o.id === door.id) as DoorObject

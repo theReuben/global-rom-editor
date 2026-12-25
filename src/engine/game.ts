@@ -546,8 +546,9 @@ export class Game {
     await this.useField(how)
     this.sound.play('hit')
     for (let i = 0; i < 18; i++) { e.hidden = i % 4 < 2; await this.frame() }
-    // Back again next time you come by.
+    // Back again next time you come by, unless its event keeps it away.
     e.hidden = true
+    if (e.obj?.kind === 'character' && e.obj.script.length) await this.run(e.obj.script, e)
   }
 
   /** Something to do as soon as the menus have closed. */
@@ -771,20 +772,19 @@ export class Game {
     this.sound.play('door')
     const from = this.world.map, to = this.p.maps[o.to.map], me = this.world.player
     if (from.backdrop !== 'cave' && !from.indoor && to.backdrop === 'cave') this.s.out = { map: from.id, x: me.x, y: me.y, dir: OPPOSITE[me.dir] }
-    await this.warp(o.to)
+    await this.warp(o.to, o.keep && to === this.p.maps[from.id])
   }
-  async warp(to: { map: string; x: number; y: number; dir: Dir }) {
+  async warp(to: { map: string; x: number; y: number; dir: Dir }, keep = false) {
     if (!this.p.maps[to.map]) return
     await this.fadeTo(1)
     const me = this.world.player
     Object.assign(me, { x: to.x, y: to.y, dir: to.dir, mv: null, hidden: false, high: false })
-    this.world.enter(to.map, true)
-    this.arrive()
+    if (!keep) { this.world.enter(to.map, true); this.arrive() }
     this.sync()
     await this.prepare()
     // Coming out of a doorway, take a step so you aren't standing in it.
     const door = this.world.objectAt(me.x, me.y, 'door')
-    const steps = door?.kind === 'door' && !door.exit && this.world.tryStep(me, to.dir).kind === 'ok'
+    const steps = !keep && door?.kind === 'door' && !door.exit && this.world.tryStep(me, to.dir).kind === 'ok'
     const fade = this.fadeTo(0)
     if (steps) { this.world.begin(me, to.dir, WALK); await this.settle(me) }
     await fade

@@ -199,6 +199,17 @@ export class Events {
       case 'swap':
         for (const q of b.cells) world.changeTile(q.x, q.y, (b.to ?? (world.looksLike(q.x, q.y, q.a) ? 'b' : 'a')) === 'a' ? q.a : q.b, b.keep)
         return
+      case 'shift': {
+        const round: Dir[] = ['up', 'right', 'down', 'left'], arrow = (x: number, y: number) => b.tiles.find((q) => q.x === x && q.y === y)?.dir
+        const riders = world.entities.flatMap((e) => { const d = !e.hidden && arrow(e.x, e.y); return d ? [{ e, d, look: e.dir }] : [] })
+        if (!riders.length) return
+        await Promise.all(riders.map(({ e, d }) => { world.begin(e, d, WALK * 2); return g.settle(e) }))
+        for (const { e, d, look } of riders) {
+          const now = arrow(e.x, e.y)
+          e.dir = b.turn && now ? round[(round.indexOf(look) + round.indexOf(now) - round.indexOf(d) + 8) % 4] : look
+        }
+        return g.sync()
+      }
       case 'place': {
         const e = this.who(b.who, self)
         if (!e) return

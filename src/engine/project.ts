@@ -165,6 +165,8 @@ export interface DoorObject extends ObjectBase {
   to: { map: string; x: number; y: number; dir: Dir } | null
   /** Walk onto it, or press towards it from this side (used for exit mats). */
   exit?: Dir | null
+  /** To another spot on the same map: people and moved things stay where they are. */
+  keep?: boolean
 }
 export interface SignObject extends ObjectBase {
   kind: 'sign'
@@ -342,6 +344,8 @@ export type Block =
   | { t: 'tile'; x: number; y: number; cells: [number, number, number, number]; keep?: boolean }
   /** Tiles with two looks change from one to the other, or all to one of them. */
   | { t: 'swap'; cells: { x: number; y: number; a: Cells; b: Cells }[]; to?: 'a' | 'b'; keep?: boolean }
+  /** Moving floor: everyone but the player standing on one of these tiles slides a step its way. `turn` makes them turn with the arrows. */
+  | { t: 'shift'; tiles: { x: number; y: number; dir: Dir }[]; turn?: boolean }
   | { t: 'cry'; species: string }
   | { t: 'place'; who: string; x: number; y: number; dir: Dir }
   | { t: 'fade'; to: 'clear' | 'black' | 'white'; ms: number }
