@@ -30,7 +30,7 @@ export interface Door {
 /** What both copies must agree on for a battle to come out the same. */
 export function stampOf(p: Project): string {
   let a = 0x811c9dc5, b = 0x1234567
-  const text = JSON.stringify([p.species, p.moves, p.items, p.rules, p.types ?? null])
+  const text = JSON.stringify([p.species, p.moves, p.abilities ?? null, p.items, p.rules, p.types ?? null])
   for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x85ebca6b) ^ (b >>> 13) }
   return (a >>> 0).toString(36) + (b >>> 0).toString(36)
 }

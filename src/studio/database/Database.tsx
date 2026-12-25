@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Sound } from '../../engine/audio'
 import { NATURES } from '../../engine/battle/formulas'
 import { EGG_GROUPS, eggGroups } from '../../engine/nursery'
-import { builtinMoves } from '../../engine/battle/dex'
-import { CONTESTS, freshId, FIELD_MOVES, STATS, typesOf, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
+import { builtinAbilities, builtinMoves } from '../../engine/battle/dex'
+import { CONTESTS, freshId, FIELD_MOVES, STATS, typesOf, type AbilityPart, type CustomAbility, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
 import { Select, Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
 import { characterChoices, abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
@@ -12,12 +12,13 @@ import { UsesDialog } from '../UsesDialog'
 import { entryUses } from '../uses'
 import { EvolutionRow } from './EvolutionRow'
 import { Animations } from '../Animations'
-import { newItem, newMove, newSpecies, newTrainer } from './defaults'
+import { tell } from '../../engine/battle/abilities'
+import { newAbility, newItem, newMove, newPart, newSpecies, newTrainer } from './defaults'
 
 const label = (t: { name: string; form?: string }) => (t.form ? `${t.name} (${t.form})` : t.name)
-type Kind = 'species' | 'trainers' | 'items' | 'moves'
-const TAB = { species: 'pokemon', trainers: 'trainers', items: 'items', moves: 'moves' } as const
-const ROW = 44
+type Kind = 'species' | 'trainers' | 'items' | 'moves' | 'abilities'
+const TAB = { species: 'pokemon', trainers: 'trainers', items: 'items', moves: 'moves', abilities: 'moves' } as const
+const ROW = 44, NONE = {}
 
 function Database<T extends { id: string; name: string }>({ kind, noun, make, icon, note, sort, children }: { kind: Kind; noun: string; make: (p: Project) => T; icon: (t: T) => ReactNode; note?: (t: T) => string; sort?: (a: T, b: T) => number; children: (t: T, set: (label: string, fn: (t: T) => void, key?: string) => void) => ReactNode }) {
   const p = useProject()
@@ -25,12 +26,12 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   const [q, setQ] = useState('')
   const [top, setTop] = useState(0)
   const [library, setLibrary] = useState(false), [uses, setUses] = useState(false)
-  const table = p[kind] as unknown as Record<string, T>
+  const table = (p[kind] ?? NONE) as unknown as Record<string, T>
   const all = useMemo(() => { const l = Object.values(table); return sort ? l.sort(sort) : l }, [table])
   const list = useMemo(() => { const n = q.trim().toLowerCase(); return n ? all.filter((t) => label(t).toLowerCase().includes(n)) : all }, [all, q])
   const cur = table[focus ?? ''] ?? all[0]
   const box = (el: HTMLDivElement | null) => { if (el && !el.dataset.ready) { el.dataset.ready = '1'; const i = list.findIndex((t) => t.id === cur?.id); if (i > 6) el.scrollTop = (i - 3) * ROW } }
-  const put = (t: T) => { edit(`Add ${noun}`, (d) => { (d[kind] as any)[t.id] = t }); setQ(''); setFocus(TAB[kind], t.id) }
+  const put = (t: T) => { edit(`Add ${noun}`, (d) => { ((d as any)[kind] ??= {})[t.id] = t }); setQ(''); setFocus(TAB[kind], t.id) }
   const remove = () => {
     const uses = entryUses(p, kind, cur.id).length
     edit(`Delete ${cur.name}`, (d) => { delete (d[kind] as any)[cur.id] })
@@ -41,7 +42,7 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   return <div className="database">
     <aside aria-label={`${noun} list`}>
       <div className="searchbox"><Icon name="search" size={15} /><input type="search" aria-label={`Search ${noun} list`} placeholder={`Search ${all.length}`} value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <Button icon="plus" onClick={() => put(make(p))}>New {noun}</Button>{kind !== 'moves' && kind !== 'items' && <Button small look="quiet" icon="import" onClick={() => setLibrary(true)}>Add from library</Button>}{library && <AddFromLibrary kind={kind === 'trainers' ? 'trainers' : 'species'} onClose={() => setLibrary(false)} />}
+      <Button icon="plus" onClick={() => put(make(p))}>New {noun}</Button>{(kind === 'species' || kind === 'trainers') && <Button small look="quiet" icon="import" onClick={() => setLibrary(true)}>Add from library</Button>}{library && <AddFromLibrary kind={kind === 'trainers' ? 'trainers' : 'species'} onClose={() => setLibrary(false)} />}
       <div className="rows" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} tabIndex={0} role="listbox" aria-label={noun} aria-activedescendant={cur ? `row-${cur.id}` : undefined} onKeyDown={(e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); go(d) } }}>
         <div style={{ height: list.length * ROW, position: 'relative' }}>{list.slice(from, from + 40).map((t, i) => <div key={t.id} id={`row-${t.id}`} role="option" aria-selected={t.id === cur?.id} className="dbrow" style={{ top: (from + i) * ROW }} onClick={() => setFocus(TAB[kind], t.id)}><span className="ico">{icon(t)}</span><span>{label(t)}</span>{note && <small>{note(t)}</small>}</div>)}</div>
         {!list.length && <p className="hint pad">{q ? `Nothing matches “${q}”.` : 'Nothing here yet.'}</p>}
@@ -104,7 +105,7 @@ export function PokemonTab() {
           <div className="cols"><NumberField label="Number" value={s.num} min={1} max={9999} onChange={(v) => set('Change number', (d) => { d.num = Math.round(v) }, 'num')} /><TextField label="Category" value={s.category} placeholder="e.g. Seed" onChange={(v) => set('Change category', (d) => { d.category = v }, 'cat')} /></div>
           <CrySlot s={s} onSet={(v) => set('Change cry', (d) => { if (v) d.cry = v; else delete d.cry })} /></div></section>
       <section><h2>Stats <small>Total {STATS.reduce((n, k) => n + s.stats[k], 0)}</small></h2><div className="stats">{STATS.map((k) => <div key={k}><label htmlFor={`stat-${k}`}>{STAT_NAMES[k]}</label><input type="range" aria-label={`${STAT_NAMES[k]} slider`} min={1} max={255} value={s.stats[k]} style={{ '--v': `${(s.stats[k] / 255) * 100}%` } as React.CSSProperties} onChange={(e) => set('Change stats', (d) => { d.stats[k] = Number(e.target.value) }, k)} /><NumberInput id={`stat-${k}`} value={s.stats[k]} min={1} max={255} onChange={(v) => set('Change stats', (d) => { d.stats[k] = Math.round(v) }, k)} /></div>)}</div></section>
-      <section><h2>Abilities</h2><div className="cols three">{(['Ability', 'Second ability', 'Hidden ability'] as const).map((l, i) => <Field key={l} label={l}>{(id) => <Picker id={id} label={l} value={s.abilities[i]} none="None" choices={abilityChoices} onChange={(v) => set('Change ability', (d) => { d.abilities[i] = v })} />}</Field>)}</div></section>
+      <section><h2>Abilities</h2><div className="cols three">{(['Ability', 'Second ability', 'Hidden ability'] as const).map((l, i) => <Field key={l} label={l}>{(id) => <Picker id={id} label={l} value={s.abilities[i]} none="None" choices={() => abilityChoices(p)} onChange={(v) => set('Change ability', (d) => { d.abilities[i] = v })} />}</Field>)}</div></section>
       <section><h2>Moves learned</h2><LearnTable s={s} set={set} /></section>
       <Teachable s={s} set={set} />
       <section><h2>Evolves into</h2>{s.evolutions.map((e, i) => <EvolutionRow key={i} e={e} self={s.id} set={(fn, key) => set('Change evolution', (d) => fn(d.evolutions[i]), key && `${key}${i}`)} remove={() => set('Remove evolution', (d) => { d.evolutions.splice(i, 1) })} />)}
@@ -163,7 +164,7 @@ export function TrainersTab() {
             {(t.items?.length ?? 0) < 4 && <Picker id={id} label="Add medicine" value="" empty="Add medicine…" choices={() => itemChoices(p).filter((c) => p.items[c.id].effect.kind === 'heal')} onChange={(v) => set('Change medicine', (d) => { d.items = [...(d.items ?? []), v] })} />}</div>}</Field></div></section>
       <section><h2>Team <small>{t.party.length} of 6</small></h2><div className="team">{t.party.map((m, i) => <div key={i} className="mon"><header><Pic path={p.species[m.species]?.sprites.front} size={64} /><Picker label={`Pokémon ${i + 1}`} value={m.species} choices={() => speciesChoices(p)} onChange={(v) => set('Change team', (d) => { d.party[i] = { ...d.party[i], species: v, moves: [], ability: undefined } })} /><IconButton icon="up" label="Move earlier" disabled={!i} onClick={() => set('Reorder team', (d) => { const [x] = d.party.splice(i, 1); d.party.splice(i - 1, 0, x) })} /><IconButton icon="x" label="Remove from team" onClick={() => set('Change team', (d) => { d.party.splice(i, 1) })} /></header>
         <div className="cols"><NumberField label="Level" value={m.level} min={1} max={100} onChange={(v) => set('Change level', (d) => { d.party[i].level = v }, `lv${i}`)} /><Field label="Holding">{(id) => <Picker id={id} label="Holding" value={m.item} none="Nothing" choices={() => itemChoices(p).filter((c) => ['held', 'mega'].includes(p.items[c.id].effect.kind))} onChange={(v) => set('Change held item', (d) => { d.party[i].item = v })} />}</Field></div>
-        <div className="cols"><Field label="Ability">{(id) => <Picker id={id} label="Ability" value={m.ability ?? ''} none="Either of its usual ones" choices={() => abilityChoices().filter((c) => p.species[m.species]?.abilities.includes(c.id) || c.id === m.ability)} onChange={(v) => set('Change ability', (d) => { d.party[i].ability = v || undefined })} />}</Field>
+        <div className="cols"><Field label="Ability">{(id) => <Picker id={id} label="Ability" value={m.ability ?? ''} none="Either of its usual ones" choices={() => abilityChoices(p).filter((c) => p.species[m.species]?.abilities.includes(c.id) || c.id === m.ability)} onChange={(v) => set('Change ability', (d) => { d.party[i].ability = v || undefined })} />}</Field>
           <SelectField label="Nature" value={m.nature ?? ''} options={[{ id: '', name: 'Any' }, ...Object.keys(NATURES).map((n) => ({ id: n, name: n[0].toUpperCase() + n.slice(1) }))]} onChange={(v) => set('Change nature', (d) => { d.party[i].nature = v || undefined })} /></div>
         <SelectField label="Potential" value={!m.ivs ? '' : POTENTIAL.some((x) => x.id === iv(m)) ? iv(m) : 'own'} options={[{ id: '', name: 'As good as the trainer' }, ...POTENTIAL, ...(m.ivs && !POTENTIAL.some((x) => x.id === iv(m)) ? [{ id: 'own', name: 'As imported' }] : [])]} onChange={(v) => { if (v !== 'own') set('Change potential', (d) => { const n = Number(v); d.party[i].ivs = v ? { hp: n, atk: n, def: n, spa: n, spd: n, spe: n } : undefined }) }} />
         <Check label="Shiny" checked={!!m.shiny} onChange={(v) => set('Change shiny', (d) => { d.party[i].shiny = v || undefined })} />
@@ -215,8 +216,42 @@ export function ItemsTab() {
 }
 
 export function MovesTab() {
-  const at = useStudio((s) => s.focus.moves) === 'look:'
-  return <div className="twoviews"><div className="switcher" role="group" aria-label="Show"><button type="button" aria-pressed={!at} onClick={() => setFocus('moves', '')}>Your own moves</button><button type="button" aria-pressed={at} onClick={() => setFocus('moves', 'look:')}>Animations</button></div>{at ? <Animations /> : <OwnMoves />}</div>
+  const at = useStudio((s) => s.focus.moves) ?? '', view = at === 'look:' ? 'look' : at === 'abilities:' || at.startsWith('custom') ? 'abilities' : 'moves'
+  const tab = (id: string, focus: string, name: string) => <button type="button" aria-pressed={view === id} onClick={() => setFocus('moves', focus)}>{name}</button>
+  return <div className="twoviews"><div className="switcher" role="group" aria-label="Show">{tab('moves', '', 'Your own moves')}{tab('abilities', 'abilities:', 'Your own abilities')}{tab('look', 'look:', 'Animations')}</div>{view === 'look' ? <Animations /> : view === 'abilities' ? <OwnAbilities /> : <OwnMoves />}</div>
+}
+const PARTS: { id: AbilityPart['do']; name: string }[] = [{ id: 'power', name: 'Stronger moves' }, { id: 'shield', name: 'Protection from a type' }, { id: 'stat', name: 'A better stat' }, { id: 'enter', name: 'Change stats on coming in' }, { id: 'weather', name: 'Bring weather' }, { id: 'touch', name: 'Hurt whoever touches it' }, { id: 'safe', name: 'Protection from status problems' }, { id: 'turn', name: 'HP every turn' }, { id: 'rise', name: 'Stats that climb' }]
+const SIDE = (['atk', 'def', 'spa', 'spd', 'spe'] as const).map((k) => ({ id: k, name: STAT_NAMES[k] }))
+const ILLS = [{ id: 'par', name: 'Paralysis' }, { id: 'brn', name: 'Burn' }, { id: 'psn', name: 'Poison' }, { id: 'slp', name: 'Sleep' }] as const
+function OwnAbilities() {
+  const p = useProject(), base = useMemo(() => builtinAbilities(true).map((a) => ({ id: a.id, name: a.name, note: a.desc })), [])
+  const types = [{ id: '', name: 'Every type' }, ...typesOf(p)]
+  if (!Object.keys(p.abilities ?? {}).length) return <Empty title="Make your own abilities" action={<Button look="primary" icon="plus" onClick={() => { const a = newAbility(p); edit('Add ability', (d) => { (d.abilities ??= {})[a.id] = a }); setFocus('moves', a.id) }}>New ability</Button>}>All the familiar abilities are already in your game. Make one here to give a Pokémon something new, then choose it on the Pokémon's page.</Empty>
+  return <Database<CustomAbility> kind="abilities" noun="ability" make={newAbility} icon={() => <Icon name="zap" size={18} />}>
+    {(a, set) => {
+      const part = (i: number, label: string, fn: (x: any) => void, key?: string) => set(label, (d) => fn(d.parts[i]), key && `${key}${i}`)
+      return <section className="narrow"><TextField label="Name" required value={a.name} max={20} onChange={(v) => set('Rename', (d) => { d.name = v }, 'name')} />
+        {a.parts.map((x, i) => <fieldset key={i} className="group"><legend>{PARTS.find((q) => q.id === x.do)!.name}</legend>
+          <div className="cols three">
+            {(x.do === 'power' || x.do === 'shield') && <SelectField label="Move type" value={x.type} options={x.do === 'shield' && !x.times ? types.slice(1) : types} onChange={(v) => part(i, 'Change type', (d) => { d.type = v })} />}
+            {x.do === 'power' && <SelectField label="When" value={x.when} options={[{ id: 'always', name: 'Always' }, { id: 'low', name: 'HP is a third or less' }, { id: 'full', name: 'HP is full' }, { id: 'contact', name: 'The move touches the target' }]} onChange={(v) => part(i, 'Change ability', (d) => { d.when = v })} />}
+            {x.do === 'shield' && <SelectField label="Damage taken" value={String(x.times)} options={[...(x.type ? [{ id: '0', name: 'None' }] : []), { id: '0.25', name: 'A quarter' }, { id: '0.5', name: 'Half' }, { id: '0.75', name: 'Three quarters' }, { id: '1.5', name: 'Half as much again' }, { id: '2', name: 'Double' }]} onChange={(v) => part(i, 'Change ability', (d) => { d.times = Number(v) })} />}
+            {x.do === 'enter' && <SelectField label="Whose" value={x.who} options={[{ id: 'self', name: 'Its own' }, { id: 'foes', name: "The foes'" }]} onChange={(v) => part(i, 'Change ability', (d) => { d.who = v })} />}
+            {'stat' in x && <SelectField label="Stat" value={x.stat} options={SIDE} onChange={(v) => part(i, 'Change stat', (d) => { d.stat = v })} />}
+            {(x.do === 'power' || x.do === 'stat') && <NumberField label="Times" value={x.times} min={0.1} max={4} step={0.1} onChange={(v) => part(i, 'Change strength', (d) => { d.times = v }, 'times')} />}
+            {x.do === 'rise' && <SelectField label="When" value={x.on} options={[{ id: 'turn', name: 'Each turn' }, { id: 'win', name: 'It knocks out a foe' }]} onChange={(v) => part(i, 'Change ability', (d) => { d.on = v })} />}
+            {(x.do === 'enter' || x.do === 'rise') && <SelectField label="Change" value={String(x.by)} options={[3, 2, 1, -1, -2, -3].map((n) => ({ id: String(n), name: `${n > 0 ? 'Up' : 'Down'} ${Math.abs(n)}` }))} onChange={(v) => part(i, 'Change ability', (d) => { d.by = Number(v) })} />}
+            {x.do === 'weather' && <SelectField label="Weather" value={x.kind} options={[{ id: 'raindance', name: 'Rain' }, { id: 'sunnyday', name: 'Strong sun' }, { id: 'sandstorm', name: 'Sandstorm' }, { id: 'hail', name: 'Hail' }]} onChange={(v) => part(i, 'Change weather', (d) => { d.kind = v })} />}
+            {x.do === 'touch' && <><SelectField label="Causes" value={x.status} options={[...ILLS]} onChange={(v) => part(i, 'Change ability', (d) => { d.status = v })} /><NumberField label="Chance (%)" value={x.chance} min={1} max={100} onChange={(v) => part(i, 'Change chance', (d) => { d.chance = v }, 'chance')} /></>}
+            {x.do === 'safe' && <SelectField label="Safe from" value={x.status} options={[{ id: 'all', name: 'Everything' }, ...ILLS, { id: 'frz', name: 'Freezing' }]} onChange={(v) => part(i, 'Change ability', (d) => { d.status = v })} />}
+            {x.do === 'turn' && <NumberField label="HP (%)" hint="Below 0 takes HP away" value={x.percent} min={-50} max={50} onChange={(v) => part(i, 'Change HP', (d) => { d.percent = v }, 'percent')} />}
+          </div>
+          <Button small look="quiet" icon="trash" onClick={() => set('Remove from ability', (d) => { d.parts.splice(i, 1) })}>Remove</Button></fieldset>)}
+        <Picker label="Add something it does" value="" empty="Add something it does…" choices={() => PARTS} onChange={(v) => set('Add to ability', (d) => { d.parts.push(newPart(v as AbilityPart['do'])) })} />
+        <Field label="Also works like" hint={base.find((b) => b.id === a.basedOn)?.note}>{(id) => <Picker id={id} label="Also works like" value={a.basedOn} none="Nothing else" choices={base} onChange={(v) => set('Change ability', (d) => { d.basedOn = v })} />}</Field>
+        <TextField label="Description" multiline value={a.desc} placeholder={a.parts.map(tell).join(' ')} onChange={(v) => set('Change description', (d) => { d.desc = v }, 'desc')} /></section>
+    }}
+  </Database>
 }
 function OwnMoves() {
   const p = useProject()

@@ -140,13 +140,26 @@ once. A map's own scripts become triggers for arriving, stepping, or just
 before the map is seen.
 
 - What only the original's code can do is left out and counted in the notes:
-  contests, Secret Bases, the Battle Frontier, link play, the PokéNav's screens.
+  the Battle Frontier's facilities, television, the PokéNav's screens.
+  Contests, coin games, Secret Bases and link play use the studio's own
+  versions (`engine/attractions.ts`, `engine/friends.ts`).
+- Gym puzzles that run as code are read from it (`import/puzzles.ts`): gates,
+  beams, bins. Tile swaps in scripts become `tile` steps.
 - An event that could only ever start itself again stops instead (`unstick`),
   so a missing menu can't trap the player.
-- Checked by playing from New Game past the first badge automatically (boy and
-  girl to the badge; the boy on to the rival battle in Rustboro), and by running
-  every script with random answers. Later chapters haven't been played through.
-- Kanto's story comes across too, but nobody has played it.
+- Checked by an automatic player that goes from New Game to the Hall of Fame:
+  Emerald's story from the source and from a ROM, and FireRed's from a ROM.
+  Its team was boosted, wild battles were off, and it follows a list of goals,
+  so optional scenes and difficulty weren't covered. Kanto's story from the
+  emerald-expansion source hasn't been played.
+
+### Things scripts rely on
+- *Boulders:* a trigger can wait for a boulder (`when: 'push'`); a boulder with
+  a script falls down a door it is pushed onto and runs it.
+- *Lifts:* a door's `sets` keeps a number, so a shared room knows the way back.
+- *Items:* `sets` turns a switch on when picked up, kept only where the story asks.
+- *Waking up:* `rest` says where; `heal` with `stay` leaves it alone.
+- *Ferries:* the harbour's list comes from the code (`findFerry`, `seagallop.c`).
 
 A present is given once. `src/import/gifts.ts` wraps it in a story switch, and
 the same script followed again with the game's own flags set gives what the
@@ -168,8 +181,12 @@ emerald-expansion. The file never leaves the computer and isn't kept.
 - Checked by importing ROMs built from the sources and comparing every map,
   trainer and Pokémon with the sources themselves.
 
-Not imported: story scenes, custom code, and names for single buildings
-(a ROM only has the town's name, so rooms are numbered).
+- `rom-story.ts` turns the ROM's compiled scripts back into the lines the source
+  has, so both go through the same `story.ts`. Command sizes, menus, trades,
+  waking-up places and ferry stops are found by shape, never by address.
+
+Not imported: custom code, and names for single buildings (a ROM only has the
+town's name, so rooms are numbered).
 
 ## Music and sounds
 Imported songs stay as notes and instruments, not recordings. That keeps each
@@ -214,8 +231,8 @@ change lasts for one battle and is never written to the save.
 
 ## Berry trees and timed steps
 The `every` block runs its steps once, then again after some real-world hours.
-Imported berry trees are characters that use it. Trees that start the story as
-bare soil are left out, because there is no planting.
+Imported berry trees are characters that use it. Berry patches (`patch`)
+are planted, watered and picked; what grows and how fast is on the item (`grows`).
 
 ## Double battles
 A trainer can be double, bring a second trainer, or fight beside a partner, and
@@ -225,9 +242,22 @@ trainers can carry medicine.
 
 ## Eggs, following and saves
 `nursery.ts` looks after Pokémon and lays eggs. An egg is a party member with
-steps left and no HP, so it can never battle. Eggs don't inherit egg moves.
+steps left and no HP, so it can never battle. 
 `rules.follow` lets the first Pokémon walk behind the player. Games keep three
 save files; older single saves still open.
+
+## Your own abilities
+`project.abilities`: each is a list of parts (stronger moves, protection, stat
+changes on coming in, weather and so on), and can also do what a built-in one
+does. `engine/battle/abilities.ts` turns them into simulator handlers; handlers
+for the same moment run in turn. Ids start with `custom`. Built-in abilities the
+simulator knows only by name, such as Levitate, can't be built upon.
+
+## Playing with a friend
+`friends.ts` trades and battles over `link.ts`: the desktop app finds others on
+the same network, and two browser tabs can talk for testing. Both copies must
+be the same version of the same game (`stampOf`). Whatever arrives is checked
+and rebuilt before use (`readMon`).
 
 ## Look and types
 `Project.look` holds the title picture, box colours and battle scenes.
@@ -273,7 +303,6 @@ games never set it.
   parents can pass on.
 
 ## Later
-Planting berries, contests, Secret Bases, Game Corner games, story scenes from a ROM,
-battle-only forms besides Mega Evolution, Gigantamax and Tera, custom
-abilities, trading, DS-style looks, custom window icons on Windows, signed
-builds.
+The Battle Frontier's facilities, battle-only forms besides Mega Evolution,
+Gigantamax and Tera, playing with a friend over the internet, DS-style looks,
+custom window icons on Windows, signed builds.

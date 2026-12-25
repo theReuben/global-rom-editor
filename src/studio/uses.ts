@@ -20,9 +20,9 @@ export function usesOf(p: Project, kind: Notes | 'badges' | 'events', id: string
 
 
 /** Where a Pokémon, item, trainer or move is used. */
-export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | 'moves', id: string): Use[] {
+export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | 'moves' | 'abilities', id: string): Use[] {
   const out: Use[] = []
-  const tests = { species: 'species', items: 'item', trainers: 'beaten', moves: '' }[kind]
+  const tests = { species: 'species', items: 'item', trainers: 'beaten', moves: '', abilities: '' }[kind]
   for (const m of Object.values(p.maps)) {
     if (kind === 'species' && wildLists(m).some((l) => l.some((e) => e.species === id))) out.push({ text: `Wild in ${m.name}`, map: m.id })
     for (const o of m.objects) {
@@ -37,9 +37,10 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
     (kind === 'trainers' && 'trainer' in b && (b.trainer === id || (b.t === 'trainerBattle' && (b.second === id || b.partner === id)))) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
   for (const s of allScripts(p)) if ([...walkBlocks(s.script)].some(inBlock)) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })
-  for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id))) || (kind === 'items' && t.items?.includes(id))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)
+  for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id)) || (kind === 'abilities' && m.ability === id)) || (kind === 'items' && t.items?.includes(id))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)
   for (const s of Object.values(p.species)) {
     if (kind === 'species' && (s.evolutions.some((e) => e.to === id) || s.mega?.some((m) => m.to === id))) on(`${s.name} turns into it`, 'pokemon', s.id)
+    if (kind === 'abilities' && s.abilities.includes(id)) on(`${s.name} can have it`, 'pokemon', s.id)
     if (kind === 'moves' && s.learnset.some((l) => l.move === id)) on(`${s.name} learns it`, 'pokemon', s.id)
     if (kind === 'items' && (s.evolutions.some((e) => e.item === id || e.needs?.some((n) => 'item' in n && n.item === id)) || s.mega?.some((m) => m.item === id))) on(`${s.name} needs it to change`, 'pokemon', s.id)
   }

@@ -84,7 +84,7 @@ export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id:
 
 /* ---------------------------------------------------- choose things */
 
-const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'art', name: 'Screens' }, { id: 'maps', name: 'Maps' }]
+const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'abilities', name: 'Abilities' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'art', name: 'Screens' }, { id: 'maps', name: 'Maps' }]
 const CELL = 92
 /** Towns and routes first, then caves, then rooms. */
 const place = (o: Partial<GameMap>) => (!o.connections ? 0 : Object.keys(o.connections).length ? 0 : o.indoor ? 2 : 1)

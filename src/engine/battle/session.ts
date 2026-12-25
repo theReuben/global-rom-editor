@@ -271,7 +271,7 @@ export class BattleSession {
       case 'run': {
         if (this.setup.friend) return null
         if (!this.wild) return "You can't run from a trainer battle!"
-        return this.trapped(slot) && this.active('you', slot).ability !== 'runaway' ? "You can't get away!" : null
+        return this.trapped(slot) && !this.flees(slot) ? "You can't get away!" : null
       }
       case 'safari': return this.setup.safari ? null : "That won't work here!"
       case 'ball': return !this.wild ? "You can't catch someone else's Pokémon!" : this.standing('foe').length > 1 ? "You can't aim while there are two of them!" : null
@@ -457,7 +457,7 @@ export class BattleSession {
   /** Whether you got away; if not, the turn is spent. */
   private run(slot: number): boolean {
     const fastest = (w: Who) => Math.max(...this.slots(w).map((x) => x.getActionSpeed()))
-    if (this.active('you', slot).ability === 'runaway' || canRun(fastest('you'), fastest('foe'), this.runs++, this.random)) {
+    if (this.flees(slot) || canRun(fastest('you'), fastest('foe'), this.runs++, this.random)) {
       this.msg('Got away safely!')
       this.finish('run')
       return true
@@ -645,6 +645,8 @@ export class BattleSession {
     if (req?.active && spot >= 0 && this.battle.requestState === 'move') req.active[spot] = s.getMoveRequestData()
   }
 
+  private flees = (slot: number) => { const a = this.active('you', slot).ability; return (this.p.abilities?.[a]?.basedOn || a) === 'runaway' }
+
   private names: Names = {
     mon: (ident) => {
       const m = /^p[12]\w?: ([mfa]\d+)/.exec(ident)
@@ -652,6 +654,7 @@ export class BattleSession {
       return (m[1][0] === 'f' ? (this.wild ? 'the wild ' : 'the foe’s ') : '') + monName(this.p, this.monAt(m[1]))
     },
     move: (name) => (name ? this.gd.move(effectId(name)).name : ''),
+    ability: (name) => (name ? this.gd.abilityName(effectId(name)) : ''),
   }
 
   private drain() {

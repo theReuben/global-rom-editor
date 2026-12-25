@@ -1,6 +1,7 @@
 /** Turns a project's Pokémon and moves into rules the battle simulator runs. */
 import { Dex, toID } from '@pkmn/sim'
-import type { CustomMove, Project } from '../project'
+import type { CustomAbility, CustomMove, Project } from '../project'
+import { simAbility, wordsFor } from './abilities'
 
 export type SimDex = typeof Dex
 
@@ -47,10 +48,11 @@ export function builtinMoves(gen: number): MoveInfo[] {
   return list
 }
 
-export function builtinAbilities(): { id: string; name: string; desc: string }[] {
+/** `parts`: only those that carry their own rules, so another ability can build on them. The rest are known to the simulator by name. */
+export function builtinAbilities(parts = false): { id: string; name: string; desc: string }[] {
   return Object.keys(Dex.data.Abilities)
     .map((id) => Dex.abilities.get(id))
-    .filter((a) => a.exists && a.id !== 'noability' && a.isNonstandard !== 'CAP' && a.isNonstandard !== 'Custom')
+    .filter((a) => a.exists && a.id !== 'noability' && a.isNonstandard !== 'CAP' && a.isNonstandard !== 'Custom' && (!parts || Object.keys(a).some((k) => /^on[A-Z]/.test(k))))
     .map((a) => ({ id: a.id, name: a.name, desc: a.shortDesc }))
     .sort((a, b) => a.name.localeCompare(b.name))
 }
@@ -69,6 +71,7 @@ export class GameDex {
   readonly dex: SimDex
   readonly format: any
   private readonly customMoves: Record<string, CustomMove>
+  private readonly ownAbilities: Record<string, CustomAbility>
 
   /** Each mega stone gets an entry of its own, so any item can be one. */
   readonly stoneId = (item: string) => `stone${toID(item)}`
@@ -78,13 +81,16 @@ export class GameDex {
     const base = baseDex(gen)
     const modId = `studio${++counter}`
     this.customMoves = p.moves
+    this.ownAbilities = p.abilities ?? {}
+    const Abilities = Object.fromEntries(Object.values(this.ownAbilities).map((a, i) => [a.id, simAbility(a, base.data.Abilities, 9000 + i)]))
+    const ability = (id: string) => (Abilities[id] ? id : Dex.abilities.get(id).name)
 
     const Pokedex: Record<string, any> = {}
     const FormatsData: Record<string, any> = {}
     for (const s of Object.values(p.species)) {
-      const abilities: Record<string, string> = { 0: Dex.abilities.get(s.abilities[0]).name || 'No Ability' }
-      if (s.abilities[1]) abilities[1] = Dex.abilities.get(s.abilities[1]).name
-      if (s.abilities[2]) abilities.H = Dex.abilities.get(s.abilities[2]).name
+      const abilities: Record<string, string> = { 0: ability(s.abilities[0]) || 'No Ability' }
+      if (s.abilities[1]) abilities[1] = ability(s.abilities[1])
+      if (s.abilities[2]) abilities.H = ability(s.abilities[2])
       Pokedex[s.id] = {
         // Keeping the built-in entry underneath preserves things like formes
         // that some abilities and moves look up by name.
@@ -143,7 +149,7 @@ export class GameDex {
 
     this.dex = Dex.mod(modId as any, {
       Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen },
-      Pokedex, FormatsData, Moves, TypeChart, Items,
+      Pokedex, FormatsData, Moves, TypeChart, Items, Abilities,
     } as any)
     this.format = {
       id: modId, name: modId, effectType: 'Format', mod: modId, ruleset: [], banlist: [], unbanlist: [], restricted: [],
@@ -159,10 +165,11 @@ export class GameDex {
   readonly ppOf = (id: string) => (id === 'struggle' ? 1 : this.move(id).pp || 5)
 
   abilityName(id: string) {
+    if (this.ownAbilities[id]) return this.ownAbilities[id].name
     return this.dex.abilities.get(id).name || '—'
   }
 
-  abilityDesc(id: string): string { const a = this.dex.abilities.get(id); return a.shortDesc || a.desc || '' }
+  abilityDesc(id: string): string { const own = this.ownAbilities[id]; if (own) return wordsFor(own); const a = this.dex.abilities.get(id); return a.shortDesc || a.desc || '' }
 
   /** Damage multiplier of an attacking type against a set of types. */
   effectiveness(type: string, against: string[]): number {

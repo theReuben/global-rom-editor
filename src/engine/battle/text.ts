@@ -12,6 +12,7 @@ export interface Names {
   /** "p1a: m0" → name to show. */
   mon(ident: string): string
   move(name: string): string
+  ability(name: string): string
 }
 
 /** "move: Leech Seed" → "leechseed". */
@@ -59,7 +60,7 @@ export function describe(line: string[], kw: Record<string, string>, n: Names): 
     SOURCE: kw.of ? n.mon(kw.of) : '', TARGET: kw.of ? n.mon(kw.of) : '',
     TEAM: a?.startsWith('p1') ? 'your team' : 'the opposing team',
     PARTY: a?.startsWith('p1') ? 'your team' : 'the opposing team',
-    EFFECT: effectName(kw.from), ITEM: effectName(kw.from), ABILITY: effectName(kw.from), MOVE: n.move(effectName(kw.from)),
+    EFFECT: effectName(kw.from), ITEM: effectName(kw.from), ABILITY: /^ability/.test(kw.from ?? '') ? n.ability(kw.from) : effectName(kw.from), MOVE: n.move(effectName(kw.from)),
   }
   const from = effectId(kw.from)
   const say = (ids: (string | undefined)[], ...keys: string[]) => {
@@ -149,7 +150,7 @@ export function describe(line: string[], kw: Record<string, string>, n: Names): 
       if (kw.eat !== undefined) return say(['default'], 'eatItem')
       return say([effectId(b)], 'end', 'activate') ?? say([from], 'removeItem') ?? say(['default'], 'removeItem')
     case '-ability':
-      vars.ABILITY = b
+      vars.ABILITY = n.ability(b)
       return say([effectId(b)], 'start') ?? say(['default'], 'abilityActivation')?.replace(/^\[|\]$/g, '') ?? null
     case '-transform': return say(['transform'], 'transform') ?? say(['default'], 'transform')
     case '-nothing': return 'But nothing happened!'

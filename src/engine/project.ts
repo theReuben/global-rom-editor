@@ -509,6 +509,27 @@ export interface CustomMove {
   basedOn: string
 }
 
+/** One thing an ability does. A `type` of '' means every type. */
+export type AbilityPart =
+  | { do: 'power'; type: string; times: number; when: 'always' | 'low' | 'full' | 'contact' }
+  | { do: 'shield'; type: string; times: number }
+  | { do: 'stat'; stat: BattleStat; times: number }
+  | { do: 'enter'; who: 'self' | 'foes'; stat: BattleStat; by: number }
+  | { do: 'weather'; kind: 'raindance' | 'sunnyday' | 'sandstorm' | 'hail' }
+  | { do: 'touch'; status: 'par' | 'brn' | 'psn' | 'slp'; chance: number }
+  | { do: 'safe'; status: 'all' | 'par' | 'brn' | 'psn' | 'slp' | 'frz' }
+  | { do: 'turn'; percent: number }
+  | { do: 'rise'; on: 'turn' | 'win'; stat: BattleStat; by: number }
+export type BattleStat = 'atk' | 'def' | 'spa' | 'spd' | 'spe'
+export interface CustomAbility {
+  id: string
+  name: string
+  desc: string
+  /** Also does what this built-in ability does; '' for nothing. */
+  basedOn: string
+  parts: AbilityPart[]
+}
+
 export type ItemEffect =
   | { kind: 'none' }
   | { kind: 'ball'; bonus: number }
@@ -687,6 +708,7 @@ export interface Project {
   characters: Record<string, CharacterSprite>
   species: Record<string, Species>
   moves: Record<string, CustomMove>
+  abilities?: Record<string, CustomAbility>
   items: Record<string, Item>
   trainers: Record<string, Trainer>
   /** Names for story switches and variables, keyed by id. */
@@ -1013,6 +1035,7 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       const bad = lacks(b)
       if (bad) out.push({ severity: 'error', text: `The event on ${at.name} uses ${bad} that isn't in the game.`.replace('on the shared', 'in the shared'), map: at.map, object: at.object })
     }
+  for (const s of Object.values(p.species)) if (s.abilities.some((a) => a.startsWith('custom') && !p.abilities?.[a])) out.push({ severity: 'warning', text: `${s.name} has an ability that no longer exists.` })
   for (const [what, id] of [['frame', p.look?.box], ['font', p.look?.font]]) if (id && !p.art?.[id]) out.push({ severity: 'warning', text: `The ${what} for text boxes no longer exists. Choose another in Settings.` })
   for (const [i, s] of (p.opening?.shots ?? []).entries()) if (s.layers.some((l) => (l.species ? !p.species[l.species] : !l.image || (!p.art?.[l.image] && !l.image.includes('/'))))) out.push({ severity: 'warning', text: `Shot ${i + 1} of the opening is missing a picture.` })
   if (p.start.intro && !p.events?.[p.start.intro]) out.push({ severity: 'warning', text: 'The opening event no longer exists. Choose another in Settings.' })

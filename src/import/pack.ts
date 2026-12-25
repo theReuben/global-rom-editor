@@ -16,6 +16,7 @@ export interface Pack {
   /** Items the Pokémon and trainers above refer to. */
   items: Record<string, Item>
   moves?: Record<string, CustomMove>
+  abilities?: Project['abilities']
   tilesets?: Record<string, Tileset>
   /** Places, with links to each other that are kept only where both ends are in a game. */
   maps?: Record<string, GameMap>

@@ -1,6 +1,7 @@
 /** Option lists for pickers, built from the open project. */
 import { BUILTIN_MUSIC, BUILTIN_SOUNDS } from '../engine/audio'
 import { builtinAbilities, builtinHeldItems, builtinMoves } from '../engine/battle/dex'
+import { wordsFor } from '../engine/battle/abilities'
 import type { Project, Species } from '../engine/project'
 import { Pic, type Choice } from './ui'
 
@@ -9,7 +10,7 @@ const abilities = memo(() => builtinAbilities().map((a): Choice => ({ id: a.id, 
 const held = memo(() => builtinHeldItems().map((a): Choice => ({ id: a.id, name: a.name, note: a.desc })))
 const moveCache = new Map<number, Choice[]>()
 
-export const abilityChoices = () => abilities()
+export const abilityChoices = (p: Project): Choice[] => [...Object.values(p.abilities ?? {}).map((a): Choice => ({ id: a.id, name: a.name, note: `Yours · ${wordsFor(a)}` })), ...abilities()]
 export const heldChoices = () => held()
 export function moveChoices(p: Project): Choice[] {
   const g = p.rules.mechanics

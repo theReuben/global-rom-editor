@@ -2,7 +2,7 @@
 import { conditions, joins, joinUp, walkBlocks, wildLists, type Condition, type Assets, type Block, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
-export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'art', 'maps', 'events'] as const
+export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'abilities', 'tilesets', 'audio', 'art', 'maps', 'events'] as const
 export type Kind = (typeof KINDS)[number]
 export type Picks = Partial<Record<Kind, Iterable<string>>>
 type Table = Record<string, any>
@@ -115,6 +115,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       for (const m of s.mega ?? []) { add('species', m.to); add('items', m.item); add('moves', m.move) }
       for (const x of parents.get(id) ?? []) add('species', x)
       for (const l of s.learnset) add('moves', l.move)
+      for (const a of s.abilities) add('abilities', a)
       add('characters', `mon-${id}`)
     }
     if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } for (const x of t.items ?? []) add('items', x); if (t.music) add('audio', t.music) }
