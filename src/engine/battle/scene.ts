@@ -4,7 +4,7 @@ import type { Game } from '../game'
 import { musicFor } from '../project'
 import { drawWeather, lightAt, multiply } from '../sky'
 import { addItem, dayTime, obtain } from '../state'
-import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge, TYPE_COLORS } from '../ui'
+import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, type Mon } from './mon'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
@@ -52,7 +52,7 @@ export class BattleScene {
   async run(setup: BattleSetup): Promise<Result> {
     const g = this.g
     const art = (m: Mon) => { const s = g.p.species[m.species].sprites; return [s.front, s.back, s.shinyFront, s.shinyBack, s.icon] }
-    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
+    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
     this.session = new BattleSession(g.p, g.gd, setup)
     for (const m of this.session.foes) g.s.seen[m.species] = true
     const close = g.overlay(() => this.draw())
@@ -117,7 +117,7 @@ export class BattleScene {
     ask()
     let last = 0
     for (;;) {
-      const i = await this.grid(['Fight', 'Bag', 'Pokémon', 'Run'], last, g.W - 118, 118, before.length > 0)
+      const i = await this.grid(['Fight', 'Bag', 'Pokémon', 'Run'], last, g.W - 128, 128, before.length > 0)
       if (i < 0) return null
       last = i
       if (i === 0) {
@@ -161,7 +161,7 @@ export class BattleScene {
       panel(g.c, w, g.H - 48, 74, 48, '#c87858')
       if (can) { panel(g.c, 0, g.H - 70, 118, 22, this.mega ? '#d868a8' : '#8890a8'); drawText(g.c, this.mega ? 'Mega Evolve ready!' : 'Shift: Mega Evolve', 9, g.H - 62, { color: this.mega ? '#b83888' : INK }) }
       drawText(g.c, m.pp === null ? 'PP -' : `PP ${m.pp}/${m.maxPp}`, w + 10, g.H - 36, { color: m.pp === 0 ? '#d04848' : INK })
-      badge(g.c, m.type, TYPE_COLORS[m.type] ?? '#888', w + 9, g.H - 22, 42)
+      badge(g.c, ...g.kind(m.type), w + 9, g.H - 22, 42)
       const foe = this.session.active('foe', this.session.standing('foe')[0] ?? 0)
       const eff = m.category === 'Status' ? 1 : g.gd.effectiveness(m.type, g.p.species[foe.species].types)
       if (g.s.owned[foe.species] || g.s.beaten[foe.species]) drawText(g.c, eff > 1 ? '▲' : eff === 0 ? '×' : eff < 1 ? '▼' : '', w + 56, g.H - 20, { color: eff > 1 ? '#38a860' : '#d06048', shadow: null })
@@ -290,7 +290,7 @@ export class BattleScene {
       }
       case 'move': {
         if (e.missed) return this.tween(12, () => {})
-        const color = TYPE_COLORS[e.type] ?? '#ffffff', [tx, ty] = e.at ? this.spot(...e.at) : this.spot(e.who === 'you' ? 'foe' : 'you')
+        const color = g.kind(e.type)[1], [tx, ty] = e.at ? this.spot(...e.at) : this.spot(e.who === 'you' ? 'foe' : 'you')
         if (e.category === 'Physical') {
           await this.tween(8, (k) => { f.dx = side * 22 * k; f.dy = -side * 9 * k })
           this.burst(tx, ty - 26, color, 12)
@@ -399,9 +399,10 @@ export class BattleScene {
 
   /* ------------------------------------------------------------ drawing */
 
+  private scenery(kind: string): string { return this.g.world.map.scene || this.g.p.look?.scenes?.[kind as 'field'] || '' }
   private draw() {
     const { c, W, H } = this.g
-    const look = BACKDROPS[this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop] ?? BACKDROPS.field
+    const kind = this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop, look = BACKDROPS[kind] ?? BACKDROPS.field, scene = this.g.images.get(this.scenery(kind))
     const field = H - 48
     c.save()
     if (this.shake > 0) { c.translate(this.shake % 2 ? 2 : -2, 0); this.shake-- }
@@ -412,9 +413,14 @@ export class BattleScene {
       c.fillStyle = sky ? (y < horizon / 2 ? a : b) : (Math.floor(Math.sqrt(y - horizon) * 1.4) % 2 ? a : b)
       c.fillRect(-4, y, W + 8, 1)
     }
+    if (scene) {
+      // Fills the space whatever its shape, keeping the middle.
+      const k = Math.max(W / scene.width, field / scene.height), w = W / k, h = field / k
+      c.drawImage(scene, (scene.width - w) / 2, (scene.height - h) / 2, w, h, -4, 0, W + 8, field)
+    }
     if (this.g.sunlit) multiply(c, W + 8, field, lightAt(dayTime(this.g.s)))
     const spots = (this.session?.double ? [0, 1] : [0]) as number[]
-    for (const w of ['foe', 'you'] as const) {
+    if (!scene) for (const w of ['foe', 'you'] as const) {
       const [x, y] = this.session?.double ? [Math.round(W * (w === 'foe' ? 0.73 : 0.27)), this.spot(w, 1)[1]] : this.spot(w), rx = (w === 'foe' ? 46 : 58) + (this.session?.double ? 22 : 0), ry = w === 'foe' ? 11 : 13
       const cy = w === 'foe' ? y - 5 : y - 1
       for (const [k, col] of [[1, look.pad[0]], [0.88, look.pad[1]]] as const) {

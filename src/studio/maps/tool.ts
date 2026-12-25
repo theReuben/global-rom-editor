@@ -1,16 +1,19 @@
 /** What the mouse does on the map. Kept outside React so painting stays quick. */
 import { useSyncExternalStore } from 'react'
+import type { Area, Clip } from '../../engine/area'
 import type { ObjectKind } from '../../engine/project'
 
 export type Brush =
   | { kind: 'terrain'; tileset: string; id: string }
   | { kind: 'stamp'; tileset: string; id: string }
   | { kind: 'tiles'; tileset: string; tile: number; w: number; h: number; layer: 'ground' | 'detail' | 'over' }
+  /** A copied piece of a map. */
+  | { kind: 'clip'; clip: Clip }
   | { kind: 'object'; object: ObjectKind; sprite?: string }
 export type Tool = 'select' | 'paint' | 'rect' | 'fill' | 'erase' | 'walk' | 'test'
 
-interface View { tool: Tool; brush: Brush; zoom: number; grid: boolean; panel: 'palette' | 'map' }
-let view: View = { tool: 'select', brush: { kind: 'terrain', tileset: 'outdoors', id: 'path' }, zoom: 2, grid: false, panel: 'palette' }
+interface View { tool: Tool; brush: Brush; zoom: number; grid: boolean; panel: 'palette' | 'map'; /** Tiles picked out with the select tool. */ area: (Area & { map: string }) | null }
+let view: View = { tool: 'select', brush: { kind: 'terrain', tileset: 'outdoors', id: 'path' }, zoom: 2, grid: false, panel: 'palette', area: null }
 const subs = new Set<() => void>()
 export const tool = () => view
 export function setTool(over: Partial<View>) { view = { ...view, ...over }; subs.forEach((f) => f()) }

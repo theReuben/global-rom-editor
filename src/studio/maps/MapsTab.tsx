@@ -8,10 +8,11 @@ import { Button, Dialog, Icon, IconButton, NumberField, SelectField, TextField }
 import { Inspector, MapSettings } from './Inspector'
 import { MapCanvas } from './MapCanvas'
 import { Palette } from './Palette'
+import { World } from './World'
 import { setTool, useTool, type Tool } from './tool'
 
 const TOOLS: { id: Tool; name: string; icon: string; key: string; hint: string }[] = [
-  { id: 'select', name: 'Select', icon: 'cursor', key: 'V', hint: 'Click to select. Drag to move. Right-click for more.' },
+  { id: 'select', name: 'Select', icon: 'cursor', key: 'V', hint: 'Click to select, drag to move. Drag over empty tiles to pick an area to copy.' },
   { id: 'paint', name: 'Paint', icon: 'brush', key: 'B', hint: 'Drag to paint, or click to place.' },
   { id: 'rect', name: 'Rectangle', icon: 'rect', key: 'R', hint: 'Drag out a rectangle of terrain or tiles.' },
   { id: 'fill', name: 'Fill', icon: 'fill', key: 'G', hint: 'Click to fill an area with terrain or tiles.' },
@@ -26,23 +27,24 @@ export function MapsTab() {
   const v = useTool()
   const [adding, setAdding] = useState(false)
   const [library, setLibrary] = useState(false)
+  const [world, setWorld] = useState(false)
   const map = p.maps[mapId]
   const object = sel?.map === mapId ? map.objects.find((o) => o.id === sel.object) : undefined
   return <div className="maps">
     <aside className="maplist" aria-label="Maps">
-      <header className="panelhead"><h2>Maps</h2><IconButton icon="plus" label="New map" onClick={() => setAdding(true)} /></header>
+      <header className="panelhead"><h2>Maps</h2><IconButton icon="map" label="See the whole world" onClick={() => setWorld(true)} /><IconButton icon="plus" label="New map" onClick={() => setAdding(true)} /></header>
       <Button small look="quiet" icon="import" onClick={() => setLibrary(true)}>Add from library</Button>
       <MapList current={mapId} />
     </aside>
     <div className="stage">
       <div className="toolbar" role="toolbar" aria-label="Map tools">
-        {TOOLS.map((t) => <button key={t.id} type="button" className={`toolbtn ${v.tool === t.id ? 'on' : ''}`} aria-pressed={v.tool === t.id} title={`${t.name} (${t.key})`} onClick={() => setTool({ tool: t.id })}><Icon name={t.icon} /><span>{t.name}</span></button>)}
+        {TOOLS.map((t) => <button key={t.id} type="button" className={`toolbtn ${v.tool === t.id ? 'on' : ''}`} aria-pressed={v.tool === t.id} title={`${t.name} (${t.key})`} onClick={() => setTool({ tool: t.id, area: null })}><Icon name={t.icon} /><span>{t.name}</span></button>)}
         <span className="spring" />
         <IconButton icon="map" label="Show grid" active={v.grid} onClick={() => setTool({ grid: !v.grid })} />
         <Button small aria-label="Zoom out" disabled={v.zoom <= 0.5} onClick={() => setTool({ zoom: Math.max(0.5, v.zoom - 0.5) })}>−</Button><output aria-label="Zoom">{Math.round(v.zoom * 100)}%</output><Button small aria-label="Zoom in" disabled={v.zoom >= 6} onClick={() => setTool({ zoom: Math.min(6, v.zoom + 0.5) })}>+</Button>
       </div>
       <MapCanvas />
-      <p className="status">{TOOLS.find((t) => t.id === v.tool)!.hint}</p>
+      <p className="status">{v.tool === 'paint' && v.brush.kind === 'clip' ? 'Click to put down the copy. Press Escape when done.' : TOOLS.find((t) => t.id === v.tool)!.hint}</p>
     </div>
     <aside className="side" aria-label={object ? 'Selected object' : 'Palette'}>
       {object ? <><button type="button" className="back" onClick={() => select(null)}><Icon name="left" size={15} />Palette</button><Inspector map={map} object={object} /></> : <>
@@ -50,6 +52,7 @@ export function MapsTab() {
         {v.panel === 'palette' ? <Palette /> : <MapSettings map={map} />}</>}
     </aside>
     {library && <AddFromLibrary kind="maps" onClose={() => setLibrary(false)} />}
+    {world && <World onClose={() => setWorld(false)} />}
     {adding && <NewMap onClose={() => setAdding(false)} />}
   </div>
 }

@@ -5,14 +5,14 @@ import { TILE, type MapObject } from '../../engine/project'
 import { edit, editMap, onImage, sealHistory, select, studio, useStudio } from '../store'
 import { Icon, Popover } from '../ui'
 import { playFrom } from '../play'
-import { deleteObject, drop, duplicateObject, erase, fillFrom, paintArea, paintCells, setWalk } from './actions'
-import { drawKinds, drawMap, drawObject, drawStamp, drawTile } from './draw'
+import { clearArea, copy, deleteObject, drop, duplicateObject, erase, fillFrom, hasClip, holdClip, paintArea, paintCells, setWalk } from './actions'
+import { drawClip, drawKinds, drawMap, drawObject, drawStamp, drawTile } from './draw'
 import { dragging, DRAG_TYPE, setTool, tool, useTool, type Brush } from './tool'
 
 const PAD = 6 * TILE
 type Drag =
   | { mode: 'stroke'; key: string; last: [number, number]; value: number }
-  | { mode: 'rect'; from: [number, number] }
+  | { mode: 'rect' | 'area'; from: [number, number] }
   | { mode: 'object'; id: string; dx: number; dy: number; moved: boolean; key: string }
   | { mode: 'pan'; x: number; y: number; left: number; top: number }
 
@@ -95,9 +95,10 @@ export function MapCanvas() {
     }
     const sel = selection?.map === m.id && m.objects.find((o) => o.id === selection.object)
     if (sel) outline(sel.x, sel.y, sel.kind === 'trigger' ? sel.w : 1, sel.kind === 'trigger' ? sel.h : 1, '#ffd23f')
+    if (view.area?.map === m.id) { c.fillStyle = 'rgba(80,150,255,.18)'; c.fillRect(view.area.x * TILE, view.area.y * TILE, view.area.w * TILE, view.area.h * TILE); outline(view.area.x, view.area.y, view.area.w, view.area.h, '#6fb1ff') }
     if (hover) {
       const [hx, hy] = hover
-      if (drag?.mode === 'rect') outline(Math.min(hx, drag.from[0]), Math.min(hy, drag.from[1]), Math.abs(hx - drag.from[0]) + 1, Math.abs(hy - drag.from[1]) + 1, '#fff')
+      if (drag?.mode === 'rect' || drag?.mode === 'area') outline(Math.min(hx, drag.from[0]), Math.min(hy, drag.from[1]), Math.abs(hx - drag.from[0]) + 1, Math.abs(hy - drag.from[1]) + 1, '#fff')
       else if (active) {
         c.globalAlpha = 0.75
         const t = 'tileset' in active ? p.tilesets[active.tileset] : undefined
@@ -105,6 +106,7 @@ export function MapCanvas() {
         if (active.kind === 'stamp') { const s = t?.stamps.find((s) => s.id === active.id); if (s) { drawStamp(c, t!, s, hx * TILE, hy * TILE); w = s.w; h = s.h } }
         if (active.kind === 'terrain') { const q = t?.terrains.find((s) => s.id === active.id); if (q) drawTile(c, t, q.tiles[0], hx * TILE, hy * TILE) }
         if (active.kind === 'tiles') { w = active.w; h = active.h; for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) drawTile(c, t, active.tile + j * t!.columns + i, (hx + i) * TILE, (hy + j) * TILE) }
+        if (active.kind === 'clip') { drawClip(c, p, active.clip, hx, hy); w = active.clip.w || 1; h = active.clip.h || 1 }
         if (active.kind === 'object') drawObject(c, p, { kind: active.object, id: '', name: '', x: hx, y: hy, sprite: active.sprite, dir: 'down', w: 1, h: 1, item: Object.keys(p.items)[0] } as unknown as MapObject)
         c.globalAlpha = 1
         outline(hx, hy, w, h, '#fff')
@@ -142,15 +144,20 @@ export function MapCanvas() {
       const { selection: s } = studio()
       if (e.code === 'Space' && (e.target === document.body || b.contains(e.target as Node))) { e.preventDefault(); setSpace(true) }
       if (e.ctrlKey || e.metaKey) {
+        const k = e.key.toLowerCase()
+        if ((k === 'c' || k === 'x') && !String(getSelection() ?? '') && copy(k === 'x')) e.preventDefault()
+        if (k === 'v' && hasClip()) { e.preventDefault(); holdClip() }
+        if (k === 'a' && b.contains(document.activeElement)) { e.preventDefault(); const q = studio().project.maps[studio().mapId]; select(null); setTool({ tool: 'select', area: { map: q.id, x: 0, y: 0, w: q.w, h: q.h } }) }
         if (e.key === 'd' && s) { e.preventDefault(); duplicateObject(s.map, s.object) }
         if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomBy(0.5) }
         if (e.key === '-') { e.preventDefault(); zoomBy(-0.5) }
         return
       }
       const t = ({ v: 'select', b: 'paint', r: 'rect', g: 'fill', e: 'erase', c: 'walk', t: 'test' } as const)[e.key.toLowerCase()]
-      if (t) setTool({ tool: t })
-      if (e.key === 'Escape') { select(null); setTool({ tool: 'select' }) }
+      if (t) setTool({ tool: t, area: null })
+      if (e.key === 'Escape') { select(null); setTool({ tool: 'select', area: null }) }
       if ((e.key === 'Delete' || e.key === 'Backspace') && s) { e.preventDefault(); deleteObject(s.map, s.object) }
+      else if ((e.key === 'Delete' || e.key === 'Backspace') && tool().area?.map === studio().mapId) { e.preventDefault(); clearArea() }
       const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, number[]>)[e.key]
       if (d && s && b.contains(document.activeElement)) { e.preventDefault(); moveTo(s.object, d[0], d[1], true, `nudge:${s.object}`) }
     }
@@ -189,12 +196,14 @@ export function MapCanvas() {
       case 'select': {
         const o = objectAt(x, y)
         select(o ? { map: m.id, object: o.id } : null)
-        if (o) setDrag({ mode: 'object', id: o.id, dx: x - o.x, dy: y - o.y, moved: false, key })
+        if (tool().area) setTool({ area: null })
+        if (!o) setDrag({ mode: 'area', from: at })
+        else setDrag({ mode: 'object', id: o.id, dx: x - o.x, dy: y - o.y, moved: false, key })
         return
       }
       case 'test': if (inside) playFrom({ map: m.id, x, y }); return
       case 'paint':
-        if (view.brush.kind === 'stamp' || view.brush.kind === 'object') return drop(m.id, view.brush, x, y)
+        if (view.brush.kind === 'stamp' || view.brush.kind === 'clip' || view.brush.kind === 'object') return drop(m.id, view.brush, x, y)
         paintCells(m.id, view.brush, [at], key)
         return setDrag({ mode: 'stroke', key, last: at, value: 0 })
       case 'erase': erase(m.id, [at], key); return setDrag({ mode: 'stroke', key, last: at, value: 0 })
@@ -224,10 +233,11 @@ export function MapCanvas() {
   }
   const up = (e: React.PointerEvent) => {
     const d = dragRef.current
-    if (d?.mode === 'rect') {
+    if (d?.mode === 'rect' || d?.mode === 'area') {
       const at = cellAt(e)
       const x0 = Math.max(0, Math.min(at[0], d.from[0])), y0 = Math.max(0, Math.min(at[1], d.from[1])), x1 = Math.min(m.w - 1, Math.max(at[0], d.from[0])), y1 = Math.min(m.h - 1, Math.max(at[1], d.from[1]))
-      if (x1 >= x0 && y1 >= y0) paintArea(m.id, view.brush, rectCells(x0, y0, x1 - x0 + 1, y1 - y0 + 1), 'Fill rectangle')
+      if (d.mode === 'area') { if (x1 >= x0 && y1 >= y0 && (at[0] !== d.from[0] || at[1] !== d.from[1])) setTool({ area: { map: m.id, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 } }) }
+      else if (x1 >= x0 && y1 >= y0) paintArea(m.id, view.brush, rectCells(x0, y0, x1 - x0 + 1, y1 - y0 + 1), 'Fill rectangle')
     }
     if (d) sealHistory()
     setDrag(null)
@@ -245,6 +255,8 @@ export function MapCanvas() {
     {menu && <Popover anchor={menu} onClose={() => setMenu(null)} width={220}><div className="menu" role="menu">
       {item('Play from here', 'play', () => playFrom({ map: m.id, x: menu.at[0], y: menu.at[1] }))}
       {item('Start the game here', 'flag', () => edit('Move the starting point', (p) => { Object.assign(p.start, { map: m.id, x: menu.at[0], y: menu.at[1] }) }))}
+      {(menu.object || view.area?.map === m.id) && <>{item('Copy', 'copy', () => copy())}{item('Cut', 'copy', () => copy(true))}</>}
+      {hasClip() && item('Paste here', 'import', () => { holdClip(); drop(m.id, tool().brush, ...menu.at) })}
       {menu.object && item(`Duplicate ${menu.object.name}`, 'copy', () => duplicateObject(m.id, menu.object!.id))}
       {menu.object && item(`Delete ${menu.object.name}`, 'trash', () => deleteObject(m.id, menu.object!.id))}
     </div></Popover>}

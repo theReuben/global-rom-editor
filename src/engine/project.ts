@@ -207,6 +207,8 @@ export interface GameMap {
   backdrop: 'field' | 'cave' | 'indoor'
   indoor: boolean
   weather?: Weather
+  /** Picture behind battles here. */
+  scene?: string
   /** Pitch black until lit with Flash. */
   dark?: boolean
   /** Where players flying here land; left out, outside a place that heals; null, nowhere. */
@@ -530,9 +532,29 @@ export interface Project {
   audio: Record<string, { name: string; src: string; kind: 'music' | 'sound'; /** Recordings a `.song` plays, in its order. */ samples?: string[] }>
   /** What plays when nothing else is chosen; left out means the built-in tune, '' means none. */
   music?: Partial<Record<Moment, string>>
+  /** Types this game adds. The id is what Pokémon and moves refer to. */
+  types?: { id: string; name: string; color: string }[]
+  /** Changed match-ups: attacking type, then defending type, to 0, 0.5, 1 or 2. */
+  matchups?: Record<string, Record<string, number>>
+  look?: Look
   credits: Credit[]
   packs?: Record<string, PackUse>
 }
+
+/** How the game's own screens look. */
+export interface Look {
+  /** Fills the title screen in place of the drawn one. */
+  title?: string
+  /** The title picture already has the name on it. */
+  titleHasName?: boolean
+  /** Text boxes and menus: inside, frame and writing. */
+  paper?: string
+  frame?: string
+  ink?: string
+  /** Pictures behind battles, by kind of place. */
+  scenes?: Partial<Record<SceneKind, string>>
+}
+export type SceneKind = 'field' | 'water' | 'cave' | 'indoor'
 
 /** Binary files by project-relative path, e.g. `pokemon/leafling/front.png`. */
 export type Assets = Map<string, Uint8Array>
@@ -543,6 +565,14 @@ export const TYPES = [
   'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice', 'Fighting', 'Poison', 'Ground',
   'Flying', 'Psychic', 'Bug', 'Rock', 'Ghost', 'Dragon', 'Dark', 'Steel', 'Fairy',
 ] as const
+/** Every type in this game, its own ones last. */
+export const typesOf = (p: Project): { id: string; name: string }[] => [...TYPES.map((t) => ({ id: t as string, name: t as string })), ...(p.types ?? [])]
+/** An id the battle rules can work with: one capital, then small letters. */
+export function typeId(p: Project, name: string): string {
+  const s = slug(name).replace(/\d+/g, ''), root = s && s !== 'item' ? s : 'own', cap = (x: string) => x[0].toUpperCase() + x.slice(1)
+  const taken = new Set([...typesOf(p).map((t) => t.id), 'Stellar'])
+  for (let n = 0; ; n++) { const id = cap(root + 'x'.repeat(n)); if (!taken.has(id)) return id }
+}
 
 export function slug(name: string): string {
   return (

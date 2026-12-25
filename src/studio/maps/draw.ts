@@ -1,5 +1,6 @@
 /** Draws maps for the editor; the runtime has its own camera-based drawing. */
 import { cellSlot, cellTile, kindAt, LAYERS, TILE, type GameMap, type LayerName, type MapObject, type Project, type Stamp, type Tileset } from '../../engine/project'
+import type { Clip } from '../../engine/area'
 import { spriteFrame } from '../../engine/images'
 import { image } from '../store'
 
@@ -16,6 +17,11 @@ export function drawMap(c: CanvasRenderingContext2D, p: Project, m: GameMap, dx 
 }
 export function drawStamp(c: CanvasRenderingContext2D, t: Tileset, s: Stamp, x: number, y: number) {
   for (const l of LAYERS) s.layers[l]?.forEach((tile, i) => tile >= 0 && drawTile(c, t, tile, x + (i % s.w) * TILE, y + Math.floor(i / s.w) * TILE))
+}
+
+export function drawClip(c: CanvasRenderingContext2D, p: Project, k: Clip, x: number, y: number) {
+  for (const l of LAYERS) k.layers[l].forEach((v, i) => v && drawTile(c, p.tilesets[k.tilesets[cellSlot(v)]], cellTile(v), (x + (i % k.w)) * TILE, (y + Math.floor(i / k.w)) * TILE))
+  for (const o of k.objects) drawObject(c, p, { ...o, x: o.x + x, y: o.y + y })
 }
 
 const MARK: Record<string, [string, string]> = { door: ['#2f6fed', 'D'], sign: ['#8a5a00', 'S'], trigger: ['#8b3fc7', 'T'], item: ['#c2410c', 'I'] }

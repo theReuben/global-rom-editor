@@ -20,7 +20,7 @@ import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
-import { UI, panel, frameOf } from './ui'
+import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
 
 export interface SaveStore { read(): Promise<GameState | null>; write(s: GameState): Promise<void> }
@@ -80,6 +80,7 @@ export class Game {
     this.sound = new Sound(p, assets)
     this.gd = new GameDex(p)
     this.ui = new UI(this)
+    dress(p.look)
     this.s = newState(p)
     this.random = o.random ?? Math.random
     window.addEventListener('keydown', this.unlock)
@@ -147,6 +148,12 @@ export class Game {
     for (const w of this.waiters.splice(0)) w.go()
   }
 
+  /** What a type is called and its colour. */
+  kind(type: string): [string, string] {
+    const own = this.p.types?.find((t) => t.id === type)
+    return [own?.name ?? type, own?.color ?? TYPE_COLORS[type] ?? '#888888']
+  }
+
   /* ---------------------------------------------------------- main flow */
 
   private async main() {
@@ -177,11 +184,17 @@ export class Game {
     this.sound.music(musicFor(this.p, 'title'))
     const saved = await this.o.save?.read().catch(() => null)
     const mons = Object.values(p.species).slice(0, 12)
-    await this.images.all(mons.map((s) => s.sprites.front))
+    const art = p.look?.title
+    await this.images.all([...mons.map((s) => s.sprites.front), art ?? ''])
     const lines = wrapText(p.title, Math.floor(this.W / 2) - 12)
     const close = this.overlay(() => {
       ui.screen('#5c94d0')
-      mons.slice(0, 3).forEach((s, i) => {
+      const cover = this.images.get(art)
+      if (cover) {
+        const k = Math.max(this.W / cover.width, this.H / cover.height), w = this.W / k, h = this.H / k
+        this.c.drawImage(cover, (cover.width - w) / 2, (cover.height - h) / 2, w, h, 0, 0, this.W, this.H)
+        if (p.look?.titleHasName) return
+      } else mons.slice(0, 3).forEach((s, i) => {
         const img = this.images.get(s.sprites.front)
         if (!img) return
         const f = frameOf(img), x = this.W / 2 + (i - 1) * 62

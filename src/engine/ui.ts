@@ -1,18 +1,27 @@
 /** Windows, menus and text boxes. Everything here is drawn at game size. */
-import type { Item, Species } from './project'
+import type { Item, Species, Look } from './project'
 import { applyItem } from './battle/session'
 import { FIELD_MOVES, type FieldMove } from './project'
 import { evolutionFor } from './evolution'
 import { maxPp, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
-import { drawText, LINE, textWidth, wrapText } from './font'
+import { drawText, LINE, textWidth, wrapText, inkUp } from './font'
 import type { Game } from './game'
 import { spriteFrame } from './images'
 import { storage } from './screens'
 import { addItem } from './state'
 
 type Ctx = CanvasRenderingContext2D
-export const INK = '#403c50', SOFT = '#7c7890', BLUE = '#3868b8'
+export let INK = '#403c50', SOFT = '#7c7890'
+export const BLUE = '#3868b8'
+let PAPER = '#fcfcff', FRAME = '#5c7cb8'
+const mix = (a: string, b: string, k: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')
+/** Colours for boxes and writing, from the game's own look. */
+export function dress(look: Look = {}) {
+  PAPER = look.paper ?? '#fcfcff'; FRAME = look.frame ?? '#5c7cb8'; INK = look.ink ?? '#403c50'
+  SOFT = look.ink || look.paper ? mix(INK, PAPER, 0.35) : '#7c7890'
+  inkUp(INK, look.ink || look.paper ? mix(PAPER, INK, 0.22) : '#d0ccd8')
+}
 
 export const TYPE_COLORS: Record<string, string> = {
   Normal: '#9c9a84', Fire: '#ec7c34', Water: '#5c8cf0', Grass: '#5cb850', Electric: '#e4b820', Ice: '#64c4c4', Fighting: '#c03c30', Poison: '#a048a4',
@@ -20,10 +29,10 @@ export const TYPE_COLORS: Record<string, string> = {
 }
 const STATUS: Record<string, [string, string]> = { psn: ['PSN', '#a048a4'], tox: ['PSN', '#a048a4'], par: ['PAR', '#d8a820'], slp: ['SLP', '#808098'], brn: ['BRN', '#e06838'], frz: ['FRZ', '#58b0c8'] }
 
-export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone = '#5c7cb8') {
+export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone = FRAME) {
   c.fillStyle = '#383450'; c.fillRect(x + 2, y, w - 4, h); c.fillRect(x, y + 2, w, h - 4); c.fillRect(x + 1, y + 1, w - 2, h - 2)
   c.fillStyle = tone; c.fillRect(x + 2, y + 1, w - 4, h - 2); c.fillRect(x + 1, y + 2, w - 2, h - 4)
-  c.fillStyle = '#fcfcff'; c.fillRect(x + 4, y + 3, w - 8, h - 6); c.fillRect(x + 3, y + 4, w - 6, h - 8)
+  c.fillStyle = PAPER; c.fillRect(x + 4, y + 3, w - 8, h - 6); c.fillRect(x + 3, y + 4, w - 6, h - 8)
 }
 export function badge(c: Ctx, text: string, color: string, x: number, y: number, w = 34) {
   c.fillStyle = color; c.fillRect(x + 1, y, w - 2, 11); c.fillRect(x, y + 1, w, 9)
@@ -324,7 +333,7 @@ export class UI {
       if (art) { const f = frameOf(art); this.c.drawImage(art, 0, 0, f.w, f.h, 46 - f.w / 2, 88 - g.images.baseline(m.shiny ? s.sprites.shinyFront || s.sprites.front : s.sprites.front), f.w, f.h) }
       drawText(this.c, clip(monName(g.p, m), 72), 46, 94, { align: 'center' })
       drawText(this.c, `Lv${m.level} ${m.gender === 'M' ? '♂' : m.gender === 'F' ? '♀' : ''}${m.shiny ? ' ★' : ''}`, 46, 108, { align: 'center', color: SOFT })
-      s.types.forEach((t, k) => badge(this.c, t, TYPE_COLORS[t] ?? '#888', 46 - (s.types.length > 1 ? 37 : 18) + k * 38, 121, 36))
+      s.types.forEach((t, k) => badge(this.c, ...g.kind(t), 46 - (s.types.length > 1 ? 37 : 18) + k * 38, 121, 36))
       const x = 92, w = this.W - 96
       panel(this.c, x, 21, w, this.H - 25)
       const row = (k: number, a: string, b: string, color = INK) => { drawText(this.c, a, x + 10, 31 + k * 13, { color: SOFT }); drawText(this.c, b, x + w - 10, 31 + k * 13, { align: 'right', color }) }
@@ -342,7 +351,7 @@ export class UI {
         ;([['Attack', 'atk'], ['Defense', 'def'], ['Sp. Atk', 'spa'], ['Sp. Def', 'spd'], ['Speed', 'spe']] as const).forEach(([n, k], r) => row(r + 1, n, String(st[k])))
       } else m.moves.forEach((mv, r) => {
         const d = g.gd.move(mv.id), y = 30 + r * 29
-        badge(this.c, d.type, TYPE_COLORS[d.type] ?? '#888', x + 9, y, 38)
+        badge(this.c, ...g.kind(d.type), x + 9, y, 38)
         drawText(this.c, d.name, x + 51, y + 2)
         drawText(this.c, `PP ${mv.pp}/${maxPp(g.gd.ppOf, mv)}`, x + w - 10, y + 15, { align: 'right', color: SOFT })
         drawText(this.c, d.category === 'Status' ? 'Status' : `Pow ${d.power || '-'}`, x + 51, y + 15, { color: SOFT })

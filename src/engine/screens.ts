@@ -6,7 +6,7 @@ import { spriteFrame } from './images'
 import { cellSlot, cellTile, type Species } from './project'
 import { landingOf, regionOf, type Placed } from './region'
 import { addItem } from './state'
-import { badge, BLUE, frameOf, hpBar, INK, panel, SOFT, statusBadge, TYPE_COLORS } from './ui'
+import { badge, BLUE, frameOf, hpBar, INK, panel, SOFT, statusBadge } from './ui'
 
 /** The Pokédex lists each kind once; other forms share its number. */
 export function dexList(g: Game): Species[] {
@@ -89,7 +89,7 @@ export async function dexPage(g: Game, list: { species: Species; owned: boolean 
     portrait(g, s, 48, 91)
     drawText(g.c, `No. ${String(s.num).padStart(3, '0')}  ${s.name}`, 96, 31, { color: BLUE })
     drawText(g.c, owned && s.category ? `${s.category} Pokémon` : '????? Pokémon', 96, 45)
-    s.types.forEach((t, k) => badge(g.c, t, TYPE_COLORS[t] ?? '#888', 96 + k * 42, 58, 40))
+    s.types.forEach((t, k) => badge(g.c, ...g.kind(t), 96 + k * 42, 58, 40))
     drawText(g.c, owned ? `${s.height} m   ${s.weight} kg` : '??? m   ??? kg', 96, 76, { color: SOFT })
     panel(g.c, 4, 97, g.W - 8, g.H - 101)
     const text = page ? (places.length ? places.join(', ') : 'Nowhere known.') : owned ? s.dex || 'Nothing is written here yet.' : 'Catch it to learn more.'

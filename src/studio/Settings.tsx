@@ -4,6 +4,7 @@ import { edit, studio, useProject } from './store'
 import { Button, Check, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField } from './ui'
 import { characterChoices, itemChoices, musicChoices } from './lists'
 import { SwitchPicker } from './maps/Blocks'
+import { LookSection, TypesSection } from './Look'
 import { MapPoint } from './maps/MapPoint'
 
 const PRESETS: { name: string; note: string; rules: Partial<Rules> }[] = [
@@ -36,6 +37,8 @@ export function SettingsTab() {
       <Picker label="Add an item" value="" empty="Add an item…" choices={() => itemChoices(p)} onChange={(item) => set('Add starting item', (d) => { d.startItems.push({ item, qty: 1 }) })} /></section>
     <section><h2>Music</h2><p className="hint">Maps and trainers can have their own.</p>
       <div className="cols three">{TUNES.map(([k, name]) => <Field key={k} label={name}>{(id) => <Picker id={id} label={name} value={musicFor(p, k)} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (d) => { d.music = { ...d.music, [k]: v } })} />}</Field>)}</div></section>
+    <LookSection />
+    <TypesSection />
     <section><h2>Rules</h2><p className="hint">Start from a generation, then change anything you like.</p>
       <div className="cards">{PRESETS.map((x) => { const on = Object.entries(x.rules).every(([k, v]) => r[k as keyof Rules] === v); return <button key={x.name} type="button" className={`card ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => set(`Use ${x.name} rules`, (d) => { Object.assign(d.rules, x.rules) })}><strong>{x.name}</strong><small>{x.note}</small></button> })}</div>
       <SelectField label="Battle mechanics" value={String(r.mechanics)} options={[3, 4, 5, 6, 7, 8, 9].map((g) => ({ id: String(g), name: `Generation ${g}` }))} onChange={(v) => set('Change mechanics', (d) => { d.rules.mechanics = Number(v) as Rules['mechanics'] })} />

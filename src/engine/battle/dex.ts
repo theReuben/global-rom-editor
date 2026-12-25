@@ -132,6 +132,13 @@ export class GameDex {
         : { ...t, isNonstandard: null }
     }
 
+    const code = (k: number) => (k === 0 ? 3 : k >= 2 ? 1 : k < 1 ? 2 : 0)
+    for (const t of p.types ?? []) TypeChart[toID(t.id)] = { damageTaken: { [t.id]: 0 }, HPivs: {}, HPdvs: {} }
+    for (const [from, row] of Object.entries(p.matchups ?? {})) for (const [to, k] of Object.entries(row)) {
+      const t = TypeChart[toID(to)]
+      if (t) t.damageTaken = { ...t.damageTaken, [from]: code(k) }
+    }
+
     this.dex = Dex.mod(modId as any, {
       Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen },
       Pokedex, FormatsData, Moves, TypeChart, Items,

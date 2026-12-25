@@ -1,10 +1,11 @@
 /** Edits the map view can make, each a single undo step. */
 import { addBuilding, brush as paint, newObjectId, placeStamp, rectCells, setsOf, slotFor } from '../../engine/build'
+import { copyArea, pasteArea, type Clip } from '../../engine/area'
 import { cell, cellSlot, cellTile, type GameMap, type MapObject, type Project } from '../../engine/project'
 import { eraseCells, floodCells, terrainSet } from '../../engine/terrain'
 import { edit, editMap, select, studio } from '../store'
 import { toast } from '../ui'
-import { setTool, type Brush } from './tool'
+import { setTool, tool, type Brush } from './tool'
 
 type Cells = [number, number][]
 
@@ -80,6 +81,7 @@ export function drop(map: string, b: Brush, x: number, y: number) {
     return
   }
   if (b.kind === 'terrain' || b.kind === 'tiles') return paintCells(map, b, [[x, y]], '')
+  if (b.kind === 'clip') return paste(map, b.clip, x, y)
   const m = p.maps[map]
   if (x < 0 || y < 0 || x >= m.w || y >= m.h) return
   const id = newObjectId(m, b.object)
@@ -114,4 +116,46 @@ export function duplicateObject(map: string, id: string) {
   const copy = { ...structuredClone(o), id: newObjectId(m, o.kind), x: free[0], y: free[1] }
   editMap(`Duplicate ${o.name}`, map, (d) => { d.objects.push(copy) })
   select({ map, object: copy.id })
+}
+
+/* ------------------------------------------------------- copy and paste */
+
+let clipboard: Clip | null = null
+export const hasClip = () => !!clipboard
+/** Copies the picked-out tiles and whoever stands on them, or just the selected object. */
+export function copy(cut = false): boolean {
+  const { project: p, mapId, selection } = studio(), m = p.maps[mapId], area = tool().area?.map === mapId ? tool().area : null
+  if (area) {
+    clipboard = copyArea(m, area)
+    if (cut) clearArea('Cut')
+    toast(cut ? 'Cut. Click where it should go, or press Ctrl+V.' : 'Copied. Press Ctrl+V to place it, on this map or another.')
+    return true
+  }
+  const o = selection?.map === mapId && m.objects.find((x) => x.id === selection.object)
+  if (!o) return false
+  clipboard = { w: 0, h: 0, tilesets: [], layers: { ground: [], detail: [], over: [] }, solid: [], objects: [{ ...structuredClone(o), x: 0, y: 0 }] }
+  if (cut) { editMap(`Cut ${o.name}`, mapId, (d) => { d.objects = d.objects.filter((x) => x.id !== o.id) }); select(null) }
+  toast(`${o.name} ${cut ? 'cut' : 'copied'}. Press Ctrl+V to place it.`)
+  return true
+}
+/** Picks up what was copied, ready to be put down with a click. */
+export function holdClip() {
+  if (!clipboard) return
+  select(null)
+  setTool({ tool: 'paint', brush: { kind: 'clip', clip: clipboard }, area: null })
+}
+function paste(map: string, clip: Clip, x: number, y: number) {
+  let made: string[] = []
+  editMap('Paste', map, (m, p) => { made = pasteArea(p, m, clip, x, y) })
+  // Someone on their own is usually wanted once; an area may be repeated.
+  if (!clip.w && made[0]) { setTool({ tool: 'select' }); select({ map, object: made[0] }) }
+}
+export function clearArea(label = 'Clear area') {
+  const a = tool().area
+  if (!a) return
+  editMap(label, a.map, (m, p) => {
+    const base = baseGround(p, m)
+    for (const [x, y] of rectCells(a.x, a.y, a.w, a.h)) { const i = y * m.w + x; m.layers.ground[i] = base; m.layers.detail[i] = m.layers.over[i] = 0; m.solid[i] = 0 }
+    m.objects = m.objects.filter((o) => o.x < a.x || o.y < a.y || o.x >= a.x + a.w || o.y >= a.y + a.h)
+  })
 }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Sound } from '../../engine/audio'
 import { NATURES } from '../../engine/battle/formulas'
 import { builtinMoves } from '../../engine/battle/dex'
-import { freshId, FIELD_MOVES, STATS, TYPES, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
+import { freshId, FIELD_MOVES, STATS, typesOf, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
 import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
 import { abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
@@ -88,7 +88,6 @@ function CrySlot({ s, onSet }: { s: Species; onSet: (path: string) => void }) {
     {s.cry && <Button look="quiet" onClick={() => onSet('')}>Remove</Button>}</div>}</Field>
 }
 
-const typeOptions = TYPES.map((t) => ({ id: t as string, name: t as string }))
 const STAT_NAMES = { hp: 'HP', atk: 'Attack', def: 'Defence', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed' }
 
 export function PokemonTab() {
@@ -98,8 +97,8 @@ export function PokemonTab() {
       <section className="grid2"><div className="slots">
         {([['front', 'Front'], ['back', 'Back'], ['shinyFront', 'Shiny front'], ['shinyBack', 'Shiny back'], ['icon', 'Icon']] as const).map(([k, l]) => <ImageSlot key={k} label={l} path={s.sprites[k]} target={`pokemon/${s.id}/${k}.png`} size={k === 'icon' ? 64 : 96} onSet={(v) => set('Change sprite', (d) => { d.sprites[k] = v })} />)}</div>
         <div><TextField label="Name" required value={s.name} max={16} onChange={(v) => set('Rename', (d) => { d.name = v }, 'name')} />
-          <div className="cols"><SelectField label="Type" value={s.types[0]} options={typeOptions} onChange={(v) => set('Change type', (d) => { d.types = d.types[1] && d.types[1] !== v ? [v, d.types[1]] : [v] })} />
-            <SelectField label="Second type" value={s.types[1] ?? ''} options={[{ id: '', name: 'None' }, ...typeOptions.filter((t) => t.id !== s.types[0])]} onChange={(v) => set('Change type', (d) => { d.types = v ? [d.types[0], v] : [d.types[0]] })} /></div>
+          <div className="cols"><SelectField label="Type" value={s.types[0]} options={typesOf(p)} onChange={(v) => set('Change type', (d) => { d.types = d.types[1] && d.types[1] !== v ? [v, d.types[1]] : [v] })} />
+            <SelectField label="Second type" value={s.types[1] ?? ''} options={[{ id: '', name: 'None' }, ...typesOf(p).filter((t) => t.id !== s.types[0])]} onChange={(v) => set('Change type', (d) => { d.types = v ? [d.types[0], v] : [d.types[0]] })} /></div>
           <div className="cols"><NumberField label="Number" value={s.num} min={1} max={9999} onChange={(v) => set('Change number', (d) => { d.num = Math.round(v) }, 'num')} /><TextField label="Category" value={s.category} placeholder="e.g. Seed" onChange={(v) => set('Change category', (d) => { d.category = v }, 'cat')} /></div>
           <CrySlot s={s} onSet={(v) => set('Change cry', (d) => { if (v) d.cry = v; else delete d.cry })} /></div></section>
       <section><h2>Stats <small>Total {STATS.reduce((n, k) => n + s.stats[k], 0)}</small></h2><div className="stats">{STATS.map((k) => <div key={k}><label htmlFor={`stat-${k}`}>{STAT_NAMES[k]}</label><input type="range" aria-label={`${STAT_NAMES[k]} slider`} min={1} max={255} value={s.stats[k]} style={{ '--v': `${(s.stats[k] / 255) * 100}%` } as React.CSSProperties} onChange={(e) => set('Change stats', (d) => { d.stats[k] = Number(e.target.value) }, k)} /><NumberInput id={`stat-${k}`} value={s.stats[k]} min={1} max={255} onChange={(v) => set('Change stats', (d) => { d.stats[k] = Math.round(v) }, k)} /></div>)}</div></section>
@@ -213,7 +212,7 @@ export function MovesTab() {
   return <Database<CustomMove> kind="moves" noun="move" make={newMove} icon={(m) => <TypeTag type={m.type} />}>
     {(m, set) => <section className="narrow"><TextField label="Name" required value={m.name} max={20} onChange={(v) => set('Rename', (d) => { d.name = v }, 'name')} />
       <Field label="Extra effect" hint={`Does what ${all.find((b) => b.id === m.basedOn)?.name ?? 'this move'} does, with your numbers. ${all.find((b) => b.id === m.basedOn)?.desc ?? ''}`}>{(id) => <Picker id={id} label="Extra effect" value={m.basedOn} choices={base} onChange={(v) => set('Change effect', (d) => { d.basedOn = v })} />}</Field>
-      <div className="cols"><SelectField label="Type" value={m.type} options={typeOptions} onChange={(v) => set('Change type', (d) => { d.type = v })} /><SelectField label="Kind" value={m.category} options={(['Physical', 'Special', 'Status'] as MoveCategory[]).map((c) => ({ id: c, name: c }))} onChange={(v) => set('Change kind', (d) => { d.category = v; if (v === 'Status') d.power = 0 })} /></div>
+      <div className="cols"><SelectField label="Type" value={m.type} options={typesOf(p)} onChange={(v) => set('Change type', (d) => { d.type = v })} /><SelectField label="Kind" value={m.category} options={(['Physical', 'Special', 'Status'] as MoveCategory[]).map((c) => ({ id: c, name: c }))} onChange={(v) => set('Change kind', (d) => { d.category = v; if (v === 'Status') d.power = 0 })} /></div>
       <div className="cols three"><NumberField label="Power" value={m.power} max={250} onChange={(v) => set('Change power', (d) => { d.power = v }, 'pow')} /><NumberField label="Accuracy" hint="0 never misses" value={m.accuracy} max={100} onChange={(v) => set('Change accuracy', (d) => { d.accuracy = v }, 'acc')} /><NumberField label="PP" value={m.pp} min={1} max={64} onChange={(v) => set('Change PP', (d) => { d.pp = v }, 'pp')} /></div>
       <TextField label="Description" multiline value={m.desc} onChange={(v) => set('Change description', (d) => { d.desc = v }, 'desc')} /></section>}
   </Database>

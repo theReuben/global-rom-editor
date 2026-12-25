@@ -1,4 +1,4 @@
-import { TYPES, type Evolution, type EvolutionNeed } from '../../engine/project'
+import { typesOf, type Evolution, type EvolutionNeed } from '../../engine/project'
 import { itemChoices, mapChoices, moveChoices, speciesChoices } from '../lists'
 import { useProject } from '../store'
 import { IconButton, NumberInput, Picker, Select } from '../ui'
@@ -11,7 +11,6 @@ const KINDS: { id: K; name: string; make: () => EvolutionNeed }[] = [
   { id: 'stats', name: 'its best side is', make: () => ({ k: 'stats', is: 'attack' }) }, { id: 'nature', name: 'its nature is', make: () => ({ k: 'nature', is: 'lively' }) }, { id: 'bag', name: 'the bag has', make: () => ({ k: 'bag', item: '', qty: 1 }) },
   { id: 'steps', name: 'it walked in front for', make: () => ({ k: 'steps', steps: 1000 }) }, { id: 'chance', name: 'it is one of the lucky', make: () => ({ k: 'chance', from: 0, to: 50 }) },
 ]
-const types = TYPES.map((t) => ({ id: t as string, name: t as string }))
 const TIMES = [['morning', 'morning (6 to 10)'], ['day', 'daytime (10 to 19)'], ['evening', 'evening (19 to 20)'], ['night', 'night (20 to 6)']] as const
 
 function Need({ n, set }: { n: EvolutionNeed; set: (n: EvolutionNeed) => void }) {
@@ -22,7 +21,7 @@ function Need({ n, set }: { n: EvolutionNeed; set: (n: EvolutionNeed) => void })
     case 'bag': return <><NumberInput label="How many" value={n.qty} min={1} max={999} onChange={(qty) => set({ ...n, qty })} /><Picker label="Item" value={n.item} choices={() => itemChoices(p)} onChange={(item) => set({ ...n, item })} /></>
     case 'map': return <><Picker label="Map" value={n.map} choices={() => mapChoices(p)} empty="Choose a map…" onChange={(map) => set({ ...n, map })} />{!n.map && <span className="hint">{n.hint ? `Was ${n.hint}. ` : ''}Won't happen until you choose a map.</span>}</>
     case 'move': return <Picker label="Move" value={n.move} choices={() => moveChoices(p)} onChange={(move) => set({ ...n, move })} />
-    case 'moveType': case 'memberType': return <Select label="Type" value={n.type} options={types} onChange={(type) => set({ ...n, type })} />
+    case 'moveType': case 'memberType': return <Select label="Type" value={n.type} options={typesOf(p)} onChange={(type) => set({ ...n, type })} />
     case 'gender': return <Select label="Gender" value={n.is} options={[{ id: 'F', name: 'female' }, { id: 'M', name: 'male' }]} onChange={(is) => set({ ...n, is })} />
     case 'member': return <Picker label="Pokémon" value={n.species} choices={() => speciesChoices(p)} onChange={(species) => set({ ...n, species })} />
     case 'stats': return <Select label="Best side" value={n.is} options={[{ id: 'attack', name: 'Attack' }, { id: 'defence', name: 'Defence' }, { id: 'equal', name: 'neither, they are equal' }]} onChange={(is) => set({ ...n, is })} />

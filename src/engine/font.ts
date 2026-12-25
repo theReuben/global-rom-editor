@@ -172,6 +172,10 @@ export function textWidth(s: string): number {
 
 export interface TextStyle { color?: string; shadow?: string | null; align?: 'left' | 'center' | 'right'; scale?: number }
 
+let ink = '#403c50', shade = '#d0ccd8'
+/** The usual colours for writing and its shadow. */
+export function inkUp(color: string, shadow: string) { ink = color; shade = shadow }
+
 /** `y` is the top of a capital letter. */
 export function drawText(c: CanvasRenderingContext2D, s: string, x: number, y: number, o: TextStyle = {}) {
   const k = o.scale ?? 1
@@ -188,10 +192,10 @@ export function drawText(c: CanvasRenderingContext2D, s: string, x: number, y: n
     }
   }
   if (o.shadow !== null) {
-    const sh = o.shadow ?? '#d0ccd8'
+    const sh = o.shadow ?? shade
     pass(k, k, sh); pass(k, 0, sh); pass(0, k, sh)
   }
-  pass(0, 0, o.color ?? '#403c50')
+  pass(0, 0, o.color ?? ink)
 }
 
 export function wrapText(s: string, width: number): string[] {
