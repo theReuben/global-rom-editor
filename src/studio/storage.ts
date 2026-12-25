@@ -23,6 +23,7 @@ export interface DesktopApi {
   targets(): Promise<{ id: string; label: string; ready: boolean }[]>
   exportGame(job: ExportJob): Promise<{ path: string } | { cancelled: true }>
   onProgress(f: (text: string) => void): () => void
+  onClosing(f: () => Promise<boolean>): void
   showFile(path: string): void
 }
 declare global { interface Window { studioDesktop?: DesktopApi } }

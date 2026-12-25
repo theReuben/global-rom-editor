@@ -34,6 +34,8 @@ const emit = () => listeners.forEach((f) => f())
 const sub = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
 
 export const studio = () => state!
+export const onStudio = sub
+export const latestStep = (): unknown => state?.past[state.past.length - 1]
 export const useOpen = () => useSyncExternalStore(sub, () => state !== null)
 export function useStudio<T>(pick: (s: Studio) => T): T { return useSyncExternalStore(sub, () => pick(state!)) }
 export const useProject = () => useStudio((s) => s.project)
@@ -42,7 +44,7 @@ function set(over: Partial<Studio>) { state = { ...state!, ...over }; emit() }
 
 export function openProject(project: Project, assets: Assets, isNew = false) {
   state = {
-    project, assets, assetRev: 0, past: [], future: [], save: 'saved', tab: 'maps',
+    project, assets, assetRev: 0, past: [], future: [], save: isNew ? 'pending' : 'saved', tab: 'maps',
     mapId: project.maps[project.start.map] && !isNew ? project.start.map : (project.mapOrder.find((m) => !project.maps[m].indoor) ?? project.mapOrder[0]), selection: null, focus: {},
   }
   if (isNew) { for (const [k, v] of assets) dirty.set(k, v); schedule() }
@@ -126,7 +128,10 @@ export async function flush(): Promise<void> {
   ).finally(() => { running = null })
   await running
 }
-window.addEventListener('beforeunload', (e) => { if (state && state.save !== 'saved') { void flush(); e.preventDefault() } })
+if (window.studioDesktop)
+  // The desktop window waits for this before it closes.
+  window.studioDesktop.onClosing(async () => { await flush(); return !state || state.save === 'saved' || confirm("Your last changes couldn't be saved. Close anyway?") })
+else window.addEventListener('beforeunload', (e) => { if (state && state.save !== 'saved') { void flush(); e.preventDefault() } })
 
 /* --------------------------------------------------------------- images */
 

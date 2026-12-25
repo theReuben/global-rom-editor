@@ -17,5 +17,5 @@
     "noFallthroughCasesInSwitch": true,
     "paths": { "sim-text/*": ["./node_modules/@pkmn/sim/build/esm/data/text/*"] }
   },
-  "include": ["src", "tests"]
+  "include": ["desktop", "src", "tests"]
 }

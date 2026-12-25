@@ -1,0 +1,41 @@
+import { useState } from 'react'
+import type { Project, Rules } from '../engine/project'
+import { edit, studio, useProject } from './store'
+import { Button, Check, Field, IconButton, NumberField, NumberInput, Picker, SelectField, TextField } from './ui'
+import { characterChoices, itemChoices } from './lists'
+import { MapPoint } from './maps/MapPoint'
+
+const PRESETS: { name: string; note: string; rules: Partial<Rules> }[] = [
+  { name: 'Classic Gen 3', note: 'Ruby, Sapphire and Emerald rules', rules: { mechanics: 3, sharedExp: false, shinyOdds: 8192 } },
+  { name: 'Gen 4', note: 'Moves split into physical and special', rules: { mechanics: 4, sharedExp: false, shinyOdds: 8192 } },
+  { name: 'Gen 5', note: 'Black and White rules', rules: { mechanics: 5, sharedExp: false, shinyOdds: 8192 } },
+  { name: 'Modern', note: 'Newest rules, Fairy type, shared experience', rules: { mechanics: 9, sharedExp: true, shinyOdds: 4096 } },
+]
+
+export function SettingsTab() {
+  const p = useProject()
+  const [spot, setSpot] = useState(false)
+  const set = (label: string, fn: (p: Project) => void, key = '') => edit(label, fn, key && `set:${key}`)
+  const r = p.rules
+  return <main className="page settings">
+    <h1>Game settings</h1>
+    <section><h2>About</h2><div className="cols"><TextField label="Title" required max={40} value={p.title} onChange={(v) => set('Rename game', (d) => { d.title = v }, 'title')} /><TextField label="Made by" value={p.author} onChange={(v) => set('Change author', (d) => { d.author = v }, 'author')} /></div>
+      <SelectField label="Screen" value={p.view} options={[{ id: 'classic', name: 'Classic (3:2, like the Game Boy Advance)' }, { id: 'wide', name: 'Widescreen (16:9)' }]} onChange={(v) => set('Change screen', (d) => { d.view = v })} /></section>
+    <section><h2>Starting out</h2>
+      <div className="row"><span>Starts in <strong>{p.maps[p.start.map]?.name ?? 'nowhere'}</strong></span><Button small onClick={() => setSpot(true)}>Change…</Button></div>
+      <div className="cols three"><Field label="Player looks like">{(id) => <Picker id={id} label="Player looks like" value={p.start.sprite} choices={() => characterChoices(p)} onChange={(v) => set('Change player', (d) => { d.start.sprite = v })} />}</Field>
+        <TextField label="Suggested name" required max={10} value={p.start.name} onChange={(v) => set('Change name', (d) => { d.start.name = v }, 'pname')} /><NumberField label="Money" value={p.start.money} max={999999} onChange={(v) => set('Change money', (d) => { d.start.money = v }, 'money')} /></div>
+      <h3>In the bag</h3>{p.startItems.map((s, i) => <div className="row" key={i}><Picker label="Item" value={s.item} choices={() => itemChoices(p)} onChange={(v) => set('Change starting items', (d) => { d.startItems[i].item = v })} /><NumberInput label="How many" value={s.qty} min={1} max={99} onChange={(v) => set('Change starting items', (d) => { d.startItems[i].qty = v }, 'items')} /><IconButton icon="x" label="Remove" onClick={() => set('Remove starting item', (d) => { d.startItems.splice(i, 1) })} /></div>)}
+      <Picker label="Add an item" value="" empty="Add an item…" choices={() => itemChoices(p)} onChange={(item) => set('Add starting item', (d) => { d.startItems.push({ item, qty: 1 }) })} /></section>
+    <section><h2>Rules</h2><p className="hint">Start from a generation, then change anything you like.</p>
+      <div className="cards">{PRESETS.map((x) => { const on = Object.entries(x.rules).every(([k, v]) => r[k as keyof Rules] === v); return <button key={x.name} type="button" className={`card ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => set(`Use ${x.name} rules`, (d) => { Object.assign(d.rules, x.rules) })}><strong>{x.name}</strong><small>{x.note}</small></button> })}</div>
+      <SelectField label="Battle mechanics" value={String(r.mechanics)} options={[3, 4, 5, 6, 7, 8, 9].map((g) => ({ id: String(g), name: `Generation ${g}` }))} onChange={(v) => set('Change mechanics', (d) => { d.rules.mechanics = Number(v) as Rules['mechanics'] })} />
+      <Check label="The whole party gains experience" checked={r.sharedExp} onChange={(v) => set('Change rules', (d) => { d.rules.sharedExp = v })} /><Check label="Hold Shift to run" checked={r.running} onChange={(v) => set('Change rules', (d) => { d.rules.running = v })} />
+      <div className="cols"><NumberField label="Shiny odds: 1 in" hint="0 turns shinies off" value={r.shinyOdds} max={65536} onChange={(v) => set('Change shiny odds', (d) => { d.rules.shinyOdds = v }, 'shiny')} /><NumberField label="Money lost when beaten (%)" value={r.blackoutLoss} max={100} onChange={(v) => set('Change rules', (d) => { d.rules.blackoutLoss = v }, 'loss')} /></div></section>
+    <section><h2>Credits</h2><p className="hint">Shown in the finished game. Please keep credit for art and music made by other people.</p>
+      {p.credits.slice(0, 40).map((c, i) => <div className="row credit" key={i}><input type="text" aria-label="What" value={c.what} onChange={(e) => set('Change credits', (d) => { d.credits[i].what = e.target.value }, 'credits')} /><input type="text" aria-label="Who" value={c.who} onChange={(e) => set('Change credits', (d) => { d.credits[i].who = e.target.value }, 'credits')} /><IconButton icon="x" label={`Remove credit for ${c.what}`} onClick={() => set('Remove credit', (d) => { d.credits.splice(i, 1) })} /></div>)}
+      {p.credits.length > 40 && <p className="hint">And {p.credits.length - 40} more.</p>}
+      <Button small icon="plus" onClick={() => set('Add credit', (d) => { d.credits.unshift({ what: '', who: '' }) })}>Add a credit</Button></section>
+    {spot && <MapPoint plain title="Where does the game start?" value={studio().project.start} onClose={() => setSpot(false)} onPick={(at) => { set('Move the starting point', (d) => { Object.assign(d.start, at) }); setSpot(false) }} />}
+  </main>
+}

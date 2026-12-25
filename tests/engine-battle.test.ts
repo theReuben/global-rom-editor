@@ -141,8 +141,8 @@ describe('battles', () => {
 
   it('runs custom moves with the effect they borrow', () => {
     const { p, gd } = battle()
-    const m = createMon(p, 'leafling', 50, gd.ppOf, { moves: ['petalstorm'] })
-    const s = new BattleSession(p, gd, { party: [m], foes: [createMon(p, 'emberkit', 90, gd.ppOf)], seed: [1, 2, 3, 4] })
+    const m = createMon(p, 'leafling', 60, gd.ppOf, { moves: ['petalstorm'] })
+    const s = new BattleSession(p, gd, { party: [m], foes: [createMon(p, 'emberkit', 40, gd.ppOf)], seed: [1, 2, 3, 4] })
     s.start()
     const log = text(s.act({ kind: 'move', slot: 0 }))
     expect(log).toContain('used Petal Storm!')

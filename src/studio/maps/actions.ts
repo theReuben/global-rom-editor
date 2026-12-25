@@ -4,7 +4,6 @@ import { cell, cellSlot, cellTile, type GameMap, type MapObject, type Project } 
 import { eraseCells, floodCells, terrainSet } from '../../engine/terrain'
 import { edit, editMap, select, studio } from '../store'
 import { toast } from '../ui'
-import { undo } from '../store'
 import { setTool, type Brush } from './tool'
 
 type Cells = [number, number][]
@@ -77,7 +76,7 @@ export function drop(map: string, b: Brush, x: number, y: number) {
     if (!s) return
     if (!s.door) return editMap(`Add ${s.name}`, map, (m) => placeStamp(m, slotFor(m, b.tileset), s, x, y))
     edit(`Add ${s.name}`, (d) => { const m = d.maps[map]; addBuilding(d, m, slotFor(m, b.tileset), s, x, y, s.interior ?? null) })
-    toast(s.interior ? `${s.name} added, with a room inside.` : `${s.name} added.`, { action: { label: 'Undo', run: undo } })
+    toast(s.interior ? `${s.name} added, with a room inside.` : `${s.name} added.`, { undo: true })
     return
   }
   if (b.kind === 'terrain' || b.kind === 'tiles') return paintCells(map, b, [[x, y]], '')
@@ -105,7 +104,7 @@ export function deleteObject(map: string, id: string) {
   if (!o) return
   editMap(`Delete ${o.name}`, map, (m) => { m.objects = m.objects.filter((x) => x.id !== id) })
   select(null)
-  toast(`${o.name} deleted.`, { action: { label: 'Undo', run: undo } })
+  toast(`${o.name} deleted.`, { undo: true })
 }
 export function duplicateObject(map: string, id: string) {
   const m = studio().project.maps[map], o = m.objects.find((o) => o.id === id)

@@ -13,7 +13,10 @@
     "audit:signatures": "tsx scripts/audit-signatures.ts",
     "probe:expansion": "tsx scripts/probe-expansion.ts",
     "audit:formchanges": "tsx scripts/audit-form-changes.ts",
-    "art": "tsx scripts/starter-art/index.ts"
+    "art": "tsx scripts/starter-art/index.ts",
+    "desktop:build": "npm run build && tsx desktop/build.ts",
+    "desktop": "npm run desktop:build && electron .",
+    "dist": "npm run build && tsx desktop/build.ts --runtime && electron-builder"
   },
   "dependencies": {
     "@pkmn/sim": "^0.11.3",
@@ -29,9 +32,11 @@
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0",
+    "esbuild": "^0.21.5",
     "tsx": "^4.23.1",
     "typescript": "^5.7.2",
     "vite": "^5.4.11",
     "vitest": "^2.1.8"
-  }
+  },
+  "main": "dist-desktop/main.cjs"
 }

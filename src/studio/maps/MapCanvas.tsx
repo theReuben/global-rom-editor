@@ -34,7 +34,7 @@ export function MapCanvas() {
   const [ghost, setGhost] = useState<Brush | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; at: [number, number]; object?: MapObject } | null>(null)
   const [space, setSpace] = useState(false)
-  const [, redraw] = useState(0)
+  const [drawn, redraw] = useState(0)
   const cache = useRef<{ key: unknown[]; c: HTMLCanvasElement } | null>(null)
   const z = view.zoom
   const W = m.w * TILE + PAD * 2, H = m.h * TILE + PAD * 2
@@ -110,7 +110,7 @@ export function MapCanvas() {
         outline(hx, hy, w, h, '#fff')
       } else if (view.tool !== 'select') outline(hx, hy, 1, 1, view.tool === 'erase' ? '#ff8c82' : '#fff')
     }
-  }, [p, m, z, view, hover, selection, drag, active, W, H, rev])
+  }, [p, m, z, view, hover, selection, drag, active, W, H, rev, drawn])
 
   const cellAt = useCallback((e: { clientX: number; clientY: number }): [number, number] => {
     const r = canvas.current!.getBoundingClientRect()

@@ -1,7 +1,7 @@
 /** Shared controls. Every one works with a keyboard and has a visible label or name. */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { image, onImage, useStudio } from './store'
+import { image, latestStep, onImage, onStudio, undo, useStudio } from './store'
 
 const PATHS: Record<string, string> = {
   map: 'M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2zM9 4v14M15 6v14', paw: 'M12 13c-3 0-5 2.2-5 4.4S9 20 12 20s5-.4 5-2.6S15 13 12 13zM6.5 9.5v1M10 6v1.5M14 6v1.5M17.5 9.5v1',
@@ -139,19 +139,21 @@ export function Dialog({ title, onClose, children, actions, size = 'medium' }: {
 
 /* --------------------------------------------------------------- toasts */
 
-interface Toast { id: number; text: string; tone: 'info' | 'error'; action?: { label: string; run: () => void } }
+interface Toast { id: number; text: string; tone: 'info' | 'error'; action?: { label: string; run: () => void }; step?: unknown }
 let toasts: Toast[] = []
 const toastSubs = new Set<() => void>()
 let toastId = 0
-export function toast(text: string, o: { tone?: 'info' | 'error'; action?: Toast['action'] } = {}) {
-  const t = { id: ++toastId, text, tone: o.tone ?? 'info', action: o.action } as Toast
+export function toast(text: string, o: { tone?: 'info' | 'error'; action?: Toast['action']; undo?: boolean } = {}) {
+  const t = { id: ++toastId, text, tone: o.tone ?? 'info', action: o.undo ? { label: 'Undo', run: undo } : o.action, step: o.undo ? latestStep() : undefined } as Toast
   const put = (l: Toast[]) => { toasts = l; toastSubs.forEach((f) => f()) }
   put([...toasts.slice(-2), t])
   setTimeout(() => put(toasts.filter((x) => x !== t)), t.tone === 'error' ? 9000 : 5000)
 }
 export function Toasts() {
   const list = useSyncExternalStore((f) => { toastSubs.add(f); return () => { toastSubs.delete(f) } }, () => toasts)
-  return <div className="toasts" role="status" aria-live="polite">{list.map((t) => <div key={t.id} className={`toast ${t.tone}`}><span>{t.text}</span>{t.action && <button type="button" onClick={t.action.run}>{t.action.label}</button>}</div>)}</div>
+  // Undo is only offered while it would undo the thing the message is about.
+  const step = useSyncExternalStore(onStudio, latestStep)
+  return <div className="toasts" role="status" aria-live="polite">{list.filter((t) => t.step === undefined || t.step === step).map((t) => <div key={t.id} className={`toast ${t.tone}`}><span>{t.text}</span>{t.action && <button type="button" onClick={t.action.run}>{t.action.label}</button>}</div>)}</div>
 }
 
 /* ------------------------------------------------------------- pictures */

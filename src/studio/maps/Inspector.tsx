@@ -8,7 +8,6 @@ import { newTrainer } from '../database/defaults'
 import { deleteObject, duplicateObject, updateObject } from './actions'
 import { DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
 import { MapPoint } from './MapPoint'
-import { undo } from '../store'
 
 const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger' }
 
@@ -107,7 +106,7 @@ export function MapSettings({ map }: { map: GameMap }) {
   const [size, setSize] = useState<{ w: number; h: number; ax: number; ay: number } | null>(null)
   const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
   const total = map.encounters.list.reduce((n, e) => n + e.weight, 0)
-  const remove = () => { if (p.mapOrder.length < 2) return toast('A game needs at least one map.', { tone: 'error' }); const name = map.name; edit(`Delete ${name}`, (d) => removeMap(d, map.id)); openMap(p.mapOrder.find((m) => m !== map.id)!); toast(`${name} deleted.`, { action: { label: 'Undo', run: undo } }) }
+  const remove = () => { if (p.mapOrder.length < 2) return toast('A game needs at least one map.', { tone: 'error' }); const name = map.name; edit(`Delete ${name}`, (d) => removeMap(d, map.id)); openMap(p.mapOrder.find((m) => m !== map.id)!); toast(`${name} deleted.`, { undo: true }) }
   return <div className="inspector" key={map.id}>
     <header className="panelhead"><h2>Map settings</h2><IconButton icon="copy" label="Duplicate map" onClick={() => {
       const id = freshId(p.maps, map.name)

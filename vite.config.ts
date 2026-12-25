@@ -15,6 +15,8 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    // Lets the exporter find exactly the files a finished game needs.
+    manifest: true,
     target: 'es2022',
     chunkSizeWarningLimit: 8000,
     rollupOptions: {

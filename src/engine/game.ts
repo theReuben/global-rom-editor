@@ -187,10 +187,13 @@ export class Game {
       press()
       this.input.swallow()
       this.sound.play('select')
-      const items = [...(saved ? ['Continue'] : []), 'New game', ...(this.o.onQuit ? ['Quit'] : [])]
+      const items = [...(saved ? ['Continue'] : []), 'New game', 'Controls', 'Credits', ...(this.o.onQuit ? ['Quit'] : [])]
+      let i = 0
       for (;;) {
-        const i = await ui.choose(items, { x: this.W / 2 - 50, y: this.H / 2 - 24, w: 100, cancel: false })
+        i = await ui.choose(items, { initial: i, x: this.W / 2 - 50, y: Math.round(this.H / 2 - items.length * 8 + 4), w: 100, cancel: false })
         if (items[i] === 'Quit') { this.o.onQuit!(); continue }
+        if (items[i] === 'Controls') { await this.page('Controls', ['Arrow keys or WASD: move', 'Z, Space or Enter: talk, choose', 'X or Backspace: go back', 'Esc or M: open the menu', ...(p.rules.running ? ['Shift: run'] : []), 'F11: full screen', '', 'A game controller works too.']); continue }
+        if (items[i] === 'Credits') { await this.page(p.title, [...(p.author ? [`Made by ${p.author}`, ''] : []), ...p.credits.flatMap((c) => [`{${c.what}`, c.who, ''])]); continue }
         if (items[i] === 'Continue') { this.s = adoptState(p, saved!); break }
         if (saved && !(await ui.ask('Start over? Saving will replace your old game.'))) continue
         const name = await ui.typeName('What is your name?', p.start.name)
@@ -572,6 +575,28 @@ export class Game {
         return
       }
     }
+  }
+  /** Full-screen text that scrolls. Lines starting with { are headings. */
+  private async page(title: string, text: string[]) {
+    const wide = this.W - 32
+    const lines = text.flatMap((t) => { const head = t.startsWith('{'); return wrapText(head ? t.slice(1) : t, wide).map((l) => ({ l, head })) })
+    const rows = Math.floor((this.H - 44) / 14), last = Math.max(0, lines.length - rows)
+    let at = 0
+    const close = this.overlay(() => {
+      panel(this.c, 4, 4, this.W - 8, this.H - 8)
+      drawText(this.c, title, this.W / 2, 12, { align: 'center', color: '#3a66b8' })
+      lines.slice(at, at + rows).forEach((x, i) => drawText(this.c, x.l, 16, 30 + i * 14, { color: x.head ? '#a8622a' : '#40404e' }))
+      if (at < last) drawText(this.c, '▼', this.W - 18, this.H - 20, { color: '#d05048' })
+    })
+    try {
+      for (;;) {
+        await this.frame()
+        if (this.input.hit('a') || this.input.hit('b') || this.input.hit('start')) break
+        if (this.ticks % 4 === 0) at = Math.max(0, Math.min(last, at + (this.input.dir === 'down' ? 1 : this.input.dir === 'up' ? -1 : 0)))
+      }
+    } finally { close() }
+    this.input.swallow()
+    this.sound.play('cancel')
   }
   private async options() {
     let at = 0
