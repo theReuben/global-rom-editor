@@ -4,6 +4,7 @@
  * Nothing that arrives is trusted; `readMon` rebuilds each Pokémon from only
  * what this game knows about.
  */
+import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import { MAX_LEVEL, NATURES, expForLevel } from './battle/formulas'
 import type { GameDex } from './battle/dex'
 import { maxPp, monStats, zeroStats, type Mon } from './battle/mon'
@@ -25,6 +26,29 @@ export interface Door {
   join(game: string, at: string): Promise<Wire>
   /** Can an address be typed in? */
   byHand: boolean
+  /** Further away than the same network. */
+  far?: Far
+}
+/**
+ * Over the internet, without anyone's server in between: one person sends the
+ * other an invitation by any chat they like, and gets a reply to paste back.
+ */
+export interface Far {
+  copy(text: string): Promise<boolean>
+  paste(): Promise<string>
+  invite(): Promise<Invite>
+  /** Null when the text isn't an invitation. */
+  answer(code: string): Promise<Invite | null>
+}
+export interface Invite {
+  /** What to send to the other person. */
+  code: string
+  /** Set once they're through. */
+  wire: Wire | null
+  problem?: boolean
+  /** Takes their reply; false when it isn't one. */
+  reply(code: string): Promise<boolean>
+  stop(): void
 }
 
 /** What both copies must agree on for a battle to come out the same. */
@@ -107,6 +131,60 @@ export function tabs(): Door | null {
       hall.onmessage = ({ data }) => { if (data?.yes === me) { clearTimeout(late); hall.close(); ok(wire) } }
       hall.postMessage({ join: at, from: me })
     }),
+  }
+}
+
+/* These only tell each computer how it looks from outside; nothing of the game goes through them. */
+const LOOKUP = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478']
+const pack = (kind: 'i' | 'r', sdp: string) => `game-${kind}-${btoa(String.fromCharCode(...deflateSync(strToU8(sdp), { level: 9 }))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
+/** Reads a code out of whatever was copied around it. */
+export function unpack(kind: 'i' | 'r', text: string): string | null {
+  const code = new RegExp(`game-${kind}-([\\w-]{20,8000})`).exec(text.replace(/\s+(?=[\w-]{30})/g, ''))?.[1]
+  if (!code) return null
+  try {
+    const out = new Uint8Array(20000), sdp = strFromU8(inflateSync(Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0)), { out }))
+    return sdp.startsWith('v=0') ? sdp : null
+  } catch { return null }
+}
+/** The internet, when this browser can talk directly to another. */
+export function internet(clip: Pick<Far, 'copy' | 'paste'>, servers = LOOKUP): Far | undefined {
+  if (typeof RTCPeerConnection === 'undefined') return undefined
+  const line = () => {
+    const pc = new RTCPeerConnection({ iceServers: servers.length ? [{ urls: servers }] : [] }), inbox: unknown[] = []
+    let open = false
+    const v: Invite = { code: '', wire: null, reply: async () => false, stop: () => { if (!v.wire) pc.close() } }
+    const end = () => { open = false; pc.close() }
+    const use = (ch: RTCDataChannel) => {
+      ch.onopen = () => { open = true; v.wire = { take: () => inbox.shift() ?? null, send: (m) => { if (open) try { ch.send(JSON.stringify(m)) } catch { end() } }, get open() { return open || inbox.length > 0 }, close: () => { open = false; ch.close(); setTimeout(() => pc.close(), 500) } } }
+      ch.onmessage = (e) => { if (typeof e.data === 'string' && e.data.length < 500_000 && inbox.length < 1000) try { inbox.push(JSON.parse(e.data)) } catch { /* not ours */ } }
+      ch.onclose = end
+    }
+    pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') { v.problem = true; end() } }
+    // Every way to reach this computer goes into the code, or as many as turn up in time.
+    const ready = async (d: RTCSessionDescriptionInit) => {
+      await pc.setLocalDescription(d)
+      await new Promise<void>((ok) => { if (pc.iceGatheringState === 'complete') return ok(); pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') ok() }; setTimeout(ok, 4000) })
+      return pc.localDescription!.sdp
+    }
+    return { pc, v, use, ready }
+  }
+  return {
+    ...clip,
+    async invite() {
+      const { pc, v, use, ready } = line()
+      use(pc.createDataChannel('game'))
+      v.code = pack('i', await ready(await pc.createOffer()))
+      v.reply = async (code) => { const sdp = unpack('r', code); if (!sdp) return false; try { await pc.setRemoteDescription({ type: 'answer', sdp }); return true } catch { return false } }
+      return v
+    },
+    async answer(code) {
+      const sdp = unpack('i', code)
+      if (!sdp) return null
+      const { pc, v, use, ready } = line()
+      pc.ondatachannel = (e) => use(e.channel)
+      try { await pc.setRemoteDescription({ type: 'offer', sdp }); v.code = pack('r', await ready(await pc.createAnswer())) } catch { pc.close(); return null }
+      return v
+    },
   }
 }
 

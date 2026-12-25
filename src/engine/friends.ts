@@ -3,7 +3,7 @@ import { monName, healMon, type Mon } from './battle/mon'
 import { BattleScene } from './battle/scene'
 import { evolutionFor } from './evolution'
 import type { Game } from './game'
-import { plain, readMon, stampOf, type Door, type Waiting, type Wire } from './link'
+import { plain, readMon, stampOf, type Door, type Far, type Invite, type Waiting, type Wire } from './link'
 import { musicFor, type Trainer } from './project'
 
 type Said = Record<string, any>
@@ -15,13 +15,18 @@ export async function playTogether(g: Game, door: Door | undefined) {
   const { ui } = g
   if (!door) return ui.say('Playing with a friend works in the finished game.')
   if (!g.s.party.length) return ui.say('You need a Pokémon before you can play with a friend.')
-  const at = await ui.choose(['Wait for a friend', 'Look for a friend', ...(door.byHand ? ['Type an address'] : []), 'Cancel'], { y: 2 })
-  let wire: Wire | null = null
-  if (at === 0) wire = await waitFor(g, door)
-  else if (at === 1) wire = await lookFor(g, door)
-  else if (at === 2 && door.byHand) wire = await typeIn(g, door)
+  type Way = [string, (() => Promise<Wire | null>) | null, 0 | 1]
+  const near: Way[] = [['Wait for a friend', () => waitFor(g, door), 0], ['Look for a friend', () => lookFor(g, door), 1], ...(door.byHand ? [['Type an address', () => typeIn(g, door), 1] as Way] : [])]
+  const { far } = door, pick = async (ways: Way[]) => { const list: Way[] = [...ways, ['Cancel', null, 0]]; return list[await ui.choose(list.map((w) => w[0]), { y: 2 })] ?? list[list.length - 1] }
+  let ways = near
+  if (far) {
+    const how = await ui.choose(['On this network', 'Over the internet', 'Cancel'], { y: 2 })
+    if (how < 0 || how === 2) return
+    if (how === 1) ways = [['Invite a friend', () => invite(g, far), 0], ['I have an invitation', () => accept(g, far), 1]]
+  }
+  const [, go, seat] = await pick(ways), wire = go && (await go())
   if (!wire) return
-  try { await together(g, wire, at === 0 ? 0 : 1) } finally { wire.close() }
+  try { await together(g, wire, seat) } finally { wire.close() }
 }
 
 /** Shows what's going on until `done`; false when the player backs out. */
@@ -66,6 +71,46 @@ async function lookFor(g: Game, door: Door): Promise<Wire | null> {
 async function typeIn(g: Game, door: Door): Promise<Wire | null> {
   const at = (await g.ui.typeName("Your friend's address?", '', 21)).trim()
   return at ? reach(g, door, at) : null
+}
+
+const NO_WAY = "The two computers couldn't reach each other. Some networks don't allow it. Try another network, or play on the same one."
+/** Hands over a code, through the clipboard. */
+async function give(g: Game, far: Far, code: string, text: string) {
+  if (await far.copy(code)) await g.ui.say(text)
+  else await g.ui.say("The code couldn't be copied. Try again.")
+}
+async function making(g: Game, job: Promise<Invite | null>): Promise<Invite | null | undefined> {
+  let got: Invite | null | undefined, done = false
+  job.then((x) => { got = x; done = true }, () => { got = null; done = true })
+  if (await until(g, () => 'One moment…', () => done)) return got
+  void job.then((x) => x?.stop(), () => {})
+  return undefined
+}
+async function invite(g: Game, far: Far): Promise<Wire | null> {
+  const v = await making(g, far.invite())
+  if (!v) { if (v === null) await g.ui.say(NO_WAY); return null }
+  await give(g, far, v.code, 'Your invitation has been copied. Paste it into a message to your friend. It contains your internet address, so only send it to someone you know.')
+  for (;;) {
+    const k = await g.ui.choose(["I've copied their reply", 'Copy the invitation again', 'Cancel'], { y: 2 })
+    if (k === 1) { await give(g, far, v.code, 'Copied again.'); continue }
+    if (k !== 0) { v.stop(); return null }
+    if (await v.reply(await far.paste())) return through(g, v, 'Connecting…')
+    await g.ui.say("That isn't a reply. Copy the whole message your friend sent back, then try again.")
+  }
+}
+async function accept(g: Game, far: Far): Promise<Wire | null> {
+  await g.ui.say('Copy the invitation your friend sent you, then continue.')
+  const code = await far.paste(), v = await making(g, far.answer(code))
+  if (!v) { if (v === null) await g.ui.say("That isn't an invitation. Copy the whole message your friend sent, then try again."); return null }
+  await give(g, far, v.code, 'Your reply has been copied. Send it back to your friend, and wait here. It contains your internet address too.')
+  return through(g, v, 'Waiting for your friend to use your reply…')
+}
+async function through(g: Game, v: Invite, text: string): Promise<Wire | null> {
+  const ok = await until(g, () => text, () => !!v.wire || !!v.problem)
+  if (ok && v.wire) return v.wire
+  if (v.problem) await g.ui.say(NO_WAY)
+  if (v.wire) v.wire.close(); else v.stop()
+  return null
 }
 
 /** One side of the conversation. Each question is answered in the order it was asked. */

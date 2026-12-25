@@ -1,5 +1,5 @@
 /** Main process of a finished game. */
-import { app, BrowserWindow, ipcMain, Menu } from 'electron'
+import { app, BrowserWindow, clipboard, ipcMain, Menu } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -13,6 +13,8 @@ const home = process.env.GAME_SAVE_DIR || join(app.getPath('appData'), 'Game Stu
 app.setPath('userData', home)
 registerScheme()
 offline()
+// Lets a friend's code say where this computer is, which is what it's for.
+app.commandLine.appendSwitch('disable-features', 'WebRtcHideLocalIpsWithMdns')
 Menu.setApplicationMenu(process.platform === 'darwin' ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'windowMenu' }]) : null)
 
 const save = join(home, 'save.json')
@@ -42,6 +44,8 @@ else void app.whenReady().then(() => {
   ipcMain.handle('link-find', (_e, game: string) => line.find(String(game)))
   ipcMain.handle('link-join', (_e, game: string, at: string) => line.join(String(game), String(at)))
   ipcMain.on('link-send', (_e, text: string) => line.send(String(text)))
+  ipcMain.handle('copy', (_e, text: string) => { clipboard.writeText(String(text).slice(0, 20000)); return true })
+  ipcMain.handle('paste', async () => String(await clipboard.readText()).slice(0, 20000))
   ipcMain.on('link-close', () => line.close())
   win.on('closed', () => line.close())
   void win.loadURL('app://local/play.html')

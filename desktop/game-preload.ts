@@ -11,5 +11,7 @@ contextBridge.exposeInMainWorld('gameShell', {
     close: () => ipcRenderer.send('link-close'),
     on: (f: (what: string, text: string) => void) => { ipcRenderer.on('link', (_e, what: string, text: string) => f(what, text)) },
   },
+  copy: (text: string) => ipcRenderer.invoke('copy', text),
+  paste: () => ipcRenderer.invoke('paste'),
   fullscreen: () => ipcRenderer.send('fullscreen'),
 })

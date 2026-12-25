@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Line } from '../desktop/link'
-import { readMon, tabs } from '../src/engine/link'
+import { internet, readMon, tabs, unpack, type Far, type Invite, type Wire } from '../src/engine/link'
 import { Player } from './studio-player'
 import { GameDex } from '../src/engine/battle/dex'
 import { createMon, type Mon } from '../src/engine/battle/mon'
@@ -107,6 +107,37 @@ describe('two copies of the game', () => {
     expect(b.said.join()).toContain('Ann left.')
     a.stop(); b.stop()
   }, 60000)
+  it('meet over the internet by swapping codes', async () => {
+    const pipe = (from: unknown[], to: unknown[]): Wire => ({ take: () => from.shift() ?? null, send: (m) => { to.push(copy(m)) }, open: true, close: () => {} })
+    const l: unknown[] = [], r: unknown[] = []
+    let clip = ''
+    const inv = (code: string, x: Partial<Invite> = {}): Invite => ({ code, wire: null, reply: async () => false, stop: () => {}, ...x })
+    const guest = inv('REPLY'), host = inv('INVITE')
+    host.reply = async (c) => { if (c !== 'REPLY') return false; host.wire = pipe(l, r); guest.wire = pipe(r, l); return true }
+    const far: Far = { copy: async (t) => { clip = t; return true }, paste: async () => clip, invite: async () => host, answer: async (c) => (c === 'INVITE' ? guest : null) }
+    const a = await start('Ann', one), b = await start('Bo', two)
+    ;(a.game as any).o.door.far = (b.game as any).o.door.far = far
+    const early = await b.script([{ t: 'friends' }]); await b.run(20)
+    // Pasting before there's anything to paste is explained, and can be tried again.
+    await pick(b, 1); await b.run(10); await pick(b, 1)
+    await both(b, b, () => early.done, true)
+    expect(last(b)).toMatch(/isn't an invitation/)
+    await a.script([{ t: 'friends' }]); await a.run(20)
+    await b.script([{ t: 'friends' }]); await b.run(20)
+    await pick(a, 1); await a.run(10); await pick(a, 0)
+    await both(a, a, () => /has been copied/.test(last(a)))
+    expect(clip).toBe('INVITE')
+    for (let i = 0; i < 9 && a.said.length < 3; i++) await a.press('KeyZ', 5)
+    await pick(b, 1); await b.run(10); await pick(b, 1)
+    await both(a, b, () => /What would you like to do/.test(last(a)) && /What would you like to do/.test(last(b)), true)
+    expect(a.said.join()).toContain("You're playing with Bo!")
+    a.stop(); b.stop()
+  }, 60000)
+  it('codes are found in whatever surrounds them, and nothing else is taken for one', () => {
+    expect([unpack('i', 'hello'), unpack('r', `game-i-${'a'.repeat(60)}`), unpack('i', `game-i-${'a'.repeat(60)}`)]).toEqual([null, null, null])
+    // Where the page can't make such calls, the choice isn't offered.
+    expect(internet({ copy: async () => true, paste: async () => '' })).toBeUndefined()
+  })
   it('battle to the end, and everyone is as before', async () => {
     const a = await start('Ann', one), b = await start('Bo', two)
     a.game.battleSpeed = b.game.battleSpeed = 20
