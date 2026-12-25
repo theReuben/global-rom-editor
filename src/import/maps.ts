@@ -65,11 +65,15 @@ const u16 = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset, 
 /** Everything spoken and scripted, by label. */
 class Scripts {
   private at = new Map<string, [string[], number]>()
+  private equals = new Map<string, number>()
+  /** A number the script gives a name itself. */
+  equ(name: string): number | undefined { return this.equals.get(name) ?? this.shared?.equ(name) }
   constructor(readonly t: MapTools, readonly flags: Set<string>, readonly shared?: Scripts) {}
   find(label: string): [string[], number] | undefined { return this.at.get(label) ?? this.shared?.find(label) }
   lines(label: string): string { const a = this.find(label); return a ? a[0].slice(a[1], a[1] + 12).join('\n') : '' }
   add(text: string) {
     const lines = text.split('\n').map((l) => l.replace(/^\s+/, '').replace(/\s+@.*$/, '').trimEnd())
+    lines.forEach((l) => { const m = /^\.(?:equ|set)\s+(\w+),\s*(\d+)$/.exec(l); if (m && !this.equals.has(m[1])) this.equals.set(m[1], Number(m[2])) })
     lines.forEach((l, i) => { const m = /^(\w+)::?$/.exec(l); if (m && !this.at.has(m[1])) this.at.set(m[1], [lines, i + 1]) })
   }
   /** The first words here that fit. */
@@ -408,7 +412,7 @@ function baseDoor(n: number, to: { map: string; x: number; y: number; dir: Dir }
 export type Raw = { j: any; name: string; id: string; p: Pair; grid: Uint16Array; w: number; h: number; forms: { key: string; id: string; name: string; grid: Uint16Array }[] }
 /** Reads the story of each map with the same eyes as the maps themselves; see story.ts for the scripts. */
 /** Where a story's scripts are read from: source files, or a ROM. */
-export interface Lines { find(label: string): [string[], number] | undefined; text(label: string, sign?: boolean, fill?: (slot: string) => string): string; has(line: string): boolean; said(what: RegExp): string }
+export interface Lines { equ?(name: string): number | undefined; find(label: string): [string[], number] | undefined; text(label: string, sign?: boolean, fill?: (slot: string) => string): string; has(line: string): boolean; said(what: RegExp): string }
 /** What a ROM knows by itself that source files would say in words. */
 export interface Given {
   values: Map<string, number>
@@ -443,7 +447,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   /* Constants */
   const cpp = new Cpp(), values = new Map<string, number>()
   cpp.macros = new Map(t.cpp.macros)
-  for (const f of ['global', 'flags', 'vars', 'event_objects', 'metatile_labels', 'battle', 'party_menu', 'pokemon', 'field_weather', 'trainers', 'script_menu', 'event_object_movement', 'daycare', 'battle_frontier', 'field_specials', 'seagallop']) enumValues(cpp, cpp.run(await read(`include/constants/${f}.h`)), values)
+  for (const f of ['global', 'flags', 'vars', 'event_objects', 'metatile_labels', 'battle', 'party_menu', 'pokemon', 'field_weather', 'weather', 'trainers', 'script_menu', 'event_object_movement', 'daycare', 'battle_frontier', 'field_specials', 'seagallop']) enumValues(cpp, cpp.run(await read(`include/constants/${f}.h`)), values)
   for (const [k, v] of [['TRUE', 1], ['FALSE', 0], ['YES', 1], ['NO', 0], ['MALE', 0], ['FEMALE', 1]] as const) if (!values.has(k)) values.set(k, v)
   for (const [k, v] of given?.values ?? []) values.set(k, v)
   const number = (x: string): number | null => (/^-?(\d+|0x[0-9a-f]+)$/i.test(x) ? Number(x) : values.has(x) ? values.get(x)! : cpp.macros.has(x) ? cpp.number([x]) : null)
@@ -467,7 +471,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   }))
   const boy = given?.boy ?? t.character('OBJ_EVENT_GFX_BRENDAN_NORMAL'), girl = given?.girl ?? t.character('OBJ_EVENT_GFX_MAY_NORMAL')
   const ways: { map: string; x: number; y: number; dir: Dir }[] = [], badges = new Map<string, Badge>(), left = new Map<string, number>()
-  const temp = (name: string) => { const n = number(name); return n !== null && (/^FLAG/.test(name) ? n < 0x20 : n >= 0x4000 && n < 0x4010) }
+  const temp = (name: string) => { const n = number(name); return n !== null && (/^FLAG/.test(name) ? n > 0 && n < 0x20 : n >= 0x4000 && n < 0x4010) }
   const lost = new Map<string, string>(), bases = clean(await read('src/secret_base.c')), baseIds = new Map<string, number>()
 
   // Scenes that cross map edges, such as a boat trip, name people on the maps they pass through.
@@ -482,13 +486,23 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   const tunnel = /\bu8 TryUpdate\w+State\(void\)\s*\{([\s\S]*?)\n\}/.exec(fields)?.[1] ?? ''
   const clearing = { map: /MAP_NUM\(MAP_(\w+)\)/.exec(tunnel)?.[1] ?? '-', steps: new Map([...tunnel.matchAll(/FlagGet\((\w+)\)\)\s*\{\s*VarSet\((\w+),\s*(\d+)\)/g)].map((m) => [m[1], [m[2], Number(m[3])] as [string, number]])) }
 
+  // Things a story only ever tells apart, such as which Pokémon was picked, get numbers of their own.
+  const picked = new Map<string, number>()
   const place = (r: Raw, s: Lines): StoryPlace => {
+    const known = (x: string): number | null => {
+      const n = number(x) ?? s.equ?.(x)
+      if (n !== null && n !== undefined) return n
+      if (/^LOCALID_/.test(x)) { const k = (r.j.object_events ?? []).findIndex((o: any) => o.local_id === x); return k < 0 ? null : k + 1 }
+      if (!/^(SPECIES|ITEM|MOVE)_[A-Z]/.test(x)) return null
+      if (!picked.has(x)) picked.set(x, /_NONE$/.test(x) ? 0 : 5000 + picked.size)
+      return picked.get(x)!
+    }
     const kanto = /_Frlg$/.test(r.name)
     const at = (id: string): number => { const n = number(id), l = r.j.object_events ?? []; const k = l.findIndex((o: any) => o.local_id === id); return k >= 0 ? k : n && n <= l.length ? n - 1 : -1 }
     const events = story.events, seen = new Map<string, string>()
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
-      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item, move: t.move,
+      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number: known, species: t.species, item: t.item, move: t.move,
       trade: (c) => trades.get(c) ?? null,
       get ferry() { return ferry.map(([m, x, y]) => ({ name: (given ? String(raw.get(m)?.j.title ?? '') : m.replace(/^MAP_/, '').split('_').map((w) => w[0] + w.slice(1).toLowerCase()).join(' ')).replace(/ (Harbor|\d+)$/, ''), to: here.warp(m, x, y) })) },
       bins: (one, two) => {

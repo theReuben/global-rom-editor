@@ -76,6 +76,8 @@ export interface BattleSetup {
   weather?: string
   /** Safari rules: nobody fights, and only these balls count. */
   safari?: { balls: number }
+  /** Somebody else is playing, to show how it's done: one move, then a ball that always holds. */
+  demo?: { name: string; ball: string }
   /** Slips away after the first turn. */
   shy?: boolean
   /** Another person: both sides work out the same battle and swap choices. `seat` is who set it up (0) or joined (1). */
@@ -496,7 +498,7 @@ export class BattleSession {
       { catchRate: this.p.species[foe.species].catchRate, bonus: item.effect.bonus, hp: foe.hp, maxHp: monStats(this.p, foe).hp, status: foe.status, mechanics: this.p.rules.mechanics },
       this.random,
     )
-    this.landed(foe, slot, id, shakes)
+    this.landed(foe, slot, id, this.setup.demo ? 4 : shakes)
   }
   /** Whether a thrown ball holds. */
   private landed(foe: Mon, slot: number, item: string, shakes: number): boolean {

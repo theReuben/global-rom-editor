@@ -1,11 +1,11 @@
 /** Plays story events: one step of a script after another. */
 import { call, television } from './phone'
-import { healMon, monName, type Mon } from './battle/mon'
+import { healMon, idOf, monName, type Mon } from './battle/mon'
 import { blend, contest, roulette, slots } from './attractions'
 import { HATCH } from './nursery'
 import { RUN, WALK, type Game } from './game'
 import { MAP_MUSIC, type Block, type Dir, type MoveStep } from './project'
-import { addItem, holds, obtain } from './state'
+import { addItem, front, holds, obtain } from './state'
 import type { Entity } from './world'
 
 export class Events {
@@ -129,7 +129,22 @@ export class Events {
         return
       }
       case 'word': s.texts[b.id] = g.fill(b.text); return
-      case 'giveItem': return g.gain(b.item, b.qty)
+      case 'giveItem': return g.gain(b.any?.length ? b.any[Math.floor(g.random() * b.any.length)] : b.item, b.qty)
+      case 'befriend': { const m = front(s); if (m) m.friendship = Math.max(0, Math.min(255, m.friendship + b.amount)); return }
+      case 'clock':
+        if (b.go) { s.clock = { from: s.seconds, bumps: 0 }; return }
+        if (b.id) s.vars[b.id] = s.clock ? Math.floor(s.seconds - s.clock.from) : 0
+        if (b.bumps) s.vars[b.bumps] = s.clock?.bumps ?? 0
+        s.clock = undefined
+        return
+      case 'lottery': {
+        const drawn = String(Math.floor(g.random() * 100000)).padStart(5, '0')
+        let best = 0
+        for (const m of [...s.party, ...s.box]) if (m.egg === undefined) { const n = idOf(m); let k = 0; while (k < 5 && n[4 - k] === drawn[4 - k]) k++; best = Math.max(best, k) }
+        if (b.ticket) s.texts[b.ticket] = drawn
+        if (b.id) s.vars[b.id] = best
+        return
+      }
       case 'takeItem': return addItem(s, b.item, -b.qty)
       case 'money': s.money = Math.max(0, s.money + b.amount); return
       case 'badge': {
@@ -191,7 +206,7 @@ export class Events {
       case 'blend': return blend(g)
       case 'decorate': return g.decorate()
       case 'trainerBattle': return g.trainerBattle(b.trainer, b)
-      case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined })
+      case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined, demo: b.demo && p.species[b.demo.species] ? b.demo : undefined })
       case 'safari': s.safari = b.balls > 0 ? { balls: b.balls, steps: b.steps, then: b.then } : undefined; return
       case 'roam':
         s.roaming = (s.roaming ?? []).filter((r) => r.mon.species !== b.species)
@@ -211,7 +226,7 @@ export class Events {
       case 'storage': return ui.storage()
       case 'nursery': return g.nursery()
       case 'every': {
-        const key = `${self?.obj ? world.key(self.obj) : this.source}#${b.key}`, last = s.timers?.[key] ?? 0, now = Date.now()
+        const key = b.key.startsWith('~') ? b.key : `${self?.obj ? world.key(self.obj) : this.source}#${b.key}`, last = s.timers?.[key] ?? 0, now = Date.now()
         // A clock that was set back shouldn't make anyone wait for years.
         if (last && now >= last && now - last < b.hours * 3600_000) return this.exec(b.else, self)
         ;(s.timers ??= {})[key] = now

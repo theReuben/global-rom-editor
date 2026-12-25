@@ -116,7 +116,7 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last' | 'type' | 'able' | 'hour' | 'friendship' | 'trained' | 'flair' | 'riding'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
@@ -124,13 +124,17 @@ export interface Condition {
    * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character,
    * 'facing' which way the player looks, 'team' how many Pokémon are in the party,
    * 'form' which of its other looks this place has, 'coins' an amount, 'knows' a move someone in the party has,
-   * 'first' and 'last' who leads the party and who comes at the end.
+   * 'first' and 'last' who leads the party and who comes at the end, 'type' whether anyone in the party has it,
+   * 'able' how many can still battle, 'hour' the hour of the day; and of the Pokémon in front: 'friendship' (0 to 255),
+   * 'trained' its training so far (0 to 510) and 'flair' its polish for one kind of contest. 'riding' is on a bike.
    */
   kind: ConditionKind
   /** What it tests: a switch, item, trainer… */
   id: string
   op?: '>=' | '<=' | '='
   value?: number | boolean
+  /** Compared with this number of the story instead of `value`. */
+  than?: string
   /** These must be true as well. */
   and?: Condition[]
 }
@@ -318,13 +322,19 @@ export type Block =
   /** 'random' picks from 0 up to one below the value. */
   /** `from` takes the amount from another number. */
   | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number; from?: string }
-  | { t: 'giveItem'; item: string; qty: number }
+  | { t: 'giveItem'; item: string; qty: number; /** One of these instead, by chance. */ any?: string[] }
+  /** Makes the Pokémon in front like the player more, or less. */
+  | { t: 'befriend'; amount: number }
+  /** A race against time: starts counting, or stops and writes down the seconds and how often a bike hit something. */
+  | { t: 'clock'; go: boolean; id: string; bumps?: string }
+  /** Draws a five-digit number and writes down how many of its last digits match one of the player's Pokémon. */
+  | { t: 'lottery'; ticket: string; id: string }
   | { t: 'takeItem'; item: string; qty: number }
   | { t: 'money'; amount: number }
   | { t: 'givePokemon'; species: string; level: number; nickname?: string; item?: string; shiny?: boolean; /** Still in its egg. */ egg?: boolean }
   /** `canLose`: the story goes on after a defeat. */
   | { t: 'trainerBattle'; trainer: string; canLose?: boolean; /** Another opponent at the same time. */ second?: string; /** A trainer who fights at your side. */ partner?: string }
-  | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean; /** Another one alongside it. */ second?: string }
+  | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean; /** Another one alongside it. */ second?: string; /** The player only watches someone catch it. */ demo?: { name: string; species: string; level: number } }
   /** Lends special balls and swaps battles for bait and rocks until balls or steps run out; then does `then`. No balls ends a visit early. */
   | { t: 'safari'; balls: number; steps: number; then: Block[] }
   /** A Pokémon that wanders the map, keeping its wounds, until it's caught or beaten. */
@@ -345,7 +355,7 @@ export type Block =
   /** Looks after Pokémon, and hands over eggs. */
   | { t: 'nursery' }
   /** Does `then`, and not again in this place until the hours have passed. */
-  | { t: 'every'; hours: number; key: string; then: Block[]; else: Block[] }
+  | { t: 'every'; hours: number; /** Starting with ~, it's one clock for the whole game. */ key: string; then: Block[]; else: Block[] }
   | { t: 'warp'; map: string; x: number; y: number; dir: Dir }
   /** `meanwhile`: the next step doesn't wait. `through`: nothing gets in the way. */
   | { t: 'move'; who: string; steps: MoveStep[]; meanwhile?: boolean; through?: boolean }
@@ -1058,8 +1068,9 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
   }
   const lacks = (b: Block): string | false => {
     switch (b.t) {
-      case 'giveItem': case 'takeItem': return !p.items[b.item] && 'an item'
-      case 'wildBattle': return (!p.species[b.species] || (!!b.second && !p.species[b.second])) && 'a Pokémon'
+      case 'giveItem': return (b.any?.length ? b.any.some((x) => !p.items[x]) : !p.items[b.item]) && 'an item'
+      case 'takeItem': return !p.items[b.item] && 'an item'
+      case 'wildBattle': return (!p.species[b.species] || (!!b.second && !p.species[b.second]) || (!!b.demo && !p.species[b.demo.species])) && 'a Pokémon'
       case 'givePokemon': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
       case 'cry': return !p.species[b.species] && 'a Pokémon'
       case 'beat': return !p.trainers[b.trainer] && 'a trainer'

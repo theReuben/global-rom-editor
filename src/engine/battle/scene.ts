@@ -87,6 +87,7 @@ export class BattleScene {
         const money = against.reduce((n, t) => n + t.money, 0)
         if (money > 0) { g.s.money += money; await this.say(`You got $${money} for winning!`) }
       }
+      if (setup.demo) { if (result === 'caught') { const tune = musicFor(g.p, 'caught'); if (tune) g.sound.music(tune); await g.wait(60) } return result }
       if (result === 'caught') {
         const tune = musicFor(g.p, 'caught')
         if (tune) g.sound.music(tune)
@@ -146,6 +147,7 @@ export class BattleScene {
   private async decide(): Promise<Action[]> {
     if (this.session.setup.rule === 'instinct') return this.instinct()
     if (this.session.setup.safari) return [await this.stalk()]
+    if (this.session.setup.demo) return [await this.demonstrate()]
     const s = this.session, picks = s.picks, out: Action[] = []
     while (out.length < picks.length) {
       const a = await this.menu(picks[out.length], out)
@@ -157,6 +159,16 @@ export class BattleScene {
       }
     }
     return out
+  }
+  private shown = 0
+  private async demonstrate(): Promise<Action> {
+    const { session: s, g } = this, { name, ball } = s.setup.demo!, me = s.active('you'), foe = s.active('foe')
+    this.text = `What will\n${name} do?`
+    await g.wait(50)
+    // Weaken it first, unless that could knock it out.
+    const slot = s.moves(0).findIndex((m) => !m.disabled && m.pp !== 0 && m.category !== 'Status')
+    if (!this.shown++ && slot >= 0 && me.level <= foe.level + 3) return { kind: 'move', slot }
+    return { kind: 'ball', item: ball }
   }
   private async stalk(): Promise<Action> {
     const { balls } = this.session.setup.safari!
@@ -425,7 +437,7 @@ export class BattleScene {
   private async throwBall(slot: number, item: string, shakes: number, caught: boolean) {
     const g = this.g, f = this.foe[slot]
     const [x0, y0] = this.spot('you'), [x1, foot] = this.spot('foe', slot), y1 = foot - 30
-    this.text = `You threw a ${g.p.items[item]?.name ?? 'Safari Ball'}!`
+    this.text = `${this.session.setup.demo?.name ?? 'You'} threw a ${g.p.items[item]?.name ?? 'Safari Ball'}!`
     g.sound.play('throw')
     this.ball = { x: x0, y: y0, r: 0, item }
     await this.tween(30, (k) => Object.assign(this.ball!, { x: x0 + (x1 - x0) * k, y: y0 - 20 + (y1 - y0 + 20) * k - Math.sin(k * Math.PI) * 46, r: k * 9 }))

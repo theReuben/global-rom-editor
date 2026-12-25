@@ -33,6 +33,13 @@ export interface Mon {
   met?: { map: string; level: number }
 }
 
+/** Its own five digits, the same for life. */
+export function idOf(m: Mon): string {
+  let n = 7
+  for (const c of m.uid) n = (Math.imul(n, 31) + c.charCodeAt(0)) >>> 0
+  return String(n % 100000).padStart(5, '0')
+}
+
 const stats = (f: () => number) => Object.fromEntries(STATS.map((s) => [s, f()])) as Stats
 export const zeroStats = () => stats(() => 0)
 

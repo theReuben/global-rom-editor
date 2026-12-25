@@ -155,7 +155,7 @@ export class Game {
   }
   fill(t: string) {
     const { s } = this
-    return t.replace(/\{player\}/gi, s.name).replace(/\{money\}/gi, String(s.money)).replace(/\{lead\}/gi, () => (s.party[0] ? monName(this.p, s.party[0]) : 'your partner'))
+    return t.replace(/\{player\}/gi, s.name).replace(/\{seen\}/gi, () => String(Object.keys(s.seen).length)).replace(/\{caught\}/gi, () => String(Object.keys(s.owned).length)).replace(/\{time\}/gi, () => { const h = dayTime(s); return `${String(Math.floor(h)).padStart(2, '0')}:${String(Math.floor((h % 1) * 60)).padStart(2, '0')}` }).replace(/\{money\}/gi, String(s.money)).replace(/\{lead\}/gi, () => (s.party[0] ? monName(this.p, s.party[0]) : 'your partner'))
       .replace(/\{var:([^}]+)\}/g, (_, id) => String(s.vars[id] ?? 0)).replace(/\{text:([^}]+)\}/g, (_, id) => s.texts[id] || this.p.texts?.[id] || '…')
   }
 
@@ -377,6 +377,7 @@ export class Game {
     if (carried && (r.kind === 'blocked' || r.kind === 'push')) { world.spinning = null; this.walked = false; return }
     if (r.kind === 'blocked') {
       this.sound.play('bump')
+      if (this.s.clock && this.s.riding) this.s.clock.bumps++
       me.foot = me.foot ? 0 : 1
       await this.wait(14)
       return
@@ -945,12 +946,27 @@ export class Game {
     if (o.shiny) m.shiny = true
     return m
   }
-  async wild(species: string, level: number, o: { shiny?: boolean; canLose?: boolean; second?: { species: string; level: number } } = {}): Promise<Result> {
+  async wild(species: string, level: number, o: { shiny?: boolean; canLose?: boolean; second?: { species: string; level: number }; demo?: { name: string; species: string; level: number } } = {}): Promise<Result> {
+    if (o.demo) return this.demo(species, level, o.demo)
     if (!this.s.party.some((m) => m.hp > 0)) return 'run'
     const foes = [this.make(species, level, o)]
     // One Pokémon can't face two, so the other keeps its distance.
     if (o.second && this.s.party.filter((m) => m.hp > 0).length > 1) foes.push(this.make(o.second.species, o.second.level))
     return this.fight(foes, null, musicFor(this.p, 'wild'), o.canLose, { double: foes.length > 1 })
+  }
+  /** Someone shows how catching works; nothing of the player's is touched. */
+  private async demo(species: string, level: number, by: { name: string; species: string; level: number }): Promise<Result> {
+    const ball = Object.values(this.p.items).find((i) => i.effect.kind === 'ball')
+    if (!ball) return 'run'
+    this.sound.music(musicFor(this.p, 'wild'))
+    await this.intro()
+    void this.fadeTo(0, 12, '16,16,24').catch(() => {})
+    const r = await new BattleScene(this).run({ party: [this.make(by.species, by.level)], foes: [this.make(species, level)], random: this.random, noExp: true, demo: { name: this.fill(by.name), ball: ball.id } })
+    await this.fadeTo(1, 12)
+    this.sound.music(this.world.map.music)
+    this.s.last = r
+    void this.fadeTo(0).catch(() => {})
+    return r
   }
   /** Something out of the grass: usually a local, sometimes a wanderer passing through. */
   private async meet(w: { species: string; level: number }, two?: { species: string; level: number } | null) {
