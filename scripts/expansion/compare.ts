@@ -80,6 +80,7 @@ export function faults({ pack, files }: Loaded): string[] {
   }
   const tunes = [...Object.values(pack.maps ?? {}), ...Object.values(pack.trainers)].filter((x) => x.music && !x.music.startsWith('chip:') && !pack.audio?.[x.music])
   for (const x of tunes) say('Music that isn’t there', x.name)
+  for (const s of Object.values(pack.species)) if (s.cry && !wavSamples(files.get(s.cry) ?? new Uint8Array(12)).some((v) => v)) say('Cries that are missing or silent', s.name)
   const battle = (w: number, h: number) => w === 64 && (h === 64 || h === 128)
   for (const s of Object.values(pack.species)) {
     const who = label(s)
@@ -122,7 +123,7 @@ export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: s
   const [a, b] = [onMaps(old.pack), onMaps(now.pack)]
   for (const k of Object.keys(a) as (keyof typeof a)[]) if (b[k] < a[k] * 0.98) hold.push(`Fewer ${k}: ${a[k]} before, ${b[k]} now`)
   const both = Object.keys(old.pack.species).filter((i) => now.pack.species[i])
-  const changed: string[] = [], jumps: string[] = [], lost: string[] = [], redrawn: string[] = []
+  const changed: string[] = [], jumps: string[] = [], lost: string[] = [], mute: string[] = [], redrawn: string[] = []
   for (const i of both) {
     const a = old.pack.species[i], b = now.pack.species[i], who = label(b)
     if (JSON.stringify([STATS.map((k) => a.stats[k]), a.types, a.abilities]) !== JSON.stringify([STATS.map((k) => b.stats[k]), b.types, b.abilities])) changed.push(who)
@@ -135,7 +136,9 @@ export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: s
       if (was && !Buffer.from(was).equals(is) && differs(was, is)) drawn = true
     }
     if (drawn) redrawn.push(who)
+    if (a.cry && !b.cry) mute.push(who)
   }
+  if (mute.length) hold.push(`${mute.length} cries removed: ${list(mute)}`)
   if (lost.length) hold.push(`${lost.length} pictures removed: ${list(lost)}`)
   if (jumps.length) hold.push(`Base stats that moved by more than ${LIMITS.statJump}: ${list(jumps)}`)
   const most = (share: number, least: number) => Math.max(least, both.length * share)

@@ -1,6 +1,6 @@
 /** Sound: imported files, plus built-in effects and original chip tunes. */
 import { SongPlayer, wavSamples, type Song } from './song'
-import type { Assets, Project } from './project'
+import type { Assets, Project, Species } from './project'
 
 /** Notes are `C4`, `-` holds, `.` rests; each is one eighth note. */
 interface Tune { bpm: number; lead: string; bass: string; drums?: string }
@@ -179,6 +179,28 @@ export class Sound {
       return
     }
     for (const [wave, from, to, len, vol, delay = 0] of beeps) this.beep(this.soundOut, wave, from, to, ctx.currentTime + delay, len, vol)
+  }
+
+  /** `rate` slows it down, which is how fainting sounds. */
+  cry(s: Species, rate = 1) {
+    const ctx = this.ctx
+    if (!ctx) return
+    if (s.cry) {
+      void this.load(s.cry).then((b) => { if (b && this.ctx) { const n = ctx.createBufferSource(), g = ctx.createGain(); g.gain.value = 0.9; n.buffer = b; n.playbackRate.value = rate; n.connect(g).connect(this.soundOut); n.start() } })
+      return
+    }
+    // Made up, but always the same for the same Pokémon: small ones are high and quick.
+    let h = 7
+    for (const c of s.id) h = (h * 31 + c.charCodeAt(0)) >>> 0
+    const pick = (n: number) => { h = (h * 1103515245 + 12345) >>> 0; return (h >>> 16) % n }
+    const base = Math.max(110, 760 / (1 + Math.log10(1 + s.weight))) * rate, parts = 2 + pick(3)
+    let at = ctx.currentTime
+    for (let i = 0; i < parts; i++) {
+      const len = (0.08 + pick(12) / 100) / rate, from = base * (0.7 + pick(80) / 100), to = from * (0.6 + pick(90) / 100)
+      this.beep(this.soundOut, pick(3) ? 'square' : 'sawtooth', from, to, at, len, 0.2)
+      this.beep(this.soundOut, 'square', from * 1.02, to * 1.01, at, len, 0.12)
+      at += len * 0.85
+    }
   }
 
   private beep(out: AudioNode, wave: Wave, from: number, to: number, at: number, len: number, vol: number) {

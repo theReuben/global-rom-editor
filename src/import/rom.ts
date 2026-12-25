@@ -13,6 +13,7 @@ import { GEN3_EVO_CONDITIONS } from '../core/games/gen3-evo-conditions'
 import { Rom } from '../core/rom'
 import { readPalette, decodeTile4bpp } from '../core/tiles'
 import { cell, emptyMap, wildLists, walkBlocks, type CharacterSprite, type CustomMove, type Dir, type Edge, type Encounter, type Evolution, type EvolutionNeed as EvoNeed, type GameMap, type Growth, type Item, type ItemEffect, type MapObject, type Species, type Trainer } from '../engine/project'
+import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
@@ -155,6 +156,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
   if (!wide && !icons) note('Not found in this ROM', 'party icons')
   const abilities = new Map((g.speciesFields.find((f) => f.key === 'ability1')?.options ?? []).map((o) => [o.value, o.value ? Dex.abilities.get(o.label.replace(/^#?\d+[ :]+/, '')) : null]))
   const ability = (n: number) => { const a = abilities.get(n); if (n && !a?.exists) note('Abilities the battle engine doesn’t know', g.speciesFields.find((f) => f.key === 'ability1')?.options?.find((o) => o.value === n)?.label ?? String(n)); return a?.exists ? a.id : '' }
+  const cryOf = romCries(bytes, files, g.species.length, known18 ? known18.species : null, note)
   for (const [i, e] of g.species.entries()) {
     if (i % 25 === 0) await say('Reading Pokémon', 0.36 + (i / g.species.length) * 0.24)
     const r = g.readSpecies(e.id) as Record<string, any>
@@ -178,6 +180,8 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     if (machines.size && Array.isArray(r.tmhm)) { const list = [...machines.values()]; s.teach = [...new Set((r.tmhm as boolean[]).flatMap((on, k) => (on && list[k] ? [list[k]] : [])))] }
     const learn = own?.teach(e.id)
     if (learn && machines.size) { const can = new Set(learn.map((n) => moveIds.get(n))); s.teach = [...new Set(machines.values())].filter((m) => can.has(m)) }
+    const cry = cryOf(e.id)
+    if (cry) s.cry = cry
     species[id] = s
     monIds.set(e.id, id)
     kept.push({ id: e.id, s })

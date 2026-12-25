@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Sound } from '../../engine/audio'
 import { builtinMoves } from '../../engine/battle/dex'
 import { freshId, FIELD_MOVES, STATS, TYPES, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
@@ -66,6 +67,26 @@ export function ImageSlot({ label, path, target, size = 96, onSet }: { label: st
   return <div className={`imageslot ${over ? 'over' : ''}`} {...props}><div className="frame" style={{ width: size + 12, height: size + 12 }}>{path && studio().assets.has(path) ? <Pic path={path} size={size} alt={label} /> : <Icon name="image" size={26} />}</div><FileButton small look="quiet" label={label} accept="image/*" onFiles={take} aria-label={`Choose ${label}`} /></div>
 }
 
+/** Hear a Pokémon's cry, or give it one of your own. */
+function CrySlot({ s, onSet }: { s: Species; onSet: (path: string) => void }) {
+  const sound = useRef<Sound | null>(null)
+  useEffect(() => () => sound.current?.dispose(), [])
+  const take = (f: { name: string; bytes: Uint8Array }[]) => {
+    if (!/\.(wav|mp3|ogg|m4a|flac)$/i.test(f[0].name)) return toast('Please choose a sound, such as a WAV or MP3.', { tone: 'error' })
+    const end = f[0].name.replace(/^.*\./, '.').toLowerCase()
+    let n = 1
+    const name = () => `pokemon/${s.id}/cry${n > 1 ? `-${n}` : ''}${end}`
+    while (studio().assets.has(name())) n++
+    putAssets([[name(), f[0].bytes]])
+    onSet(name())
+  }
+  const { over, props } = useDrop(take)
+  const play = () => { sound.current?.dispose(); sound.current = new Sound(studio().project, studio().assets); sound.current.unlock(); sound.current.cry(s) }
+  return <Field label="Cry" hint={s.cry ? undefined : 'Made up by the studio. Choose or drop a sound to use your own.'}>{(id) => <div className={`row dropline ${over ? 'over' : ''}`} {...props}>
+    <Button id={id} icon="play" onClick={play}>Play</Button><FileButton look="quiet" label={s.cry ? 'Replace' : 'Choose a sound'} accept="audio/*" onFiles={take} />
+    {s.cry && <Button look="quiet" onClick={() => onSet('')}>Remove</Button>}</div>}</Field>
+}
+
 const typeOptions = TYPES.map((t) => ({ id: t as string, name: t as string }))
 const STAT_NAMES = { hp: 'HP', atk: 'Attack', def: 'Defence', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed' }
 
@@ -78,7 +99,8 @@ export function PokemonTab() {
         <div><TextField label="Name" required value={s.name} max={16} onChange={(v) => set('Rename', (d) => { d.name = v }, 'name')} />
           <div className="cols"><SelectField label="Type" value={s.types[0]} options={typeOptions} onChange={(v) => set('Change type', (d) => { d.types = d.types[1] && d.types[1] !== v ? [v, d.types[1]] : [v] })} />
             <SelectField label="Second type" value={s.types[1] ?? ''} options={[{ id: '', name: 'None' }, ...typeOptions.filter((t) => t.id !== s.types[0])]} onChange={(v) => set('Change type', (d) => { d.types = v ? [d.types[0], v] : [d.types[0]] })} /></div>
-          <div className="cols"><NumberField label="Number" value={s.num} min={1} max={9999} onChange={(v) => set('Change number', (d) => { d.num = Math.round(v) }, 'num')} /><TextField label="Category" value={s.category} placeholder="e.g. Seed" onChange={(v) => set('Change category', (d) => { d.category = v }, 'cat')} /></div></div></section>
+          <div className="cols"><NumberField label="Number" value={s.num} min={1} max={9999} onChange={(v) => set('Change number', (d) => { d.num = Math.round(v) }, 'num')} /><TextField label="Category" value={s.category} placeholder="e.g. Seed" onChange={(v) => set('Change category', (d) => { d.category = v }, 'cat')} /></div>
+          <CrySlot s={s} onSet={(v) => set('Change cry', (d) => { if (v) d.cry = v; else delete d.cry })} /></div></section>
       <section><h2>Stats <small>Total {STATS.reduce((n, k) => n + s.stats[k], 0)}</small></h2><div className="stats">{STATS.map((k) => <div key={k}><label htmlFor={`stat-${k}`}>{STAT_NAMES[k]}</label><input type="range" aria-label={`${STAT_NAMES[k]} slider`} min={1} max={255} value={s.stats[k]} style={{ '--v': `${(s.stats[k] / 255) * 100}%` } as React.CSSProperties} onChange={(e) => set('Change stats', (d) => { d.stats[k] = Number(e.target.value) }, k)} /><NumberInput id={`stat-${k}`} value={s.stats[k]} min={1} max={255} onChange={(v) => set('Change stats', (d) => { d.stats[k] = Math.round(v) }, k)} /></div>)}</div></section>
       <section><h2>Abilities</h2><div className="cols three">{(['Ability', 'Second ability', 'Hidden ability'] as const).map((l, i) => <Field key={l} label={l}>{(id) => <Picker id={id} label={l} value={s.abilities[i]} none="None" choices={abilityChoices} onChange={(v) => set('Change ability', (d) => { d.abilities[i] = v })} />}</Field>)}</div></section>
       <section><h2>Moves learned</h2><LearnTable s={s} set={set} /></section>

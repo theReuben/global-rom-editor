@@ -10,6 +10,7 @@ import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, S
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readMaps } from './maps'
+import { sourceCries } from './cries'
 import { sourceMusic } from './music'
 import { pngInfo, readPal, recolour } from './png'
 
@@ -18,7 +19,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(src\/(graphics|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(src\/(graphics|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -157,6 +158,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   for (const list of clean(await read('include/constants/tms_hms.h')).matchAll(/#define\s+FOREACH_([TH]M)\(F\)((?:\s*F\(\w+\))+)/g)) [...list[2].matchAll(/F\((\w+)\)/g)].forEach((m, i) => alias.set(`ITEM_${list[1]}${String(i + 1).padStart(2, '0')}`, `ITEM_${list[1]}_${m[1]}`))
   const same = (c: string) => alias.get(c) ?? c
   let done = 0
+  const cryOf = await sourceCries({ files, read, bytes, note })
   for (const [key, f] of rows) {
     if (++done % 40 === 0) { say('Reading Pokémon', 0.05 + (done / rows.size) * 0.75); await pause() }
     const id = toID(key.replace('SPECIES_', '')), n = (k: string) => (f.has(k) ? cpp.number(f.get(k)!) : 0)
@@ -193,6 +195,8 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
       const i = pngInfo(files.get(walk)!)!
       if (i.w >= i.h * 6) { s.sprites.overworld = walk; characters[`mon-${id}`] = { id: `mon-${id}`, name: form ? `${name} (${form})` : name, image: walk, frameW: i.h, frameH: i.h, layout: 'pairs6', group: 'Pokémon' } } else files.delete(walk)
     }
+    const cry = await cryOf(cpp.name(f.get('cryId')))
+    if (cry) s.cry = cry
     species[id] = s
   }
 

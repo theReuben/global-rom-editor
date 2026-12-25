@@ -114,3 +114,4 @@ a { color: var(--brand) }
 .notes { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px } .notes li { display: flex; align-items: center; gap: 8px; min-height: 34px } .notes input { flex: 1; max-width: 340px } .notes small { color: var(--dim) }
 .badges { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px } .badgecard { width: 150px; border: 1px solid var(--line); border-radius: var(--r); padding: 10px; background: var(--panel) }
 .page section > .btn, .blockbody > .btn, .cond > .btn { align-self: flex-start; justify-self: start } .insert { align-self: flex-start } .insert .picker { width: auto; border-color: transparent; background: none; color: var(--dim) }
+.dropline { border-radius: var(--r) } .dropline.over { outline: 2px dashed var(--brand); background: var(--tint) }

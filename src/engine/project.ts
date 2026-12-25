@@ -336,6 +336,8 @@ export interface Species {
   weight: number
   category: string
   dex: string
+  /** Sound file; without one, a cry is made up from its name and size. */
+  cry?: string
   learnset: { level: number; move: string }[]
   /** Moves items can teach it; left out, any. */
   teach?: string[]

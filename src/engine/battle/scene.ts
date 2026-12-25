@@ -242,6 +242,8 @@ export class BattleScene {
           await this.tween(14, (k) => { f.scale = k; f.white = 1 - k })
         }
         f.white = 0
+        g.cry(f.look || m.species)
+        await this.tween(16, () => {})
         if (m.shiny) { g.sound.play('item'); this.burst(x, y - 30, '#f8e060', 20); await this.tween(24, () => {}) }
         return
       }
@@ -282,6 +284,7 @@ export class BattleScene {
         await this.tween(18, (k) => { f.white = k })
         f.look = e.species
         g.sound.play('levelup')
+        g.cry(e.species)
         this.burst(x, y - 26, '#f890d0', 20)
         await this.tween(18, (k) => { f.white = 1 - k })
         f.white = 0
@@ -293,6 +296,9 @@ export class BattleScene {
         await this.tween(24, (k) => { if (Math.round(k * 24) % 2) this.sparks.push({ x: x + rnd(26), y: e.up ? y - 6 : y - 54, vx: 0, vy: e.up ? -1.8 : 1.8, life: 20, color: e.up ? '#f87860' : '#6098f0', size: 2, g: 0 }) })
         return
       case 'faint':
+        // As low as the games play it.
+        g.cry(f.look || f.mon?.species || '', 0.81)
+        await this.tween(22, () => {})
         g.sound.play('faint')
         await this.tween(24, (k) => { f.dy = 60 * k * k; f.alpha = 1 - k })
         f.shown = false

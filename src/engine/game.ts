@@ -614,7 +614,7 @@ export class Game {
     const word = await this.ui.typeName(`What will ${monName(this.p, m)} be called?`, monName(this.p, m))
     m.nickname = word === own ? '' : word
   }
-  cry(_species: string) {}
+  cry(species: string, rate = 1) { const s = this.p.species[species]; if (s) this.sound.cry(s, rate) }
 
   async trainerBattle(id: string, canLose = false): Promise<Result> {
     const t = this.p.trainers[id]
@@ -668,6 +668,7 @@ export class Game {
     const { to } = evo, was = m.species
     const from = this.p.species[m.species], next = this.p.species[to], name = monName(this.p, m)
     await this.images.all([from.sprites.front, next.sprites.front])
+    this.cry(was)
     let k = 0, done = false
     const close = this.overlay(() => {
       this.ui.screen('#404878')
@@ -691,6 +692,8 @@ export class Game {
         if (canStop && this.input.hit('b')) { k = 0; this.input.swallow(); await this.ui.say(`${name} stopped evolving.`); return }
       }
       done = true
+      this.cry(to)
+      for (let i = 0; i < 50; i++) await this.frame()
       this.sound.play('caught')
       const extra = companions(this.p, was, m, this.around(), (id) => this.gd.move(id).type)
       evolveMon(this.p, m, to)
