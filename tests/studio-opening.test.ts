@@ -28,6 +28,6 @@ it('the example has nothing missing, and a lost picture is pointed out', () => {
 })
 it("reads a song's tempo from its first change", () => {
   const song = (...e: number[][]): Song => ({ format: 1, reverb: 0, priority: 0, samples: [], voices: {}, tracks: e.map((x) => ({ e: x, end: 96 })) })
-  expect(Math.round(tempoOf(song([0, OP.vol, 90, 0, OP.tempo, 120, 48, OP.tempo, 60])))).toBe(119)
-  expect(Math.round(tempoOf(song([0, OP.vol, 90])))).toBe(149)
+  expect(tempoOf(song([0, OP.vol, 90, 0, OP.tempo, 120, 48, OP.tempo, 60]))).toBeCloseTo(119.5, 5)
+  expect(tempoOf(song([0, OP.vol, 90]))).toBeCloseTo(149.3, 5)
 })
