@@ -9,7 +9,7 @@ import { importRom } from '../../import/rom'
 import { zipSource } from '../../import/zip-source'
 import { commitProject, putAssets, studio } from '../store'
 
-export interface Card { id: string; name: string; version: string; hash: string; counts: { species: number; characters: number; trainers: number; other: number; maps?: number } }
+export interface Card { id: string; name: string; version: string; hash: string; counts: { species: number; characters: number; trainers: number; other: number; maps?: number }; /** It can start a game from its own beginning. */ story?: boolean }
 export interface Loaded { pack: Pack; files: PackFiles }
 
 interface Shelf { list(): Promise<Card[]>; load(id: string): Promise<Uint8Array>; save(card: Card, b: Uint8Array): Promise<void>; remove(id: string): Promise<void> }
@@ -45,7 +45,7 @@ export async function loadPack(id: string): Promise<Loaded> {
 }
 async function store(x: Loaded) {
   const n = (o: object | undefined) => Object.keys(o ?? {}).length, p = x.pack
-  await shelf.save({ id: p.id, name: p.name, version: p.version, hash: p.hash, counts: { species: n(p.species), characters: Object.values(p.characters).filter((c) => !c.id.startsWith('mon-')).length, trainers: n(p.trainers), maps: n(p.maps), other: n(p.items) + n(p.moves) + n(p.tilesets) + n(p.audio) } }, savePack(p, x.files))
+  await shelf.save({ id: p.id, name: p.name, version: p.version, hash: p.hash, story: !!p.story?.start, counts: { species: n(p.species), characters: Object.values(p.characters).filter((c) => !c.id.startsWith('mon-')).length, trainers: n(p.trainers), maps: n(p.maps), other: n(p.items) + n(p.moves) + n(p.tilesets) + n(p.audio) } }, savePack(p, x.files))
   held = x
   await refresh()
 }

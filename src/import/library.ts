@@ -94,7 +94,7 @@ function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, stri
   const { story } = pack
   if (!story) return
   p.variables = names(p.variables, vars, story.variables)
-  p.texts = names(p.texts ?? {}, words, { 'ex-rival': 'Rival' })
+  p.texts = names(p.texts ?? {}, words, { [`${pack.id === 'emerald-expansion' ? 'ex' : pack.id}-rival`]: 'Rival' })
   const on = story.on.filter((i) => sw.has(i) && !p.start.switches?.includes(i)), mine = new Set(p.badges?.map((b) => b.id)), more = story.badges.filter((b) => badges.has(b.id) && !mine.has(b.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
   if (on.length) p.start = { ...p.start, switches: [...(p.start.switches ?? []), ...on] }
   if (more.length) p.badges = [...(p.badges ?? []), ...more.map((b) => placed(b, pack, files, used))]

@@ -101,7 +101,7 @@ const when = (t: number) => { const d = Math.round((Date.now() - t) / 60000); re
 
 function NewGame({ onClose }: { onClose: () => void }) {
   const packs = useLibrary()?.filter((c) => c.id !== MINE) ?? [], [use, setUse] = useState<string[]>([]), [getting, setGetting] = useState(false), [rom, setRom] = useState(false)
-  const [title, setTitle] = useState(''), [kind, setKind] = useState<'starter' | 'blank' | 'hoenn'>('starter'), [busy, setBusy] = useState(false)
+  const [title, setTitle] = useState(''), [picked, setKind] = useState('starter'), stories = packs.filter((c) => c.story || c.id === EXPANSION), kind = picked.startsWith('story:') && !stories.some((c) => `story:${c.id}` === picked) ? 'starter' : picked, [busy, setBusy] = useState(false)
   const make = async () => {
     setBusy(true)
     try {
@@ -109,9 +109,9 @@ function NewGame({ onClose }: { onClose: () => void }) {
       let p: Project = kind === 'starter' ? starterProject(name) : blankProject(name)
       const assets: Assets = await starterAssets()
       for (const id of use) { const x = await loadPack(id), r = addFromPack(p, x.pack, x.files, everything(x.pack)); p = r.project; for (const [k, v] of r.files) assets.set(k, v) }
-      if (kind === 'hoenn') {
-        const x = await loadPack(EXPANSION), story = x.pack.story?.start
-        if (!story) throw new Error('Your copy of emerald-expansion was added before stories were supported. Add it again to get this one.')
+      if (kind.startsWith('story:')) {
+        const x = await loadPack(kind.slice(6)), story = x.pack.story?.start
+        if (!story) throw new Error(`Your copy of ${x.pack.name} was added before stories were supported. Add it again to get this one.`)
         const [spare] = p.mapOrder, r = addFromPack(p, x.pack, x.files, { maps: mainland(x.pack) }, { story: true, begin: true }), { [spare]: _, ...maps } = r.project.maps
         p = { ...r.project, maps, mapOrder: byJourney({ ...r.project, maps }, r.project.start.map).filter((m) => m !== spare) }
         for (const [k, v] of r.files) assets.set(k, v)
@@ -119,12 +119,12 @@ function NewGame({ onClose }: { onClose: () => void }) {
       openProject(p, assets, true)
     } catch (e) { setBusy(false); toast((e as Error).message, { tone: 'error' }) }
   }
-  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>{busy ? 'Creating…' : 'Create game'}</Button></>}>{getting && <GetExpansion onClose={() => setGetting(false)} onDone={() => setUse((u) => [...new Set([...u, EXPANSION])])} />}{rom && <GetRom onClose={() => setRom(false)} onDone={(id) => setUse((u) => [...new Set([...u, id])])} />}<form onSubmit={(e) => { e.preventDefault(); void make() }}>
+  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>{busy ? 'Creating…' : 'Create game'}</Button></>}>{getting && <GetExpansion onClose={() => setGetting(false)} onDone={() => setUse((u) => [...new Set([...u, EXPANSION])])} />}{rom && <GetRom onClose={() => setRom(false)} onDone={(id) => { setUse((u) => [...new Set([...u, id])]); setKind(`story:${id}`) }} />}<form onSubmit={(e) => { e.preventDefault(); void make() }}>
     <Field label="Title">{(id) => <input id={id} type="text" autoFocus maxLength={40} placeholder="My game" value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
-    <div className="choices" role="group" aria-label="Start with"><button type="button" aria-pressed={kind === 'starter'} onClick={() => setKind('starter')}><strong>Small example game</strong><small>A village, a route, wild Pokémon and a rival, ready to change</small></button><button type="button" aria-pressed={kind === 'blank'} onClick={() => setKind('blank')}><strong>Empty map</strong><small>One grassy map and all the starter art</small></button>{packs.some((c) => c.id === EXPANSION) && <button type="button" aria-pressed={kind === 'hoenn'} onClick={() => setKind('hoenn')}><strong>Hoenn, with its story</strong><small>Every place and scene from emerald-expansion, ready to change</small></button>}</div>
+    <div className="choices" role="group" aria-label="Start with"><button type="button" aria-pressed={kind === 'starter'} onClick={() => setKind('starter')}><strong>Small example game</strong><small>A village, a route, wild Pokémon and a rival, ready to change</small></button><button type="button" aria-pressed={kind === 'blank'} onClick={() => setKind('blank')}><strong>Empty map</strong><small>One grassy map and all the starter art</small></button>{stories.map((c) => <button key={c.id} type="button" aria-pressed={kind === `story:${c.id}`} onClick={() => { setKind(`story:${c.id}`); if (c.id !== EXPANSION) setUse((u) => [...new Set([...u, c.id])]) }}><strong>{c.id === EXPANSION ? 'Hoenn' : c.name}, with its story</strong><small>{c.id === EXPANSION ? 'Every place and scene from emerald-expansion, ready to change' : 'The whole game from your ROM, ready to change'}</small></button>)}</div>
     <fieldset className="group"><legend>Pokémon and characters</legend>
       {packs.map((c) => <Check key={c.id} label={`Include everything from ${c.name}`} hint={`${c.counts.species.toLocaleString()} Pokémon, ${c.counts.characters} characters and ${c.counts.trainers} trainers. You can also pick just some later.`} checked={use.includes(c.id)} onChange={(v) => setUse(v ? [...use, c.id] : use.filter((x) => x !== c.id))} />)}
       {!packs.some((c) => c.id === EXPANSION) && <><Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button><p className="hint">Optional. Pokémon from every generation, from a free community project.</p></>}
-      <Button icon="import" onClick={() => setRom(true)}>Import from a ROM</Button><p className="hint">Optional. Start from a Game Boy Advance game or ROM hack you have.</p></fieldset>
+      <Button icon="import" onClick={() => setRom(true)}>Import from a ROM</Button><p className="hint">To make a hack of a Game Boy Advance game, import it, then choose it above.</p></fieldset>
     <button type="submit" hidden /></form></Dialog>
 }

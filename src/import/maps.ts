@@ -152,7 +152,7 @@ class Scripts {
 
 /* ---------------------------------------------------------------- maps */
 
-const SKIES: Record<string, Weather> = { RAIN: 'rain', RAIN_THUNDERSTORM: 'storm', DOWNPOUR: 'storm', SNOW: 'snow', SANDSTORM: 'sandstorm', FOG_HORIZONTAL: 'fog', FOG_DIAGONAL: 'fog', FOG: 'fog', VOLCANIC_ASH: 'ash', SHADE: 'shade', DROUGHT: 'sun', UNDERWATER_BUBBLES: 'bubbles', UNDERWATER: 'bubbles' }
+const SKIES: Record<string, Weather> = { RAIN: 'rain', RAIN_THUNDERSTORM: 'storm', DOWNPOUR: 'storm', SNOW: 'snow', SANDSTORM: 'sandstorm', FOG_HORIZONTAL: 'fog', FOG_DIAGONAL: 'fog', FOG: 'fog', VOLCANIC_ASH: 'ash', SHADE: 'shade', DROUGHT: 'sun', ROUTE119_CYCLE: 'rain', UNDERWATER_BUBBLES: 'bubbles', UNDERWATER: 'bubbles' }
 /** `weather` is the source's own name for it, with or without WEATHER_ in front. */
 export const skyOf = (weather: string, dark: boolean): Partial<GameMap> => { const w = SKIES[weather.replace(/^WEATHER_/, '')]; return { ...(w ? { weather: w } : {}), ...(dark ? { dark } : {}) } }
 
@@ -592,6 +592,8 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     /* Places that notice you, joined up where they do the same thing */
     const spots: { x: number; y: number; w: number; h: number; script: string; var: string; value: string }[] = []
     for (const e of j.coord_events ?? []) if (e.type === 'trigger' && inside(e) && s.find(e.script)) spots.push({ x: e.x, y: e.y, w: 1, h: 1, script: e.script, var: e.var, value: String(e.var_value) })
+    // The weather changing as you pass comes last: only the first thing on a spot happens.
+    for (const e of j.coord_events ?? []) if (e.type === 'weather' && inside(e)) spots.push({ x: e.x, y: e.y, w: 1, h: 1, script: '', var: e.weather, value: '' })
     for (const along of [true, false]) for (let i = 0; i < spots.length; i++) for (let k = i + 1; k < spots.length; k++) {
       const [a, b] = [spots[i], spots[k]]
       if (a.script !== b.script || a.var !== b.var || a.value !== b.value) continue
@@ -603,7 +605,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     const is = (v: string, n: string): Condition | null => (/^VAR_/.test(v) ? { kind: 'var', id: new Story(p).number(v), op: '=', value: number(n) ?? 0 } : /^FLAG_/.test(v) ? { kind: 'switch', id: new Story(p).flag(v), value: Number(n) !== 0 } : null)
     const label = (l: string) => given ? given.label(l, r.j.title) : words(l.replace(/^.*EventScript_|^.*_(?=On[A-Z])/, ''))
     const event = (id: string, name: string, when: 'step' | 'arrive' | 'before', script: Block[], showIf: Condition | null, at = { x: 0, y: 0, w: 1, h: 1 }) => { if (script.length) out.push({ kind: 'trigger', id, name, ...at, once: false, when, script, showIf }) }
-    spots.forEach((e, k) => event(`step${k + 1}`, label(e.script), 'step', play(e.script), is(e.var, e.value), { x: e.x, y: e.y, w: e.w, h: e.h }))
+    spots.forEach((e, k) => event(`step${k + 1}`, e.script ? label(e.script) : 'Weather change', 'step', e.script ? play(e.script) : [{ t: 'weather', kind: SKIES[e.var.replace(/^(COORD_EVENT_)?WEATHER_/, '')] ?? '' }], e.script ? is(e.var, e.value) : null, { x: e.x, y: e.y, w: e.w, h: e.h }))
 
     /* What the map does by itself */
     const head = s.find(`${r.name}_MapScripts`), before: MapObject[] = []

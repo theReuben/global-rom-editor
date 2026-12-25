@@ -282,7 +282,7 @@ export function findMenus(b: Uint8Array): Map<string, string[]> {
     }
     return out
   }
-  const quick = (at: number) => b[at + 3] === 8 && b[at + 4] > 0 && b[at + 4] <= 16 && !b[at + 5] && !b[at + 6] && !b[at + 7]
+  const quick = (at: number) => (b[at + 3] === 8 || b[at + 3] === 9) && b[at + 4] > 0 && b[at + 4] <= 16 && !b[at + 5] && !b[at + 6] && !b[at + 7]
   let best = new Map<string, string[]>()
   for (let o = 0; o + 8 <= b.length; o += 4) {
     if (!quick(o) || (o >= 8 && quick(o - 8) && list(o - 8))) continue
@@ -292,7 +292,7 @@ export function findMenus(b: Uint8Array): Map<string, string[]> {
     const all: string[][] = []
     for (let i = 0; i < n; i++) { const l = list(o + i * 8); if (!l) break; all.push(l) }
     if (all.length < 40 || all.length <= best.size) continue
-    const near = all.filter((_, i) => { const p = ptr(b, o + i * 8)!; return p < o && o - p < 0x4000 }).length
+    const near = all.filter((_, i) => { const p = ptr(b, o + i * 8)!; return Math.abs(p - o) < 0x4000 }).length
     if (near > all.length * 0.6) best = new Map(all.map((l, i) => [String(i), l]))
   }
   return best
@@ -300,14 +300,17 @@ export function findMenus(b: Uint8Array): Map<string, string[]> {
 
 /** The three Pokémon in the professor's bag: after where the balls and the names are drawn. */
 export function findStarters(b: Uint8Array): number[] | null {
-  const sign = [60, 64, 120, 88, 180, 64, 0, 0, 0, 9, 16, 10, 8, 4]
-  for (let o = 0; o + 22 <= b.length; o++) {
-    if (b[o] !== 60 || b[o + 1] !== 64 || b[o + 2] !== 120) continue
-    for (const gap of [0, 2]) {
-      const want = [...sign.slice(0, 6), ...Array(gap).fill(0), ...sign.slice(8)]
-      if (!want.every((v, i) => b[o + i] === v)) continue
-      for (let p = o + want.length; p <= o + want.length + 4; p++) { const s = [u16(b, p), u16(b, p + 2), u16(b, p + 4)]; if (!(p & 1) && s.every((x) => x > 0 && x < 3000) && new Set(s).size === 3) return s }
-    }
+  const is = (o: number, want: number[]) => want.every((v, i) => b[o + i] === v)
+  const three = (p: number) => { const s = [u16(b, p), u16(b, p + 2), u16(b, p + 4)]; return !(p & 1) && s.every((x) => x > 0 && x < 3000) && new Set(s).size === 3 ? s : null }
+  for (let o = 0; o + 32 <= b.length; o++) {
+    if (b[o] !== 60 || b[o + 1] !== 64 || !is(o, [60, 64, 120, 88, 180, 64])) continue
+    // The names' places are next to the balls', before or after; so are the Pokémon.
+    let names = -1
+    for (let p = Math.max(0, o - 64); p <= o + 64 && names < 0; p++) if (is(p, [0, 9, 16, 10, 8, 4])) names = p
+    if (names < 0) continue
+    if (names > o && names - o <= 8) for (let p = names + 6; p <= names + 10; p++) { const s = three(p); if (s) return s }
+    // Newer builds lay it out backwards, with the window's own eight bytes between.
+    if (names < o || names - o > 8) { const s = o >= 16 ? three(o - 16) : null; if (s && !u16(b, o - 10)) return s }
   }
   return null
 }

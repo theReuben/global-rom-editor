@@ -24,7 +24,7 @@ def constants(root, header, prefix):
     names = list(dict.fromkeys(re.findall(r'\b(%s\w+)' % prefix, text(f'{root}/include/{header}'))))
     code = ''.join(f'#include "{h}"\n' for h in ('config.h', 'config/general.h', 'constants/global.h') if os.path.exists(f'{root}/include/{h}'))
     code += f'#include "{header}"\n' + ''.join(f'\n#ifdef {n}\nLINE_{n} = {n}\n#endif' for n in names)
-    out = subprocess.run(['gcc', '-E', '-P', '-I', f'{root}/include', '-idirafter', blank, '-DFIRERED', '-DRUBY', '-DENGLISH', '-DREVISION=0', '-DMODERN=1', '-x', 'c', '-'], input=code, capture_output=True, text=True).stdout
+    out = subprocess.run(['gcc', '-E', '-P', '-I', f'{root}/include', '-idirafter', blank, *(['-DFIRERED'] if root != sys.argv[4] else []), '-DRUBY', '-DENGLISH', '-DREVISION=0', '-DMODERN=1', '-x', 'c', '-'], input=code, capture_output=True, text=True).stdout
     values = {}
     for m in re.finditer(r'enum[^{;]*\{([^}]*)\}', out):
         n = 0
