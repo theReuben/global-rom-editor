@@ -28,6 +28,8 @@ async function play(this: void, step: 'first' | 'again') {
   const run = async (what: string, f: () => Promise<unknown>) => { let done = false, bad: unknown; g.busy = true; f().then(() => { done = true }, (e: unknown) => { bad = e; done = true }); await until(what, () => done); if (bad) throw bad; g.busy = false }
   g.s.party = []
   await run('receive a Pokémon', () => g.exec([{ t: 'givePokemon', species: species[0], level: 40 }], null))
+  // This player only ever presses the first move, so make it an attack.
+  g.s.party[0].moves = [{ id: 'surf', pp: 15 }]
   await run('win a wild battle', () => g.wild(species[species.length - 1], 3))
   log.exp = g.s.party[0].exp
   log.fought = g.s.party[0].hp > 0

@@ -29,6 +29,7 @@ export function upgradeProject(raw: unknown): Project {
 
 /** Only the files a game uses, so unused imports don't bloat the export. */
 export function usedAssets(p: Project, assets: Assets): Assets {
-  const text = JSON.stringify(p)
-  return new Map([...assets].filter(([k]) => text.includes(JSON.stringify(k))))
+  const said = new Set<string>()
+  JSON.stringify(p, (_, v) => { if (typeof v === 'string') said.add(v); return v })
+  return new Map([...assets].filter(([k]) => said.has(k)))
 }

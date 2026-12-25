@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { packProject, unpackProject } from '../engine/pack'
 import { checkProject, type Assets, type Project } from '../engine/project'
-import { blankProject, starterAssets, starterProject } from '../starter'
+import { blankProject, starterProject } from '../starter'
+import { starterAssets } from '../starter/files'
 import { AssetsTab } from './assets/AssetsTab'
 import { ItemsTab, MovesTab, PokemonTab, TrainersTab } from './database/Database'
 import { download, ExportDialog, fileName } from './ExportDialog'
@@ -12,7 +13,10 @@ import { SettingsTab } from './Settings'
 import { storage, type ProjectInfo } from './storage'
 import { closeProject, flush, go, openMap, openProject, redo, studio, undo, useOpen, useStudio, type Tab } from './store'
 import { TestWindow } from './TestWindow'
-import { Button, Dialog, Field, FileButton, Icon, IconButton, toast, Toasts, useDrop } from './ui'
+import { addFromPack, everything, MINE } from '../import/library'
+import { GetExpansion } from './library/Library'
+import { EXPANSION, loadPack, useLibrary } from './library/store'
+import { Button, Check, Dialog, Field, FileButton, Icon, IconButton, toast, Toasts, useDrop } from './ui'
 
 const TABS: { id: Tab; name: string; icon: string }[] = [
   { id: 'maps', name: 'Maps', icon: 'map' }, { id: 'pokemon', name: 'Pokémon', icon: 'paw' }, { id: 'trainers', name: 'Trainers', icon: 'users' }, { id: 'items', name: 'Items', icon: 'bag' },
@@ -95,18 +99,23 @@ function Welcome() {
 const when = (t: number) => { const d = Math.round((Date.now() - t) / 60000); return d < 1 ? 'Just now' : d < 60 ? `${d} min ago` : d < 1440 ? `${Math.round(d / 60)} h ago` : new Date(t).toLocaleDateString() }
 
 function NewGame({ onClose }: { onClose: () => void }) {
+  const packs = useLibrary()?.filter((c) => c.id !== MINE) ?? [], [use, setUse] = useState<string[]>([]), [getting, setGetting] = useState(false)
   const [title, setTitle] = useState(''), [kind, setKind] = useState<'starter' | 'blank'>('starter'), [busy, setBusy] = useState(false)
   const make = async () => {
     setBusy(true)
     try {
       const name = title.trim() || 'My game'
-      const p: Project = kind === 'starter' ? starterProject(name) : blankProject(name)
+      let p: Project = kind === 'starter' ? starterProject(name) : blankProject(name)
       const assets: Assets = await starterAssets()
+      for (const id of use) { const x = await loadPack(id), r = addFromPack(p, x.pack, x.files, everything(x.pack)); p = r.project; for (const [k, v] of r.files) assets.set(k, v) }
       openProject(p, assets, true)
     } catch (e) { setBusy(false); toast((e as Error).message, { tone: 'error' }) }
   }
-  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>Create game</Button></>}><form onSubmit={(e) => { e.preventDefault(); void make() }}>
+  return <Dialog title="New game" onClose={onClose} actions={<><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={busy} onClick={make}>{busy ? 'Creating…' : 'Create game'}</Button></>}>{getting && <GetExpansion onClose={() => setGetting(false)} onDone={() => setUse([EXPANSION])} />}<form onSubmit={(e) => { e.preventDefault(); void make() }}>
     <Field label="Title">{(id) => <input id={id} type="text" autoFocus maxLength={40} placeholder="My game" value={title} onChange={(e) => setTitle(e.target.value)} />}</Field>
     <div className="choices" role="group" aria-label="Start with"><button type="button" aria-pressed={kind === 'starter'} onClick={() => setKind('starter')}><strong>Small example game</strong><small>A village, a route, wild Pokémon and a rival, ready to change</small></button><button type="button" aria-pressed={kind === 'blank'} onClick={() => setKind('blank')}><strong>Empty map</strong><small>One grassy map and all the starter art</small></button></div>
+    <fieldset className="group"><legend>Pokémon and characters</legend>
+      {packs.map((c) => <Check key={c.id} label={`Include everything from ${c.name}`} hint={`${c.counts.species.toLocaleString()} Pokémon, ${c.counts.characters} characters and ${c.counts.trainers} trainers. You can also pick just some later.`} checked={use.includes(c.id)} onChange={(v) => setUse(v ? [...use, c.id] : use.filter((x) => x !== c.id))} />)}
+      {!packs.some((c) => c.id === EXPANSION) && <><Button icon="import" onClick={() => setGetting(true)}>Add emerald-expansion assets</Button><p className="hint">Optional. Pokémon from every generation, from a free community project.</p></>}</fieldset>
     <button type="submit" hidden /></form></Dialog>
 }

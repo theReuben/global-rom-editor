@@ -219,6 +219,8 @@ export interface Evolution {
 export interface Species {
   id: string
   name: string
+  /** Tells apart Pokémon that share a name, e.g. "Mega X". */
+  form?: string
   /** National-dex style number, only used for ordering and display. */
   num: number
   types: string[]
@@ -301,9 +303,10 @@ export interface Trainer {
  * - walk9: one row, Gen 3 order (down, up, left, then two steps of each; right is mirrored)
  * - pairs6: one row, two frames each of down, up, left (overworld Pokémon)
  * - grid4: four rows (down, left, right, up) of four frames, the common RPG Maker layout
+ * - stand3: one row, standing only (down, up, left)
  * - still: one picture for every direction
  */
-export type SheetLayout = 'walk9' | 'pairs6' | 'grid4' | 'still'
+export type SheetLayout = 'walk9' | 'pairs6' | 'grid4' | 'stand3' | 'still'
 export interface CharacterSprite {
   id: string
   name: string
@@ -311,6 +314,8 @@ export interface CharacterSprite {
   frameW: number
   frameH: number
   layout: SheetLayout
+  /** Heading it is listed under. */
+  group?: string
 }
 
 export interface Rules {
@@ -324,7 +329,17 @@ export interface Rules {
   blackoutLoss: number
 }
 
+/** Which outside assets a game uses, so they can be updated only when asked. */
+export interface PackUse {
+  name: string
+  version: string
+  hash: string
+  /** Short fingerprint of each entry as it was added, keyed `kind/id`, to tell apart the ones changed since. */
+  added: Record<string, string>
+}
 export interface Credit {
+  /** Asset pack this belongs to; kept while anything from the pack is in the game. */
+  from?: string
   /** What it covers, e.g. "Pokémon sprites". */
   what: string
   who: string
@@ -353,6 +368,7 @@ export interface Project {
   /** Music and sound ids → asset path or `chip:` built-in. */
   audio: Record<string, { name: string; src: string; kind: 'music' | 'sound' }>
   credits: Credit[]
+  packs?: Record<string, PackUse>
 }
 
 /** Binary files by project-relative path, e.g. `pokemon/leafling/front.png`. */

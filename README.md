@@ -1,11 +1,37 @@
-# Global ROM Editor
+# Game Studio and Global ROM Editor
+
+**Make your own Pokémon-style game and share it as a normal app for Windows,
+Mac or Linux. Or edit an existing ROM. No code, and no internet needed.**
+
+## Game Studio
+
+- Build maps by painting and dragging in buildings, people, items and doors.
+- Make story events from blocks, and press Play to test from any spot.
+- Bring your own sprites, tilesets, music, sounds and Tiled maps by dropping
+  them in.
+- Add 1,571 Pokémon and forms, characters and trainers from the community's
+  [pokeemerald-expansion](https://github.com/rh-hideout/pokeemerald-expansion)
+  with one click, then reuse them in every project offline. Credits are added
+  to your game for you. None of those files are part of this repository.
+- Export a standalone app that players just open.
+
+```bash
+npm ci
+npx install-electron   # first time only
+npm run desktop        # opens the studio
+```
+
+`npm run dev` runs it in a browser instead; exporting apps needs the desktop
+version. The design and how it all works are in [docs/STUDIO.md](docs/STUDIO.md).
+
+## ROM editor
 
 **The all-in-one Pokémon ROM hacking studio that runs in your browser.**
 
 No installs. No hex editors. No spreadsheets of offsets. No code. Load a ROM,
 edit with normal forms and sliders, save — and share your hack as a patch.
 
-## What it does today
+### What it does today
 
 | Feature | Gen 1 (R/B/Y) | Gen 2 (G/S/C) | Gen 3 (R/S/E/FR/LG) | Gen 4/5 (DS) |
 | --- | :-: | :-: | :-: | :-: |

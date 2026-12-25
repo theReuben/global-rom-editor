@@ -26,7 +26,7 @@ export function guessSheet(w: number, h: number): { layout: SheetLayout; frameW:
   return { layout: 'still', frameW: w, frameH: h }
 }
 /** Frame size once somebody corrects the layout. */
-export const frameFor = (layout: SheetLayout, w: number, h: number) => layout === 'walk9' ? { frameW: Math.floor(w / 9), frameH: h } : layout === 'pairs6' ? { frameW: Math.floor(w / 6), frameH: h } : layout === 'grid4' ? { frameW: Math.floor(w / 4), frameH: Math.floor(h / 4) } : { frameW: w, frameH: h }
+export const frameFor = (layout: SheetLayout, w: number, h: number) => layout === 'walk9' ? { frameW: Math.floor(w / 9), frameH: h } : layout === 'pairs6' ? { frameW: Math.floor(w / 6), frameH: h } : layout === 'stand3' ? { frameW: Math.floor(w / 3), frameH: h } : layout === 'grid4' ? { frameW: Math.floor(w / 4), frameH: Math.floor(h / 4) } : { frameW: w, frameH: h }
 
 export async function addCharacter(f: Dropped, layout?: SheetLayout): Promise<string> {
   const { w, h } = await sizeOf(f.bytes)

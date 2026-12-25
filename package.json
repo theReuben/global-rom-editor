@@ -16,7 +16,9 @@
     "art": "tsx scripts/starter-art/index.ts",
     "desktop:build": "npm run build && tsx desktop/build.ts",
     "desktop": "npm run desktop:build && electron .",
-    "dist": "npm run build && tsx desktop/build.ts --runtime && electron-builder"
+    "dist": "npm run build && tsx desktop/build.ts --runtime && electron-builder",
+    "import:expansion": "tsx scripts/import-expansion.ts",
+    "check:expansion": "tsx scripts/expansion/check.ts"
   },
   "dependencies": {
     "@pkmn/sim": "^0.11.3",

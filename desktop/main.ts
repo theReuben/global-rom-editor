@@ -5,6 +5,8 @@ import { existsSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { buildGame, playerFiles, safeName, TARGETS, type Target } from './exporter'
+import { APPROVED_URL, readApproved, zipUrl, type Approved } from '../src/import/approved'
+import { Library } from './library'
 import { Projects } from './projects'
 import { offline, quiet, registerScheme, serve } from './serve'
 
@@ -15,6 +17,8 @@ registerScheme()
 offline()
 const projects = new Projects(process.env.STUDIO_DATA_DIR ? join(process.env.STUDIO_DATA_DIR, 'games') : join(app.getPath('documents'), 'Game Studio'))
 
+const library = new Library(join(app.getPath('userData'), 'library'))
+
 /* ------------------------------------------------- blank apps to fill */
 
 const VERSION = process.versions.electron
@@ -24,6 +28,23 @@ const cached = (t: string) => join(app.getPath('userData'), 'runtimes', zipName(
 const bundled = (t: string) => join(app.isPackaged ? process.resourcesPath : join(__dirname, '..', 'desktop'), 'runtimes', zipName(t))
 const have = (t: string) => [bundled(t), cached(t)].find(existsSync)
 
+async function download(url: string, say: (s: string) => void, size: number): Promise<Buffer> {
+  let res: Response
+  try { res = await net.fetch(url) } catch { throw new Error('This needs the internet the first time. Connect and try again.') }
+  if (!res.ok || !res.body) throw new Error(`The download failed (${res.status}). Try again in a few minutes.`)
+  const total = Number(res.headers.get('content-length')) || size
+  const parts: Uint8Array[] = []
+  let got = 0, shown = -1
+  for (const r = res.body.getReader(); ;) {
+    const { done, value } = await r.read()
+    if (done) break
+    parts.push(value); got += value.length
+    const pc = total ? Math.min(99, Math.floor((got / total) * 100)) : 0
+    if (pc !== shown) say(`Downloading… ${(shown = pc)}%`)
+  }
+  return Buffer.concat(parts)
+}
+
 async function runtime(t: string, say: (s: string) => void): Promise<Buffer> {
   const sums = JSON.parse(await readFile(join(__dirname, 'checksums.json'), 'utf8')) as Record<string, string>
   const want = sums[zipName(t)]
@@ -31,20 +52,7 @@ async function runtime(t: string, say: (s: string) => void): Promise<Buffer> {
   const local = have(t)
   if (local) { const b = await readFile(local); if (good(b)) return b; if (local === cached(t)) await rm(local) }
   say('Downloading…')
-  let res: Response
-  try { res = await net.fetch(`https://github.com/electron/electron/releases/download/v${VERSION}/${zipName(t)}`) } catch { throw new Error('This needs the internet the first time. Connect and try again.') }
-  if (!res.ok || !res.body) throw new Error(`The download failed (${res.status}). Try again in a few minutes.`)
-  const total = Number(res.headers.get('content-length')) || 0
-  const parts: Uint8Array[] = []
-  let got = 0, shown = -1
-  for (const r = res.body.getReader(); ;) {
-    const { done, value } = await r.read()
-    if (done) break
-    parts.push(value); got += value.length
-    const pc = total ? Math.floor((got / total) * 100) : 0
-    if (pc !== shown) say(`Downloading… ${(shown = pc)}%`)
-  }
-  const b = Buffer.concat(parts)
+  const b = await download(`https://github.com/electron/electron/releases/download/v${VERSION}/${zipName(t)}`, say, 0)
   if (!good(b)) throw new Error("The download was damaged, so it wasn't used. Try again.")
   await mkdir(join(app.getPath('userData'), 'runtimes'), { recursive: true })
   await write(cached(t), [b])
@@ -67,6 +75,18 @@ function calls(win: BrowserWindow) {
   handle('remove', async (id: string) => { await shell.trashItem(await projects.dir(id)) })
   handle('reveal', async (id: string) => { await shell.openPath(await projects.dir(id)) })
   handle('showFile', (p: string) => shell.showItemInFolder(p))
+  handle('libraryList', () => library.list())
+  handle('libraryLoad', (id: string) => library.load(id))
+  handle('librarySave', (id: string, card: unknown, bytes: Uint8Array) => library.save(id, card, bytes))
+  handle('libraryRemove', (id: string) => library.remove(id))
+  handle('approved', async () => { const r = await net.fetch(APPROVED_URL, { cache: 'no-cache', signal: AbortSignal.timeout(8000) }); return r.ok ? r.json() : null })
+  handle('downloadExpansion', async (a: Approved) => {
+    // The address is built here from checked parts, never taken from the page.
+    if (!readApproved({ use: 'current', current: a, previous: null })) throw new Error('Unknown version.')
+    const b = await download(zipUrl(a), (t) => win.webContents.send('progress', t), a.size)
+    if (createHash('sha256').update(b).digest('hex') !== a.sha256) throw new Error("The download didn't match its checksum, so it wasn't used. Try again, or choose a ZIP you downloaded yourself.")
+    return new Uint8Array(b)
+  })
   handle('targets', () => TARGETS.map((t) => ({ ...t, ready: !!have(t.id) })))
   handle('export', async (job: { target: Target; pack: Uint8Array; title: string; id: string }) => {
     if (!TARGETS.some((t) => t.id === job.target)) throw new Error('Unknown kind of computer.')

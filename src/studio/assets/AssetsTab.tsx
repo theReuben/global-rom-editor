@@ -6,6 +6,7 @@ import { terrainFromNine } from '../../engine/terrain'
 import { edit, openMap, studio, useProject } from '../store'
 import { Button, Dialog, FileButton, Icon, IconButton, Pic, Select, SelectField, TextField, toast, useDrop } from '../ui'
 import { Sheet } from '../maps/Palette'
+import { KeepButton, LibrarySection } from '../library/Library'
 import { addAudio, addCharacter, addTiled, addTileset, frameFor, isAudio, isImage, isTiled, sizeOf, type Dropped } from './import'
 
 export function AssetsTab() {
@@ -28,8 +29,9 @@ export function AssetsTab() {
   return <main className="page assets">
     <h1>Assets</h1>
     <div className={`dropzone ${over ? 'over' : ''}`} {...props}><Icon name="import" size={28} /><p><strong>Drop your files here</strong><br />Tilesets, characters, music, sounds or Tiled maps</p><FileButton look="primary" label="Choose files" accept="image/*,audio/*,.tmj,.tmx,.tsx,.tsj,.json" multiple onFiles={take} /></div>
+    <LibrarySection />
     <section><h2>Tilesets</h2><div className="cards">{Object.values(p.tilesets).map((t) => <button key={t.id} type="button" className="card" onClick={() => setTileset(t.id)}><Pic path={t.image} size={120} /><strong>{t.name}</strong><small>{t.count} tiles</small></button>)}</div></section>
-    <section><h2>Characters</h2><div className="cards small">{Object.values(p.characters).slice(0, 600).map((c) => <button key={c.id} type="button" className="card" onClick={() => setCharacter(c.id)}><Pic path={c.image} sw={c.frameW} sh={c.frameH} size={56} /><small>{c.name}</small></button>)}</div></section>
+    <section><h2>Characters</h2><div className="cards small">{Object.values(p.characters).filter((c) => c.group !== 'Pokémon').slice(0, 600).map((c) => <button key={c.id} type="button" className="card" onClick={() => setCharacter(c.id)}><Pic path={c.image} sw={c.frameW} sh={c.frameH} size={56} /><small>{c.name}</small></button>)}</div>{Object.values(p.characters).some((c) => c.group === 'Pokémon') && <p className="hint">Pokémon that can walk around on maps are listed when you choose how a character looks.</p>}</section>
     <section><h2>Music and sounds</h2><AudioList /></section>
     {ask && <PictureKind files={ask} onClose={() => setAsk(null)} onTileset={setTileset} />}
     {tileset && p.tilesets[tileset] && <TilesetEditor t={p.tilesets[tileset]} onClose={() => setTileset(null)} />}
@@ -71,7 +73,7 @@ function AudioList() {
     if (p.audio[id].kind === 'music') s.music(id); else s.play(id)
     setPlaying(id)
   }
-  return <ul className="audio">{list.map(([id, a]) => <li key={id} className="row"><IconButton icon={playing === id ? 'stop' : 'play'} label={`${playing === id ? 'Stop' : 'Play'} ${a.name}`} onClick={() => play(id)} /><input type="text" aria-label="Name" value={a.name} onChange={(e) => edit('Rename audio', (d) => { d.audio[id].name = e.target.value }, `audio:${id}`)} /><Select label="Used as" value={a.kind} options={[{ id: 'music', name: 'Music' }, { id: 'sound', name: 'Sound' }]} onChange={(v) => edit('Change audio', (d) => { d.audio[id].kind = v })} /><IconButton icon="trash" label={`Delete ${a.name}`} onClick={() => { edit('Delete audio', (d) => { delete d.audio[id] }); toast(`${a.name} deleted.`, { undo: true }) }} /></li>)}</ul>
+  return <ul className="audio">{list.map(([id, a]) => <li key={id} className="row"><IconButton icon={playing === id ? 'stop' : 'play'} label={`${playing === id ? 'Stop' : 'Play'} ${a.name}`} onClick={() => play(id)} /><input type="text" aria-label="Name" value={a.name} onChange={(e) => edit('Rename audio', (d) => { d.audio[id].name = e.target.value }, `audio:${id}`)} /><Select label="Used as" value={a.kind} options={[{ id: 'music', name: 'Music' }, { id: 'sound', name: 'Sound' }]} onChange={(v) => edit('Change audio', (d) => { d.audio[id].kind = v })} /><KeepButton kind="audio" id={id} name={a.name} /><IconButton icon="trash" label={`Delete ${a.name}`} onClick={() => { edit('Delete audio', (d) => { delete d.audio[id] }); toast(`${a.name} deleted.`, { undo: true }) }} /></li>)}</ul>
 }
 
 function CharacterEditor({ c, onClose }: { c: CharacterSprite; onClose: () => void }) {
@@ -80,10 +82,10 @@ function CharacterEditor({ c, onClose }: { c: CharacterSprite; onClose: () => vo
   const up = (label: string, fn: (c: CharacterSprite) => void, key = '') => edit(label, (d) => fn(d.characters[c.id]), key)
   const relayout = async (layout: SheetLayout) => { const { w, h } = await sizeOf(studio().assets.get(c.image)!); up('Change layout', (d) => Object.assign(d, { layout, ...frameFor(layout, w, h) })) }
   const step = [0, 1, 0, 2][t % 4] as 0 | 1 | 2
-  return <Dialog title={c.name} size="small" onClose={onClose} actions={<><Button look="danger" icon="trash" onClick={() => { onClose(); edit(`Delete ${c.name}`, (d) => { delete d.characters[c.id] }); toast(`${c.name} deleted.`, { undo: true }) }}>Delete</Button><span className="spring" /><Button look="primary" onClick={onClose}>Done</Button></>}>
+  return <Dialog title={c.name} size="small" onClose={onClose} actions={<><Button look="danger" icon="trash" onClick={() => { onClose(); edit(`Delete ${c.name}`, (d) => { delete d.characters[c.id] }); toast(`${c.name} deleted.`, { undo: true }) }}>Delete</Button><span className="spring" /><KeepButton kind="characters" id={c.id} name={c.name} /><Button look="primary" onClick={onClose}>Done</Button></>}>
     <TextField label="Name" required value={c.name} onChange={(v) => up('Rename', (d) => { d.name = v }, `char:${c.id}`)} />
     <div className="walkers" aria-hidden="true">{(['down', 'left', 'right', 'up'] as const).map((d) => { const f = frame(c, d, step); return <Pic key={d} path={c.image} sx={f.sx} sy={f.sy} sw={c.frameW} sh={c.frameH} size={80} flip={f.flip} /> })}</div>
-    <SelectField label="How the picture is arranged" value={c.layout} options={[{ id: 'walk9', name: 'One row of 9 (Game Boy Advance)' }, { id: 'pairs6', name: 'One row of 6 (Pokémon)' }, { id: 'grid4', name: '4 × 4 grid (RPG Maker)' }, { id: 'still', name: 'A single picture' }]} onChange={relayout} hint="Pick the one that makes the preview walk properly." />
+    <SelectField label="How the picture is arranged" value={c.layout} options={[{ id: 'walk9', name: 'One row of 9 (Game Boy Advance)' }, { id: 'pairs6', name: 'One row of 6 (Pokémon)' }, { id: 'grid4', name: '4 × 4 grid (RPG Maker)' }, { id: 'stand3', name: 'One row of 3 (standing only)' }, { id: 'still', name: 'A single picture' }]} onChange={relayout} hint="Pick the one that makes the preview walk properly." />
   </Dialog>
 }
 
@@ -112,7 +114,7 @@ function TilesetEditor({ t, onClose }: { t: Tileset; onClose: () => void }) {
     toast(`${title} is ready in the Build panel.`)
     setName('')
   }
-  return <Dialog title={t.name} size="full" onClose={onClose} actions={<><Button look="danger" icon="trash" disabled={used} title={used ? 'A map uses this tileset' : undefined} onClick={() => { onClose(); edit(`Delete ${t.name}`, (d) => { delete d.tilesets[t.id] }); toast(`${t.name} deleted.`, { undo: true }) }}>Delete</Button><span className="spring" /><Button look="primary" onClick={onClose}>Done</Button></>}>
+  return <Dialog title={t.name} size="full" onClose={onClose} actions={<><Button look="danger" icon="trash" disabled={used} title={used ? 'A map uses this tileset' : undefined} onClick={() => { onClose(); edit(`Delete ${t.name}`, (d) => { delete d.tilesets[t.id] }); toast(`${t.name} deleted.`, { undo: true }) }}>Delete</Button><span className="spring" /><KeepButton kind="tilesets" id={t.id} name={t.name} /><Button look="primary" onClick={onClose}>Done</Button></>}>
     <div className="tsedit"><Sheet t={t} zoom={2.5} selected={mode === 'kinds' ? null : sel} onSelect={select} overlay={mode === 'kinds' ? (c) => { for (const [k, v] of Object.entries(t.kinds)) { c.fillStyle = `rgba(${KIND_COLORS[v] ?? '0,0,0'},.5)`; c.fillRect((Number(k) % t.columns) * 16, Math.floor(Number(k) / t.columns) * 16, 16, 16) } } : undefined} />
       <div className="tools"><TextField label="Name" required value={t.name} onChange={(v) => up('Rename tileset', (d) => { d.name = v }, `ts:${t.id}`)} />
         <div className="switcher" role="group" aria-label="What to do">{([['kinds', 'Walkable'], ['terrain', 'New terrain'], ['object', 'New object']] as const).map(([id, n]) => <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}>{n}</button>)}</div>

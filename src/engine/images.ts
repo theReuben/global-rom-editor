@@ -53,6 +53,7 @@ export function spriteFrame(s: CharacterSprite, dir: Dir, step: 0 | 1 | 2): { sx
     case 'walk9': return at(step ? 3 + face * 2 + step - 1 : face, right)
     case 'pairs6': return at(face * 2 + (step ? 1 : 0), right)
     case 'grid4': return { sx: [0, 1, 3][step] * s.frameW, sy: { down: 0, left: 1, right: 2, up: 3 }[dir] * s.frameH, flip: false }
+    case 'stand3': return at(face, right)
     case 'still': return at(0)
   }
 }

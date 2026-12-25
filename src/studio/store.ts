@@ -1,6 +1,7 @@
 /** The open project, its undo history and autosave. */
 import { enableMapSet, produce, setAutoFreeze } from 'immer'
 import { useSyncExternalStore } from 'react'
+import { leftovers } from '../import/library'
 import type { Assets, GameMap, Project } from '../engine/project'
 import { storage } from './storage'
 
@@ -47,6 +48,7 @@ export function openProject(project: Project, assets: Assets, isNew = false) {
     project, assets, assetRev: 0, past: [], future: [], save: isNew ? 'pending' : 'saved', tab: 'maps',
     mapId: project.maps[project.start.map] && !isNew ? project.start.map : (project.mapOrder.find((m) => !project.maps[m].indoor) ?? project.mapOrder[0]), selection: null, focus: {},
   }
+  if (!isNew) { const old = leftovers(project, assets); for (const k of old) { assets.delete(k); dirty.set(k, null) } if (old.length) { state.save = 'pending'; schedule() } }
   if (isNew) { for (const [k, v] of assets) dirty.set(k, v); schedule() }
   emit()
 }
@@ -68,6 +70,8 @@ function commit(label: string, project: Project, key: string) {
   set({ project, future: [], save: 'pending', past: fold ? s.past : [...s.past.slice(-HISTORY), { label, project: s.project, key }] })
   schedule()
 }
+/** Swaps in a project built elsewhere, as one undo step. */
+export const commitProject = (label: string, p: Project) => commit(label, p, '')
 /** Fast path for painting: works on a private copy of one map. */
 export function editMap(label: string, id: string, fn: (m: GameMap, p: Project) => void, key = '') {
   const p = state!.project

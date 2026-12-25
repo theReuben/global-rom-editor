@@ -1,6 +1,6 @@
 /** New projects: a playable little game, or a clean slate with the same art. */
 import { addBuilding, brush, connect, rectCells, slotFor, stampById } from '../engine/build'
-import { cell, emptyMap, PROJECT_FORMAT, type Assets, type Block, type GameMap, type MapObject, type Project, type Tileset } from '../engine/project'
+import { cell, emptyMap, PROJECT_FORMAT, type Block, type GameMap, type MapObject, type Project, type Tileset } from '../engine/project'
 import { terrainTile } from '../engine/terrain'
 import { characters, items, species } from './data'
 import tilesets from './tilesets.json'
@@ -133,13 +133,3 @@ export function starterProject(title: string): Project {
   Object.assign(p.start, { map: house.id, x: 1, y: 6, dir: 'down' })
   return p
 }
-
-const urls = import.meta.glob('./assets/**/*.png', { query: '?url', import: 'default', eager: true }) as Record<string, string>
-
-/** The pictures a new project starts with. */
-export async function starterAssets(): Promise<Assets> {
-  const out: Assets = new Map()
-  await Promise.all(Object.entries(urls).map(async ([k, url]) => out.set(k.replace('./assets/', ''), new Uint8Array(await (await fetch(url)).arrayBuffer()))))
-  return out
-}
-export const starterAssetPaths = Object.keys(urls).map((k) => k.replace('./assets/', ''))

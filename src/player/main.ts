@@ -18,7 +18,7 @@ async function load() {
   if (res?.ok && !type.includes('html')) return unpackProject(new Uint8Array(await res.arrayBuffer()))
   if (!import.meta.env.DEV) throw new Error('game.pack is missing. Put it next to the game and start again.')
   const s = await import('../starter')
-  return { project: s.starterProject('Fernwick Tales'), assets: await s.starterAssets() }
+  return { project: s.starterProject('Fernwick Tales'), assets: await (await import('../starter/files')).starterAssets() }
 }
 
 async function boot() {

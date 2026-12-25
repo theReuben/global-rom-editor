@@ -3,6 +3,9 @@
 For any model or contributor continuing this project. Read CLAUDE.md first
 for the invariants; this file holds the deeper context.
 
+> These notes cover the ROM editor. The game studio is described in
+> [STUDIO.md](STUDIO.md).
+
 ## State (as of this handoff)
 
 242 tests green; `npm test` and `npm run build` must stay that way.

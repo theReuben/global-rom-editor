@@ -41,6 +41,8 @@ maps, a house, an NPC event, wild battles and catching, a trainer, and saving.
 
 ## After milestone 1, in this order
 
+Status: all five are built.
+
 ### 1. emerald-expansion importer
 - Accepts a folder or a ZIP.
 - Brings in sprites, characters, trainers and Pokémon data.
@@ -77,6 +79,46 @@ more than 30.
 - CI never commits or uploads expansion assets, including screenshots. Reports
   contain names, counts and hashes only.
 
+## How the emerald-expansion pieces fit together
+
+| Piece | Where |
+|---|---|
+| Importer (pure TypeScript, reads a folder or ZIP) | `src/import/expansion.ts`, with `cpp.ts` for the C tables and `png.ts` for palettes |
+| Adding to and updating a project, "My assets" | `src/import/library.ts` |
+| Library storage and screens | `src/studio/library/`, `desktop/library.ts` |
+| Approved version | `community/emerald-expansion.json`, read from `main` through raw.githubusercontent.com; the copy built into the app is the fallback |
+| Weekly check | `.github/workflows/emerald-expansion.yml`, `scripts/expansion/` |
+
+The C sources are read by a small preprocessor, not by patterns, so config
+switches, macros and ternaries resolve the way the real build resolves them.
+Checked on 1.17.3 and 1.18.0: 1,571 Pokémon and forms. Stats, types and dex
+numbers agree with Pokémon Showdown for all 1,443 that exist in both; three
+Mega/Unbound weights differ.
+
+**Versions in projects.** Pack files live in `packs/<pack>-<content hash>/`
+and each project records the version plus a fingerprint of every entry as it
+was added. An update is only offered, never applied by itself. It skips
+anything edited or deleted since, and undo works because the old files keep
+their own paths until the project is next opened.
+
+**Running the check.** `npm run check:expansion` does the whole thing locally
+and changes nothing (needs `npm run desktop:build`, `tsx desktop/build.ts
+--runtime`, and a display such as `xvfb-run`).
+
+- *Approve a held version:* Actions → Check emerald-expansion → Run workflow →
+  type the version. Broken versions can't be approved this way.
+- *Roll back:* change `"use": "current"` to `"use": "previous"`. The next
+  release that passes switches it back to `current`.
+- *Also held:* more than 10% of Pokémon (at least 30) redrawn, or the importer
+  having to leave out something new, such as a move the battle engine lacks.
+- The job that handles downloaded files can only read this repository. A second
+  job, which never sees those files, does the commit or opens the issue.
+- GitHub runs schedules only from the default branch, and pauses them after 60
+  days without activity in a public repository.
+
 ## Later
+Playing the conditional evolutions (time of day, held item, place and so on),
+which are imported with a note but don't happen in the game yet. Mega
+Evolution and other battle-only forms as a mechanic.
 Importing expansion maps, importing from a ROM, DS-style looks, custom window
 icons on Windows, signed builds.

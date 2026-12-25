@@ -144,7 +144,7 @@ export class Game {
   private async main() {
     const { p, o } = this
     await this.images.all([
-      ...Object.values(p.tilesets).map((t) => t.image), ...Object.values(p.characters).map((x) => x.image), ...Object.values(p.items).map((i) => i.icon),
+      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? x.sprite : '')))].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
     ])
     if (o.from) {
       this.s = newState(p, { ...o.from })

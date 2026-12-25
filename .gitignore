@@ -13,3 +13,8 @@ dist/
 dist-desktop/
 release/
 desktop/runtimes/
+
+# imported assets: other people's work, never committed
+*.gamepack
+*.gamestudio
+*.pack

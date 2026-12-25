@@ -1,0 +1,65 @@
+name: Check emerald-expansion
+
+# Looks for a new pokeemerald-expansion release every week and, if it passes
+# every check, makes it the version the studio offers. See docs/STUDIO.md.
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+    inputs:
+      approve:
+        description: 'Version to approve by hand, such as 1.19.0 (leave empty for a normal check)'
+        default: ''
+
+concurrency: emerald-expansion
+
+jobs:
+  # Handles outside files, so it can read this repository but not change it.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      result: ${{ steps.check.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npx tsx desktop/build.ts --runtime
+      - run: npx install-electron
+      - id: check
+        env:
+          APPROVE: ${{ inputs.approve }}
+        # Nothing downloaded here is kept: no artifacts, no caches, no screenshots.
+        run: |
+          xvfb-run -a npx tsx scripts/expansion/check.ts --approve "$APPROVE" --out "$RUNNER_TEMP/result.json"
+          echo "result=$(cat "$RUNNER_TEMP/result.json")" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --experimental-strip-types scripts/expansion/publish.ts
+        env:
+          RESULT: ${{ needs.check.outputs.result }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

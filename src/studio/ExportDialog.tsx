@@ -34,7 +34,7 @@ export function ExportDialog({ onClose, onProblems }: { onClose: () => void; onP
     {api ? <><p>Choose who it's for. Players unzip it and open it; they don't need this studio.</p>
       <div className="cards">{targets.map((t) => <button key={t.id} type="button" className="card" disabled={!!busy} onClick={() => run(t.id)}><strong>{t.label}</strong><small>{busy === t.id ? 'Working…' : t.ready ? 'Ready' : 'Downloads about 110 MB the first time'}</small></button>)}</div>
       {busy && <p role="status">{text}</p>}
-      {done && <p className="notice good" role="status"><Icon name="check" /><span>Saved. {/mac/i.test(done) && 'On a Mac, the first time you open it, right-click it and choose Open.'}</span><Button small icon="folder" onClick={() => api.showFile(done)}>Show file</Button></p>}</>
+      {done && <p className="notice good" role="status"><Icon name="check" /><span>Saved. {/mac/i.test(done) && 'Macs ask for permission the first time; the steps are in “How to open.txt” inside.'}</span><Button small icon="folder" onClick={() => api.showFile(done)}>Show file</Button></p>}</>
       : <p className="notice"><Icon name="warn" /><span>Making Windows, Mac and Linux apps needs the desktop version of this studio. You can save your project here and open it there.</span><Button small onClick={() => download(`${fileName(project.title)}.gamestudio`, packProject(project, assets))}>Save project file</Button></p>}
   </Dialog>
 }

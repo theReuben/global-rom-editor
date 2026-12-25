@@ -4,8 +4,10 @@ import { freshId, STATS, TYPES, walkBlocks, type CustomMove, type Item, type Ite
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
 import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, Select, SelectField, TextField, toast, useDrop } from '../ui'
 import { abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
+import { AddFromLibrary, KeepButton } from '../library/Library'
 import { newItem, newMove, newSpecies, newTrainer } from './defaults'
 
+const label = (t: { name: string; form?: string }) => (t.form ? `${t.name} (${t.form})` : t.name)
 type Kind = 'species' | 'trainers' | 'items' | 'moves'
 const TAB = { species: 'pokemon', trainers: 'trainers', items: 'items', moves: 'moves' } as const
 const ROW = 44
@@ -15,9 +17,10 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   const focus = useStudio((s) => s.focus[TAB[kind]])
   const [q, setQ] = useState('')
   const [top, setTop] = useState(0)
+  const [library, setLibrary] = useState(false)
   const table = p[kind] as unknown as Record<string, T>
   const all = useMemo(() => { const l = Object.values(table); return sort ? l.sort(sort) : l }, [table])
-  const list = useMemo(() => { const n = q.trim().toLowerCase(); return n ? all.filter((t) => t.name.toLowerCase().includes(n)) : all }, [all, q])
+  const list = useMemo(() => { const n = q.trim().toLowerCase(); return n ? all.filter((t) => label(t).toLowerCase().includes(n)) : all }, [all, q])
   const cur = table[focus ?? ''] ?? all[0]
   const box = (el: HTMLDivElement | null) => { if (el && !el.dataset.ready) { el.dataset.ready = '1'; const i = list.findIndex((t) => t.id === cur?.id); if (i > 6) el.scrollTop = (i - 3) * ROW } }
   const put = (t: T) => { edit(`Add ${noun}`, (d) => { (d[kind] as any)[t.id] = t }); setQ(''); setFocus(TAB[kind], t.id) }
@@ -31,14 +34,14 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   return <div className="database">
     <aside aria-label={`${noun} list`}>
       <div className="searchbox"><Icon name="search" size={15} /><input type="search" aria-label={`Search ${noun} list`} placeholder={`Search ${all.length}`} value={q} onChange={(e) => setQ(e.target.value)} /></div>
-      <Button icon="plus" onClick={() => put(make(p))}>New {noun}</Button>
+      <Button icon="plus" onClick={() => put(make(p))}>New {noun}</Button>{kind !== 'moves' && kind !== 'items' && <Button small look="quiet" icon="import" onClick={() => setLibrary(true)}>Add from library</Button>}{library && <AddFromLibrary kind={kind === 'trainers' ? 'trainers' : 'species'} onClose={() => setLibrary(false)} />}
       <div className="rows" ref={box} onScroll={(e) => setTop(e.currentTarget.scrollTop)} tabIndex={0} role="listbox" aria-label={noun} aria-activedescendant={cur ? `row-${cur.id}` : undefined} onKeyDown={(e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); go(d) } }}>
-        <div style={{ height: list.length * ROW, position: 'relative' }}>{list.slice(from, from + 40).map((t, i) => <div key={t.id} id={`row-${t.id}`} role="option" aria-selected={t.id === cur?.id} className="dbrow" style={{ top: (from + i) * ROW }} onClick={() => setFocus(TAB[kind], t.id)}><span className="ico">{icon(t)}</span><span>{t.name}</span>{note && <small>{note(t)}</small>}</div>)}</div>
+        <div style={{ height: list.length * ROW, position: 'relative' }}>{list.slice(from, from + 40).map((t, i) => <div key={t.id} id={`row-${t.id}`} role="option" aria-selected={t.id === cur?.id} className="dbrow" style={{ top: (from + i) * ROW }} onClick={() => setFocus(TAB[kind], t.id)}><span className="ico">{icon(t)}</span><span>{label(t)}</span>{note && <small>{note(t)}</small>}</div>)}</div>
         {!list.length && <p className="hint pad">{q ? `Nothing matches “${q}”.` : 'Nothing here yet.'}</p>}
       </div>
     </aside>
     {cur ? <main className="entry" key={cur.id}>
-      <header className="entryhead"><h1>{cur.name}</h1><span className="spring" /><Button small icon="copy" onClick={() => put({ ...structuredClone(cur), id: freshId(table, cur.name), name: `${cur.name} copy` })}>Duplicate</Button><Button small look="danger" icon="trash" onClick={remove}>Delete</Button></header>
+      <header className="entryhead"><h1>{label(cur)}</h1><span className="spring" /><KeepButton kind={kind} id={cur.id} name={cur.name} /><Button small icon="copy" onClick={() => put({ ...structuredClone(cur), id: freshId(table, cur.name), name: `${cur.name} copy` })}>Duplicate</Button><Button small look="danger" icon="trash" onClick={remove}>Delete</Button></header>
       {children(cur, (label, fn, key) => edit(label, (d) => fn((d[kind] as any)[cur.id]), key && `${kind}:${cur.id}:${key}`))}
     </main> : <Empty title={`No ${noun} yet`} />}
   </div>

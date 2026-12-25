@@ -1,7 +1,8 @@
 # CLAUDE.md — working on Global ROM Editor
 
-Browser-based Pokémon ROM editor. Everything client-side; ROMs never leave
-the user's machine. Read `docs/HANDOFF.md` before building features — it
+Two apps in one repo: the **game studio** (`index.html`; makes standalone
+games, see `docs/STUDIO.md`) and the original **ROM editor** (`rom.html`).
+Everything is client-side; ROMs never leave the user's machine. Read `docs/HANDOFF.md` before building features — it
 records the methodology, validated byte-format facts, and the roadmap.
 
 ## Commands
@@ -10,6 +11,10 @@ records the methodology, validated byte-format facts, and the roadmap.
 npm test         # vitest — must stay green; runs on synthetic fixtures only
 npm run build    # tsc --noEmit && vite build — both must pass
 npm run dev      # local dev server
+
+npm run desktop      # build and open the desktop game studio
+npm run dist         # installers for this computer's system
+npm run check:expansion  # the weekly emerald-expansion check, read-only
 
 npm run audit:formchanges <rom.gba>   # every battle form can revert
 ```
@@ -29,6 +34,8 @@ npm run audit:formchanges <rom.gba>   # every battle form can revert
 3. **No Nintendo data in the repo.** Tests use synthetic fixtures
    (`tests/fixtures.ts`) containing only public-knowledge signature bytes.
    Never commit ROMs, built or otherwise (.gitignore already blocks them).
+   The same goes for emerald-expansion assets, in commits, CI artifacts and
+   screenshots; `tests/studio-import.test.ts` guards this.
 4. **All edits go through `Rom` write helpers** (`src/core/rom.ts`) so
    change tracking, revert and IPS export keep working.
 5. **Data that outgrows its footprint relocates** via
@@ -39,6 +46,16 @@ npm run audit:formchanges <rom.gba>   # every battle form can revert
    one adapter, zero UI changes.
 
 ## Layout
+
+Studio:
+- `src/engine/` — project format, game runtime, battles (@pkmn/sim)
+- `src/studio/` — the editor; `src/player/` — finished games (`play.html`)
+- `src/import/` — emerald-expansion importer and asset library (no DOM, no Node)
+- `src/starter/` — original starter art and example game
+- `desktop/` — Electron shell, app exporter, smoke test
+- `community/emerald-expansion.json` — approved version; CI edits it on `main`
+
+ROM editor:
 
 - `src/core/` — engine (rom, scan, text codecs, ips, checksum, freespace,
   tiles, gba/{lz77,smol,compress,mapscan,maps,regionmap,trainers,wild,

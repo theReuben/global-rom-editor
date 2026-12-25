@@ -1,5 +1,6 @@
 /** Where projects live: folders on disk in the desktop app, IndexedDB in a browser. */
 import type { Assets, Project } from '../engine/project'
+import type { Approved } from '../import/approved'
 import { upgradeProject } from '../engine/pack'
 
 export interface ProjectInfo { id: string; title: string; updated: number; where?: string }
@@ -25,6 +26,14 @@ export interface DesktopApi {
   onProgress(f: (text: string) => void): () => void
   onClosing(f: () => Promise<boolean>): void
   showFile(path: string): void
+  libraryList(): Promise<any[]>
+  libraryLoad(id: string): Promise<Uint8Array>
+  librarySave(id: string, card: object, bytes: Uint8Array): Promise<void>
+  libraryRemove(id: string): Promise<void>
+  /** The approved emerald-expansion version file, as published. */
+  approved(): Promise<unknown>
+  /** Downloads that version's ZIP and checks it. */
+  downloadExpansion(a: Approved): Promise<Uint8Array>
 }
 declare global { interface Window { studioDesktop?: DesktopApi } }
 

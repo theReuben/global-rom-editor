@@ -1,0 +1,311 @@
+/**
+ * Reads a pokeemerald-expansion source tree: Pokémon with their sprites,
+ * stats, moves and evolutions, plus characters, trainers and credits.
+ * Field names and layouts were checked against the 1.18 sources.
+ */
+import { Dex } from '@pkmn/sim'
+import type { CharacterSprite, Credit, Evolution, Growth, Item, Species, Trainer } from '../engine/project'
+import { clean, Cpp, entries, enumValues, fields, parts, type Tok } from './cpp'
+import { hashOf, type Pack, type PackFiles, type Source } from './pack'
+import { pngInfo, readPal, recolour } from './png'
+
+const MARK = 'src/data/pokemon/species_info/'
+export const EXPANSION = 'emerald-expansion'
+
+/** Everything the importer may read; lets ZIP reading skip the other 80%. */
+export const wanted = (p: string) =>
+  /^(include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|items\.h|trainers\.party|object_events\/object_event_(graphics|pic_tables)\.h)|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal))/.test(p)
+
+/** Finds the project inside whatever folder or ZIP was chosen. */
+export function findRoot(paths: string[]): string | null {
+  const hit = paths.find((p) => p.includes(MARK))
+  return hit === undefined ? null : hit.slice(0, hit.indexOf(MARK))
+}
+
+const toID = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+const title = (s: string) => s.toLowerCase().replace(/(^|[\s_-])([a-z])/g, (_, a, b) => (a === '_' ? ' ' : a) + b.toUpperCase())
+/** Names the simulator spells differently. */
+const ALIAS: Record<string, string> = { asoneicerider: 'asoneglastrier', asoneshadowrider: 'asonespectrier' }
+const GROWTH: Record<string, Growth> = { GROWTH_MEDIUM_FAST: 'mediumFast', GROWTH_ERRATIC: 'erratic', GROWTH_FLUCTUATING: 'fluctuating', GROWTH_MEDIUM_SLOW: 'mediumSlow', GROWTH_FAST: 'fast', GROWTH_SLOW: 'slow' }
+
+export async function importExpansion(raw: Source, say: (text: string, done: number) => void = () => {}): Promise<{ pack: Pack; files: PackFiles }> {
+  const root = findRoot(raw.list())
+  if (root === null) throw new Error("This doesn't look like pokeemerald-expansion. Choose the whole folder, or the ZIP from its GitHub page.")
+  const have = new Set(raw.list().filter((p) => p.startsWith(root)).map((p) => p.slice(root.length)))
+  const used = new Map<string, Uint8Array>()
+  const bytes = async (p: string) => {
+    if (used.has(p)) return used.get(p)!
+    const b = have.has(p) ? await raw.read(root + p) : null
+    if (b) used.set(p, b)
+    return b
+  }
+  const read = async (p: string) => { const b = await bytes(p); return b ? new TextDecoder().decode(b) : '' }
+  const files: PackFiles = new Map()
+  const notes = new Map<string, Set<string>>()
+  const note = (kind: string, what: string) => { if (!notes.has(kind)) notes.set(kind, new Set()); notes.get(kind)!.add(what) }
+
+  /* Settings and constants */
+  say('Reading settings', 0)
+  const cpp = new Cpp()
+  cpp.define('TRUE', '1'); cpp.define('FALSE', '0')
+  const configs = [...have].filter((p) => /^include\/config\/.*\.h$/.test(p)).sort((a, b) => Number(b.endsWith('/general.h')) - Number(a.endsWith('/general.h')) || (a < b ? -1 : 1))
+  for (const f of configs) cpp.run(await read(f))
+  const versionText = await read('include/constants/expansion.h')
+  const ver = (k: string) => new RegExp(`EXPANSION_VERSION_${k}\\s+(\\d+)`).exec(versionText)?.[1]
+  const version = ver('MAJOR') ? `${ver('MAJOR')}.${ver('MINOR')}.${ver('PATCH')}` : 'unknown'
+  const dexNo = enumValues(cpp, cpp.run(await read('include/constants/pokedex.h')))
+  // SPECIES_DEOXYS = SPECIES_DEOXYS_NORMAL and friends share a number.
+  const speciesText = await read('include/constants/species.h')
+  const numbers = enumValues(cpp, cpp.run(speciesText))
+  const byNumber = new Map<number, string[]>()
+  for (const [k, n] of numbers) if (k.startsWith('SPECIES_')) byNumber.set(n, [...(byNumber.get(n) ?? []), k])
+  const defined = new Map([...clean(speciesText).matchAll(/#define\s+(SPECIES_\w+)\s+(SPECIES_\w+)/g)].map((m) => [m[1], m[2]]))
+
+  /* Symbol → picture file */
+  const pictures = new Map<string, { path: string; tiles?: [number, number] }>()
+  const readGraphics = async (file: string) => {
+    const t = cpp.run(await read(file))
+    for (let i = 0; i < t.length; i++) {
+      if (!/^INC(GFX|BIN)_/.test(t[i]) || t[i + 1] !== '(') continue
+      let j = i
+      while (j > 0 && t[j] !== '[') j--
+      const args = parts(t.slice(i, i + 40)), first = args[0]?.[0]?.slice(1, -1)
+      if (!first) continue
+      // Older versions name the converted file; the picture has the same stem.
+      const ext = /\.gbapal/.test(first) ? '.pal' : /\.(png|pal)$/.test(first) ? '' : '.png'
+      let path = ext ? first.replace(/\.[^/]*$/, ext) : first
+      if (!have.has(path) && path.endsWith('.pal') && have.has(path.replace(/\.pal$/, '.png'))) path = path.replace(/\.pal$/, '.png')
+      const size = /-mwidth (\d+) -mheight (\d+)/.exec(args[2]?.[0] ?? '')
+      pictures.set(t[j - 1], { path, tiles: size ? [Number(size[1]), Number(size[2])] : undefined })
+    }
+  }
+  for (const f of ['pokemon', 'trainers', 'items']) await readGraphics(`src/data/graphics/${f}.h`)
+  await readGraphics('src/data/object_events/object_event_graphics.h')
+
+  /** Copies a picture in, with the right palette, and returns its new path. */
+  const take = async (symbol: string, to: string, paletteSymbol?: string): Promise<string | undefined> => {
+    const src = pictures.get(symbol)?.path
+    const b = src ? await bytes(src) : null
+    if (!b || !pngInfo(b)) return undefined
+    const pal = paletteSymbol ? pictures.get(paletteSymbol)?.path : undefined
+    files.set(to, recolour(b, pal?.endsWith('.pal') ? readPal(await read(pal)) : undefined))
+    return to
+  }
+
+  /* Pokémon */
+  const strings = new Map<string, string>()
+  const readStrings = (t: Tok[]) => { for (let i = 0; i + 4 < t.length; i++) if (isGlobal(t[i]) && t[i + 1] === '[' && t[i + 2] === ']' && t[i + 3] === '=') strings.set(t[i], cpp.text(t.slice(i + 4, t.indexOf(';', i)))) }
+  readStrings(cpp.run(await read(`${MARK}shared_dex_text.h`)))
+  const gen = Math.max(1, Math.min(9, cpp.number(['P_LVL_UP_LEARNSETS']) + 1))
+  const learnsets = new Map<string, { level: number; move: string }[]>()
+  const moveIds = new Map<string, string>()
+  const moveId = (c: string) => {
+    if (!moveIds.has(c)) { const id = toID(c.replace(/^MOVE_/, '')); const m = Dex.moves.get(id); if (!m.exists) note('Moves the battle engine doesn’t know', title(c.replace(/^MOVE_/, ''))); moveIds.set(c, m.exists ? m.id : '') }
+    return moveIds.get(c)!
+  }
+  {
+    const files2 = [`src/data/pokemon/level_up_learnsets/gen_${gen}.h`, 'src/data/pokemon/level_up_learnsets.h'].filter((f) => have.has(f))
+    // Keep LEVEL_UP_MOVE(…) as written: it is easier to read than its expansion.
+    const t = cpp.run((await read(files2[0] ?? '')).replace(/^\s*#define LEVEL_UP_.*$/gm, ''))
+    for (let i = 0; i < t.length; i++) {
+      if (!/LevelUpLearnset$/.test(t[i]) || t[i + 1] !== '[') continue
+      const list: { level: number; move: string }[] = []
+      const end = t.indexOf(';', i)
+      for (let j = i; j < end; j++) if (t[j] === 'LEVEL_UP_MOVE') { const [lv, mv] = parts(t.slice(j, j + 12)); const move = moveId(mv[0]); if (move) list.push({ level: Math.max(1, cpp.number(lv)), move }) }
+      learnsets.set(t[i], list.sort((a, b) => a.level - b.level))
+      i = end
+    }
+  }
+
+  const species: Record<string, Species> = {}, characters: Record<string, CharacterSprite> = {}
+  const rows = new Map<string, Map<string, Tok[]>>()
+  const infoFiles = [...have].filter((p) => new RegExp(`^${MARK}gen_\\d+_families\\.h$`).test(p)).sort()
+  for (const f of infoFiles) {
+    const t = cpp.run(await read(f))
+    readStrings(t)
+    for (const [k, v] of entries(t)) if (k.startsWith('SPECIES_')) {
+      // Battle shapes are written straight in the table; OVERWORLD(…) is a helper macro.
+      const row = fields(cpp.resolve(v)), ow = v.indexOf('OVERWORLD')
+      if (ow >= 0) row.set('overworld', v.slice(ow, ow + 60))
+      rows.set(k, row)
+    }
+  }
+  const speciesId = (c: string) => {
+    let k = c
+    for (let i = 0; i < 4 && !rows.has(k) && defined.has(k); i++) k = defined.get(k)!
+    if (!rows.has(k)) k = byNumber.get(numbers.get(k) ?? -1)?.find((x) => rows.has(x)) ?? k
+    return rows.has(k) ? toID(k.replace('SPECIES_', '')) : ''
+  }
+  const abilityId = (c: string) => {
+    const id = toID(c.replace(/^ABILITY_/, ''))
+    if (!c || id === 'none') return ''
+    const a = Dex.abilities.get(ALIAS[id] ?? id)
+    if (!a.exists) note('Abilities the battle engine doesn’t know', title(c.replace(/^ABILITY_/, '')))
+    return a.exists ? a.id : ''
+  }
+  const itemsUsed = new Map<string, 'evolve' | 'held'>()
+  let done = 0
+  for (const [key, f] of rows) {
+    if (++done % 40 === 0) { say('Reading Pokémon', 0.05 + (done / rows.size) * 0.75); await pause() }
+    const id = toID(key.replace('SPECIES_', '')), n = (k: string) => (f.has(k) ? cpp.number(f.get(k)!) : 0)
+    if (key === 'SPECIES_NONE' || key === 'SPECIES_EGG' || !n('baseHP')) continue
+    const dir = `expansion/pokemon/${id}`, sym = (k: string) => cpp.name(f.get(k))
+    const front = await take(sym('frontPic'), `${dir}/front.png`, sym('palette'))
+    const back = await take(sym('backPic'), `${dir}/back.png`, sym('palette'))
+    if (!front) { note('Pokémon without a front picture', title(key.replace('SPECIES_', ''))); continue }
+    const name = cpp.text(f.get('speciesName')).replace(/\{[^}]*\}/g, '') || title(key.replace('SPECIES_', ''))
+    const types = [...new Set(parts(cpp.resolve(f.get('types') ?? [])).map((t) => title(cpp.name(t).replace('TYPE_', ''))))].filter(Boolean)
+    const gender = f.get('genderRatio') ?? [], g0 = cpp.name(gender)
+    const abilities = parts(cpp.resolve(f.get('abilities') ?? [])).map((a) => abilityId(cpp.name(a)))
+    const desc = f.get('description') ?? []
+    const learnset = learnsets.get(cpp.name(f.get('levelUpLearnset'))) ?? []
+    if (!learnset.length) note('Pokémon without level-up moves', name)
+    const num = dexNo.get(cpp.name(f.get('natDexNum'))) ?? 0
+    const rest = key.replace('SPECIES_', '').split('_').slice(toID(name) === id ? 99 : 0).join(' ')
+    const form = title(rest).replace(new RegExp(`^${name.replace(/[^A-Za-z0-9]+/g, '.?').replace(/[.*+?^${}()|[\]\\]/g, (c) => (c === '.' || c === '?' ? c : '\\' + c))}\\s*`, 'i'), '').trim()
+    const ow = parts(f.get('overworld')), owSym = cpp.name(ow[0]).replace('sPicTable_', 'gObjectEventPic_')
+    const s: Species = {
+      id, name, num, types: types.length ? types.slice(0, 2) : ['Normal'], ...(form && toID(form) !== id ? { form } : {}),
+      stats: { hp: n('baseHP'), atk: n('baseAttack'), def: n('baseDefense'), spa: n('baseSpAttack'), spd: n('baseSpDefense'), spe: n('baseSpeed') },
+      abilities: [abilities[0] ?? '', abilities[1] ?? '', abilities[2] ?? ''],
+      catchRate: Math.max(1, n('catchRate')), expYield: Math.max(1, Math.round(n('expYield'))), growth: GROWTH[cpp.name(f.get('growthRate'))] ?? 'mediumFast',
+      female: g0 === 'MON_GENDERLESS' ? null : g0 === 'MON_FEMALE' ? 100 : g0 === 'MON_MALE' ? 0 : g0 === 'PERCENT_FEMALE' ? cpp.number(parts(gender)[0]) : 50,
+      height: n('height') / 10, weight: n('weight') / 10, category: cpp.text(f.get('categoryName')),
+      dex: (cpp.text(desc) || strings.get(cpp.name(desc)) || '').replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' ').trim(),
+      learnset, evolutions: evolutions(f.get('evolutions')),
+      sprites: { front, back: back ?? front, shinyFront: await take(sym('frontPic'), `${dir}/shiny-front.png`, sym('shinyPalette')), icon: await take(sym('iconSprite'), `${dir}/icon.png`) },
+    }
+    if (back) s.sprites.shinyBack = await take(sym('backPic'), `${dir}/shiny-back.png`, sym('shinyPalette'))
+    const walk = await take(owSym, `${dir}/overworld.png`, cpp.name(ow[5]))
+    if (walk) {
+      const i = pngInfo(files.get(walk)!)!
+      if (i.w >= i.h * 6) { s.sprites.overworld = walk; characters[`mon-${id}`] = { id: `mon-${id}`, name: form ? `${name} (${form})` : name, image: walk, frameW: i.h, frameH: i.h, layout: 'pairs6', group: 'Pokémon' } } else files.delete(walk)
+    }
+    species[id] = s
+  }
+
+  function evolutions(t: Tok[] | undefined): Evolution[] {
+    const out: Evolution[] = []
+    for (const e of parts(t)) {
+      const [how, arg, target, cond] = parts(e), to = target ? speciesId(cpp.name(target)) : '', kind = cpp.name(how)
+      if (!to || kind === 'EVO_NONE') continue
+      const needs = cond ? parts(cond).map((c) => parts(c).map((x) => x.join(' '))) : []
+      const words = needs.map((c) => c[0] === 'IF_MIN_FRIENDSHIP' ? 'High friendship' : title(c.map((x) => x.replace(/^(IF|TIME|ITEM|MOVE|SPECIES|TYPE|REGION|MAPSEC|WEATHER|NATURE|MON)_/, '')).join(' ')))
+      const extra = needs.filter((c) => c[0] !== 'IF_MIN_FRIENDSHIP')
+      const level = cpp.number(arg ?? [])
+      if (kind === 'EVO_ITEM') { const c = cpp.name(arg); itemsUsed.set(c, 'evolve'); if (extra.length) out.push({ method: 'other', item: toID(c.replace('ITEM_', '')), to, note: `Use ${title(c.replace('ITEM_', ''))}: ${words.join(', ')}` }); else out.push({ method: 'item', item: toID(c.replace('ITEM_', '')), to }) }
+      else if (kind === 'EVO_LEVEL' && !extra.length && needs.length) out.push({ method: 'friendship', to })
+      else if (kind === 'EVO_LEVEL' && !needs.length && level > 1) out.push({ method: 'level', level, to })
+      else out.push({ method: 'other', to, ...(level > 1 && kind === 'EVO_LEVEL' ? { level } : {}), note: [kind === 'EVO_LEVEL' ? (level > 1 ? `Level ${level}` : 'Level up') : title(kind.replace('EVO_', '')), ...words].join(', ') })
+    }
+    return out
+  }
+  // Names such as SPECIES_CASTFORM that stand for a form.
+  const aliases = new Map<string, string>()
+  for (const k of [...defined.keys(), ...numbers.keys()]) if (k.startsWith('SPECIES_') && !rows.has(k)) { const id = speciesId(k); if (species[id]) aliases.set(toID(k.replace('SPECIES_', '')), id) }
+  if (!Object.keys(species).length) throw new Error('No Pokémon could be read from this copy. It may be from a version this studio doesn’t support yet.')
+  // Evolutions can only point at Pokémon that made it in.
+  for (const s of Object.values(species)) s.evolutions = s.evolutions.filter((e) => species[e.to])
+
+  /* Characters */
+  say('Reading characters', 0.82)
+  const tables = await read('src/data/object_events/object_event_pic_tables.h')
+  for (const m of clean(tables).matchAll(/sPicTable_(\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)) {
+    const pic = /(overworld_ascending_frames|overworld_frame)\((\w+)\s*,\s*(\d+)\s*,\s*(\d+)/.exec(m[2])
+    const src = pic && pictures.get(pic[2])
+    if (!pic || !src?.path.startsWith('graphics/object_events/pics/people/')) continue
+    const b = await bytes(src.path), info = b && pngInfo(b)
+    if (!b || !info) continue
+    const frameW = Number(pic[3]) * 8, frameH = Number(pic[4]) * 8
+    const order = pic[1] === 'overworld_frame' ? [...m[2].matchAll(/overworld_frame\(\w+\s*,\s*\d+\s*,\s*\d+\s*,\s*(\d+)\s*\)/g)].map((x) => Number(x[1])) : Array.from({ length: info.w / frameW }, (_, i) => i)
+    // Standing: down, up, left. Special poses such as fishing are laid out differently.
+    if (info.h !== frameH || order[0] !== 0 || order[1] !== 1 || order[2] !== 2) continue
+    const walks = order.length >= 9 && order.slice(0, 9).every((x, i) => x === i)
+    if (/(Bike|Fishing|Surfing|Underwater|FieldMove|Decorating|Watering)/.test(m[1])) continue
+    const stem = src.path.split('/').pop()!.replace('.png', ''), path = `expansion/characters/${src.path.slice('graphics/object_events/pics/people/'.length)}`
+    const id = `ex-${toID(m[1])}`
+    if (!files.has(path)) files.set(path, recolour(b))
+    characters[id] = { id, name: title(m[1].replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/ Normal$/, '')) || title(stem), image: path, frameW, frameH, layout: walks ? 'walk9' : 'stand3', group: 'Emerald' }
+  }
+
+  /* Trainers */
+  say('Reading trainers', 0.88)
+  const portraitBySlug = new Map<string, string>()
+  for (const [sym, { path }] of pictures) {
+    if (!sym.startsWith('gTrainerFrontPic_') || sym.endsWith('_None')) continue
+    const id = toID(sym.slice(17)), to = await take(sym, `expansion/trainers/${path.split('/').pop()}`, sym.replace('FrontPic', 'Palette'))
+    if (!to) continue
+    portraitBySlug.set(id, to)
+    portraitBySlug.set(toID(path.split('/').pop()!.replace('.png', '')), to)
+  }
+  const trainers: Record<string, Trainer> = {}
+  const nameToId = new Map(Object.values(species).map((s) => [toID(s.name) + toID(s.form ?? ''), s.id]))
+  for (const s of Object.values(species)) if (!s.form) nameToId.set(toID(s.name), s.id)
+  for (const block of clean(await read('src/data/trainers.party')).split(/^===\s*/m).slice(1)) {
+    const key = /^TRAINER_(\w+)/.exec(block)?.[1]
+    if (!key || key === 'NONE') continue
+    const [head, ...mons] = block.slice(block.indexOf('\n') + 1).trim().split(/\n\s*\n/)
+    const h = new Map(head.split('\n').map((l) => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()] as [string, string] }))
+    const party: Trainer['party'] = []
+    for (const m of mons) {
+      const lines = m.trim().split('\n').map((l) => l.trim()), top = /^(.*?)(?:\s*@\s*(.+))?$/.exec(lines[0])!
+      const plain = top[1].replace(/\s*\((M|F)\)\s*$/, ''), inner = /\(([^)]+)\)\s*$/.exec(plain)?.[1] ?? plain
+      const sp = inner.startsWith('SPECIES_') ? speciesId(inner) : (nameToId.get(toID(inner)) ?? (species[toID(inner)] ? toID(inner) : (aliases.get(toID(inner)) ?? '')))
+      if (!sp) { note('Trainer Pokémon that weren’t found', inner); continue }
+      const heldName = top[2]?.replace(/^ITEM_/, '') ?? '', held = toID(heldName)
+      if (held) itemsUsed.set(`ITEM_${heldName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`, itemsUsed.get(`ITEM_${heldName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`) ?? 'held')
+      party.push({ species: sp, level: Number(/^Level:\s*(\d+)/m.exec(m)?.[1] ?? 100), item: held, moves: lines.filter((l) => l.startsWith('- ')).map((l) => moveId(l.slice(2).startsWith('MOVE_') ? l.slice(2) : `MOVE_${l.slice(2)}`)).filter(Boolean).slice(0, 4) })
+    }
+    if (!party.length) continue
+    const pic = h.get('Pic') ?? '', sprite = portraitBySlug.get(toID(pic)) ?? portraitBySlug.get(toID(pic.replace(/^RS /, 'Ruby Sapphire ')))
+    if (!sprite) note('Trainer pictures that weren’t found', pic)
+    const ai = h.get('AI') ?? ''
+    trainers[`ex-${toID(key)}`] = {
+      id: `ex-${toID(key)}`, name: title(h.get('Name') ?? ''), title: title(h.get('Class') ?? '').replace(/^Pkmn/i, 'Pokémon'), sprite: sprite ?? '', party: party.slice(0, 6),
+      money: party[party.length - 1].level * 40, before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: /Smart|Ace|Predict/i.test(ai) ? 'smart' : /Basic|Check Bad/i.test(ai) ? 'normal' : 'easy', music: 'chip:trainer',
+    }
+  }
+
+  /* Items the above rely on */
+  say('Reading items', 0.94)
+  const items: Record<string, Item> = {}
+  for (const [k, v] of entries(cpp.run((await read('src/data/items.h')).replace(/^\s*#define ITEM_NAME.*$/gm, '')))) {
+    const use = itemsUsed.get(k)
+    if (!use) continue
+    const f = fields(cpp.resolve(v)), id = toID(k.replace('ITEM_', ''))
+    const icon = await take(cpp.name(f.get('iconPic')), `expansion/items/${id}.png`, cpp.name(f.get('iconPalette')))
+    const real = Dex.items.get(id)
+    if (use === 'held' && !real.exists) note('Held items the battle engine doesn’t know', title(id))
+    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: use === 'evolve' ? { kind: 'evolve' } : real.exists ? { kind: 'held', as: id } : { kind: 'none' } }
+  }
+  for (const t of Object.values(trainers)) for (const m of t.party) if (m.item && !items[m.item]) m.item = ''
+  for (const s of Object.values(species)) for (const e of s.evolutions) if (e.item && !items[e.item]) { note('Evolution items that weren’t found', e.item); delete e.item; if (e.method === 'item') { e.method = 'other'; e.note = 'Needs an item' } }
+
+  /* Credits */
+  const people: { name: string; art: boolean }[] = []
+  try { for (const c of JSON.parse(await read('.all-contributorsrc')).contributors) people.push({ name: c.name, art: c.contributions.includes('design') }) } catch {
+    for (const m of (await read('CREDITS.md')).matchAll(/<sub><b>([^<]+)<\/b><\/sub>([\s\S]*?)<\/td>/g)) people.push({ name: m[1], art: /title="Design"/.test(m[2]) })
+  }
+  const artists = people.filter((p) => p.art).map((p) => p.name)
+  const credits: Credit[] = [
+    { what: `Pokémon, characters and trainers from pokeemerald-expansion ${version}`, who: 'RHH (Rom Hacking Hideout)' },
+    ...(artists.length ? [{ what: 'pokeemerald-expansion art and design', who: artists.join(', ') }] : []),
+    ...(people.length ? [{ what: 'pokeemerald-expansion contributors', who: people.map((p) => p.name).join(', ') }] : []),
+    { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' },
+  ]
+  if (!people.length) note('Credits', 'The list of contributors was missing from this copy.')
+
+  say('Finishing', 0.97)
+  const shown = new Set<string>()
+  JSON.stringify([species, characters, trainers, items], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
+  const pack: Pack = {
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, credits,
+    notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
+  }
+  say('Done', 1)
+  return { pack, files }
+}
+const isGlobal = (t: string) => /^[gs][A-Z]\w*$/.test(t)
+/** Lets the window repaint during a long import. */
+const pause = () => new Promise<void>((r) => setTimeout(r))
