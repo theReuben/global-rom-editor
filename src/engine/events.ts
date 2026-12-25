@@ -117,8 +117,8 @@ export class Events {
         if (i >= 0) await g.learn(s.party[i], b.move)
         return
       }
-      case 'trainerBattle': return g.trainerBattle(b.trainer, b.canLose)
-      case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose })
+      case 'trainerBattle': return g.trainerBattle(b.trainer, b)
+      case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined })
       case 'heal':
         for (const m of s.party) healMon(p, m, g.gd.ppOf)
         s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }

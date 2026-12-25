@@ -48,7 +48,7 @@ export function createMon(
   species: string,
   level: number,
   ppOf: PpOf,
-  opts: { moves?: string[]; item?: string; perfect?: boolean; random?: () => number } = {},
+  opts: { moves?: string[]; item?: string; perfect?: boolean; random?: () => number; ability?: string; nature?: string; ivs?: Stats; evs?: Stats; shiny?: boolean } = {},
 ): Mon {
   const s = p.species[species]
   if (!s) throw new Error(`Unknown Pokémon "${species}"`)
@@ -72,6 +72,11 @@ export function createMon(
     moves: moves.map((id) => ({ id, pp: ppOf(id) })),
     hp: 0, status: '', item: opts.item ?? '', friendship: 70,
   }
+  if (opts.ability) mon.ability = opts.ability
+  if (opts.nature && NATURES[opts.nature]) mon.nature = opts.nature
+  if (opts.ivs) mon.ivs = { ...opts.ivs }
+  if (opts.evs) mon.evs = { ...opts.evs }
+  if (opts.shiny) mon.shiny = true
   mon.hp = monStats(p, mon).hp
   return mon
 }

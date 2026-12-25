@@ -267,12 +267,16 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     return drawn.get(n)!
   }
   if (T && !portraits && !g.trainerSprite) note('Not found in this ROM', 'trainer pictures')
+  // One strength from 0 to 255 for all of them, or one each; the Speed comes before the two special ones.
+  const potential = (m: { iv: number | null; ivs: number[] | null }) => { const n = Math.floor(((m.iv ?? 0) * 31) / 255), v = m.ivs ?? Array(6).fill(Math.min(31, n)); return { hp: v[0], atk: v[1], def: v[2], spe: v[3], spa: v[4], spd: v[5] } }
   for (const e of T?.entries ?? []) {
     const t = T!.read(e.id), party = t.partySize > 0 && t.partySize <= 6 ? T!.party(e.id) : []
-    const mons = party.flatMap((m) => { const sp = monIds.get(m.species); return sp && m.level > 0 && m.level <= 100 ? [{ species: sp, level: m.level, item: m.item ? itemId(m.item) : '', moves: (m.moves ?? []).flatMap((x) => (x && moveIds.has(x) ? [moveIds.get(x)!] : [])) }] : [] })
+    const mons = party.flatMap((m) => { const sp = monIds.get(m.species); return sp && m.level > 0 && m.level <= 100 ? [{ species: sp, level: m.level, item: m.item ? itemId(m.item) : '', moves: (m.moves ?? []).flatMap((x) => (x && moveIds.has(x) ? [moveIds.get(x)!] : [])), ivs: potential(m) }] : [] })
+    const meds = t.items.flatMap((x) => (x ? [itemId(x)] : [])).filter(Boolean)
     if (!e.id || !e.name.trim() || !mons.length || mons.length !== party.length) continue
     const id = `${P}-${e.id}`
     trainers[id] = {
+      ...(t.doubleBattle ? { double: true } : {}), ...(meds.length ? { items: meds } : {}),
       id, name: calm(e.name), title: calm(T!.classOptions?.find((c) => c.value === t.trainerClass)?.label ?? '').replace(/^Pkmn|^Pok[eé]mon/i, 'Pokémon'), sprite: portrait(t.pic), party: mons, money: mons[mons.length - 1].level * 40,
       before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: wide ? (t.aiFlags & ~7 ? 'smart' : t.aiFlags ? 'normal' : 'easy') : t.aiFlags & ~7 ? 'smart' : t.aiFlags & 6 ? 'smart' : t.aiFlags & 1 ? 'normal' : 'easy', music: heard.against(t.trainerClass) || heard.music.trainer || 'chip:trainer',
     }

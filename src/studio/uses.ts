@@ -33,10 +33,10 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
   }
   const inBlock = (b: Block) =>
     (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'shop' && b.items.includes(id)))) ||
-    (kind === 'trainers' && 'trainer' in b && b.trainer === id) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
+    (kind === 'trainers' && 'trainer' in b && (b.trainer === id || b.second === id || b.partner === id)) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
   for (const s of allScripts(p)) if ([...walkBlocks(s.script)].some(inBlock)) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })
-  for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id)))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)
+  for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id))) || (kind === 'items' && t.items?.includes(id))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)
   for (const s of Object.values(p.species)) {
     if (kind === 'species' && (s.evolutions.some((e) => e.to === id) || s.mega?.some((m) => m.to === id))) on(`${s.name} turns into it`, 'pokemon', s.id)
     if (kind === 'moves' && s.learnset.some((l) => l.move === id)) on(`${s.name} learns it`, 'pokemon', s.id)

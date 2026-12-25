@@ -18,24 +18,28 @@ import { maxPp, monName, monStats, setLevel, type Mon } from './mon'
 export type Who = 'you' | 'foe'
 export type BattleEvent =
   | { t: 'msg'; text: string }
-  | { t: 'send'; who: Who; index: number; hp: number; max: number; status: Status }
-  | { t: 'recall'; who: Who }
-  | { t: 'move'; who: Who; move: string; type: string; category: string; missed: boolean }
-  | { t: 'hp'; who: Who; hp: number; max: number; hit: boolean; effect: 0 | 1 | -1 }
-  | { t: 'status'; who: Who; status: Status }
-  | { t: 'stat'; who: Who; up: boolean }
+  /** `slot` is always which of the two spots on that side, in double battles. */
+  | { t: 'send'; who: Who; slot: number; mon: Mon; key: string; index: number; hp: number; max: number; status: Status }
+  | { t: 'recall'; who: Who; slot: number }
+  | { t: 'move'; who: Who; slot: number; at: [Who, number] | null; move: string; type: string; category: string; missed: boolean }
+  | { t: 'hp'; who: Who; slot: number; hp: number; max: number; hit: boolean; effect: 0 | 1 | -1 }
+  | { t: 'status'; who: Who; slot: number; status: Status }
+  | { t: 'stat'; who: Who; slot: number; up: boolean }
   /** Took on another form; `species` is one of the project's. */
-  | { t: 'form'; who: Who; species: string }
-  | { t: 'faint'; who: Who }
+  | { t: 'form'; who: Who; slot: number; species: string }
+  /** The two on that side changed places. */
+  | { t: 'swap'; who: Who }
+  | { t: 'faint'; who: Who; slot: number }
   | { t: 'exp'; index: number; from: number; to: number }
   | { t: 'level'; index: number; level: number; max: number; hp: number }
   | { t: 'learn'; index: number; move: string; needsRoom: boolean }
-  | { t: 'ball'; item: string; shakes: number; caught: boolean }
+  | { t: 'ball'; slot: number; item: string; shakes: number; caught: boolean }
   | { t: 'end'; result: Result }
 
 export type Result = 'win' | 'lose' | 'run' | 'caught'
 export type Action =
-  | { kind: 'move'; slot: number; mega?: boolean }
+  /** `target`: 1 or 2 for the foe's spots, -1 or -2 for your own; only for moves that `aim`. */
+  | { kind: 'move'; slot: number; mega?: boolean; target?: number }
   | { kind: 'switch'; index: number }
   | { kind: 'item'; item: string; index: number }
   | { kind: 'ball'; item: string }
@@ -49,12 +53,20 @@ export interface MoveChoice {
   pp: number | null
   maxPp: number | null
   disabled: boolean
+  /** In double battles: who it can be pointed at, or '' when that's not a choice. */
+  aim: '' | 'any' | 'foe' | 'ally' | 'mine'
 }
 
 export interface BattleSetup {
   party: Mon[]
   foes: Mon[]
   trainer?: Trainer | null
+  /** Two at a time, when both sides can. */
+  double?: boolean
+  /** A second opponent, and their Pokémon. */
+  second?: { trainer: Trainer; mons: Mon[] } | null
+  /** Someone fighting at your side, choosing for themselves. */
+  partner?: { trainer: Trainer; mons: Mon[] } | null
   /** Already going on outside; lasts all battle. */
   weather?: string
   seed?: [number, number, number, number]
@@ -104,26 +116,41 @@ export class BattleSession {
   private battle: any
   private logPos = 0
   private runs = 0
-  private fought = new Set<number>()
+  /** Who has faced each foe, by its place in their team. */
+  private fought = new Map<number, Set<number>>()
+  readonly double: boolean
+  readonly allies: Mon[]
+  /** Medicine each opponent has left. */
+  private bags: string[][]
+  caught: Mon | null = null
   private out: BattleEvent[] = []
   private random: () => number
 
   constructor(readonly p: Project, readonly gd: GameDex, readonly setup: BattleSetup) {
     this.party = setup.party
-    this.foes = setup.foes
     this.wild = !setup.trainer
+    const healthy = this.party.filter((m) => m.hp > 0).length, foes = setup.foes.length + (setup.second?.mons.length ?? 0)
+    if (!healthy) throw new Error('No Pokémon able to battle')
+    this.double = !!(setup.double || setup.second || setup.partner) && foes > 1 && healthy + (setup.partner?.mons.length ?? 0) > 1
+    this.allies = this.double ? (setup.partner?.mons ?? []) : []
+    this.foes = [...setup.foes, ...(setup.second?.mons ?? [])]
+    this.bags = [setup.trainer, setup.second?.trainer, setup.partner?.trainer].map((t) => [...(t?.items ?? [])])
     this.random = setup.random ?? Math.random
     const seed = setup.seed ?? [0, 0, 0, 0].map(() => Math.floor(this.random() * 65536))
-    this.battle = new Battle({ formatid: gd.format.id, format: gd.format, seed: seed.join(',') as any }, gd.dex)
+    this.battle = new Battle({ formatid: gd.format.id, format: this.double ? { ...gd.format, gameType: 'doubles' } : gd.format, seed: seed.join(',') as any }, gd.dex)
     // Lets Pokémon that Mega Evolve by knowing a move do so in every generation.
     this.battle.ruleTable.set('+tag:past', '')
-    const lead = this.party.findIndex((m) => m.hp > 0)
-    if (lead < 0) throw new Error('No Pokémon able to battle')
-    const order = [lead, ...this.party.map((_, i) => i).filter((i) => i !== lead)]
-    this.battle.setPlayer('p1', { name: 'You', team: order.map((i) => this.set(this.party[i], `m${i}`)) })
-    for (const i of order) this.prime(this.sim('you', i), this.party[i])
+    const lead = this.party.findIndex((m) => m.hp > 0), rest = this.party.map((_, i) => i).filter((i) => i !== lead)
+    // Whoever can fight goes first; a partner always takes the second spot.
+    if (this.double) rest.sort((a, b) => Number(this.party[a].hp <= 0) - Number(this.party[b].hp <= 0))
+    const order = [lead, ...rest].map((i) => `m${i}`)
+    order.splice(1, 0, ...this.allies.map((_, i) => `a${i}`))
+    this.battle.setPlayer('p1', { name: 'You', team: order.map((k) => this.set(this.monAt(k), k)) })
+    for (const i of this.party.keys()) this.prime(this.sim('you', i), this.party[i])
     // Adding the second side starts the battle.
-    this.battle.setPlayer('p2', { name: 'Foe', team: this.foes.map((m, i) => this.set(m, `f${i}`)) })
+    const theirs = this.foes.map((_, i) => `f${i}`)
+    if (setup.second && this.double) theirs.splice(1, 0, ...theirs.splice(setup.foes.length, 1))
+    this.battle.setPlayer('p2', { name: 'Foe', team: theirs.map((k) => this.set(this.monAt(k), k)) })
   }
 
   /* ------------------------------------------------------------ reading */
@@ -133,12 +160,36 @@ export class BattleSession {
     const key = (who === 'you' ? 'm' : 'f') + i
     return this.side(who).pokemon.find((x: any) => x.name === key)
   }
-  private activeSim(who: Who) { return this.side(who).active[0] }
-  activeIndex(who: Who): number {
-    const a = this.activeSim(who) ?? this.side(who).pokemon[0]
+  /** By the names given to the simulator: m, a or f, then the place in that team. */
+  private monAt(key: string): Mon { return (key[0] === 'm' ? this.party : key[0] === 'a' ? this.allies : this.foes)[Number(key.slice(1))] }
+  private activeSim(who: Who, slot = 0) { return this.side(who).active[slot] }
+  private slots(who: Who): any[] { return this.side(who).active.filter((x: any) => x && !x.fainted) }
+  activeIndex(who: Who, slot = 0): number {
+    const a = this.activeSim(who, slot) ?? this.side(who).pokemon[slot]
     return Number(a.name.slice(1))
   }
-  active(who: Who): Mon { return (who === 'you' ? this.party : this.foes)[this.activeIndex(who)] }
+  active(who: Who, slot = 0): Mon { return this.monAt((this.activeSim(who, slot) ?? this.side(who).pokemon[slot]).name) }
+  /** Spots someone is standing in. */
+  standing(who: Who): number[] { return this.side(who).active.flatMap((x: any, i: number) => (x && !x.fainted ? [i] : [])) }
+  private owner(key: string): Trainer | null | undefined { return key[0] === 'a' ? this.setup.partner?.trainer : key[0] === 'f' && Number(key.slice(1)) >= this.setup.foes.length ? this.setup.second?.trainer : this.setup.trainer }
+
+  /** Who decides for each spot on your side right now. */
+  private deciders(): ('you' | 'other' | 'pass')[] {
+    const s = this.side('you'), swap = this.battle.requestState === 'switch', free = (k: string) => s.pokemon.filter((x: any) => x.name[0] === k && !x.isActive && !x.fainted).length
+    let mine = free('m'), theirs = free('a')
+    return s.active.map((x: any, i: number) => {
+      if (!x) return 'pass'
+      if (!swap) return x.fainted || x.volatiles.commanding ? 'pass' : x.name[0] === 'm' ? 'you' : 'other'
+      if (!x.switchFlag) return 'pass'
+      if (s.slotConditions[i].revivalblessing) return x.name[0] === 'm' ? 'you' : 'other'
+      const first = x.name[0] === 'm' ? mine > 0 : theirs <= 0 && mine > 0
+      if (first) { mine--; return 'you' }
+      if (theirs > 0) { theirs--; return 'other' }
+      return 'pass'
+    })
+  }
+  /** Spots the player has to choose for; one, except in double battles. */
+  get picks(): number[] { return this.deciders().flatMap((d, i) => (d === 'you' ? [i] : [])) }
 
   /** What the player has to do next. */
   get waiting(): 'action' | 'switch' | 'over' {
@@ -151,26 +202,28 @@ export class BattleSession {
     return ({ raindance: 'rain', primordialsea: 'storm', sunnyday: 'sun', desolateland: 'sun', sandstorm: 'sandstorm', hail: 'snow', snowscape: 'snow', snow: 'snow' } as Record<string, Weather>)[this.battle.field.weather] ?? null
   }
 
-  moves(): MoveChoice[] {
-    const req = this.side('you').activeRequest?.active?.[0]
+  moves(slot = 0): MoveChoice[] {
+    const req = this.side('you').activeRequest?.active?.[slot]
     return (req?.moves ?? []).map((m: any) => {
       const i = this.gd.move(m.id)
-      return { id: m.id, name: i.name, type: i.type, category: i.category, pp: m.pp ?? null, maxPp: m.maxpp ?? null, disabled: !!m.disabled }
+      return { id: m.id, name: i.name, type: i.type, category: i.category, pp: m.pp ?? null, maxPp: m.maxpp ?? null, disabled: !!m.disabled, aim: this.double ? (AIMS[m.target] ?? '') : '' }
     })
   }
   /** Could the Pokémon out now Mega Evolve this turn? */
-  get canMega(): boolean { return !!this.side('you').activeRequest?.active?.[0]?.canMegaEvo }
-  get trapped(): boolean {
-    const a = this.side('you').activeRequest?.active?.[0]
+  get canMega(): boolean { return this.megaAt(0) }
+  megaAt(slot: number): boolean { return !!this.side('you').activeRequest?.active?.[slot]?.canMegaEvo }
+  private trapped(slot: number): boolean {
+    const a = this.side('you').activeRequest?.active?.[slot]
     return !!(a?.trapped || a?.maybeTrapped)
   }
   /** Revival Blessing asks for a fainted Pokémon instead of a healthy one. */
-  get reviving(): boolean {
-    return this.battle.requestState === 'switch' && !!this.side('you').slotConditions[0]?.revivalblessing
+  revivingAt(slot: number): boolean {
+    return this.battle.requestState === 'switch' && !!this.side('you').slotConditions[slot]?.revivalblessing
   }
-  canSwitchTo(i: number): boolean {
-    if (this.reviving) return !!this.party[i] && this.party[i].hp <= 0
-    return this.party[i]?.hp > 0 && i !== this.activeIndex('you')
+  get reviving(): boolean { return this.revivingAt(0) }
+  canSwitchTo(i: number, slot = 0): boolean {
+    if (this.revivingAt(slot)) return !!this.party[i] && this.party[i].hp <= 0
+    return this.party[i]?.hp > 0 && !this.side('you').active.some((x: any) => x?.name === `m${i}`)
   }
 
   /* ------------------------------------------------------------- acting */
@@ -178,32 +231,85 @@ export class BattleSession {
   /** Opening events; call once before the first action. */
   start(): BattleEvent[] {
     return this.collect(() => {
-      this.fought.add(this.activeIndex('you'))
       // An ability that brought its own weather has already won.
       const { weather } = this.setup, id = weather === 'hail' && this.p.rules.mechanics >= 9 ? 'snowscape' : weather
       if (id && !this.battle.field.weather && this.battle.field.setWeather(id, this.activeSim('foe'))) delete this.battle.field.weatherState.duration
     })
   }
 
-  act(a: Action): BattleEvent[] {
+  /** What's wrong with a choice, or null when it can go ahead. */
+  problem(a: Action, slot = 0): string | null {
+    switch (a.kind) {
+      case 'move': {
+        const m = this.moves(slot)[a.slot]
+        return m?.pp === 0 ? "There's no PP left for this move!" : m?.disabled ? `${m.name} can't be used right now!` : null
+      }
+      case 'switch': return this.battle.requestState === 'move' && this.trapped(slot) ? `${monName(this.p, this.active('you', slot))} can't be called back!` : null
+      case 'run': {
+        if (!this.wild) return "You can't run from a trainer battle!"
+        return this.trapped(slot) && this.active('you', slot).ability !== 'runaway' ? "You can't get away!" : null
+      }
+      case 'ball': return !this.wild ? "You can't catch someone else's Pokémon!" : this.standing('foe').length > 1 ? "You can't aim while there are two of them!" : null
+      case 'item': {
+        const item = this.p.items[a.item], e = item.effect
+        if (e.kind === 'flee') return this.wild ? null : "You can't run from a trainer battle!"
+        return (e.kind === 'boost' ? this.boosts(a.item, slot) : applyItem(this.p, item, { ...this.party[a.index] })) ? null : "It won't have any effect."
+      }
+    }
+  }
+
+  /** In a double battle, one choice for each of `picks`, in order. */
+  act(what: Action | Action[]): BattleEvent[] {
     if (this.result) return []
     return this.collect(() => {
-      switch (a.kind) {
-        case 'move': {
-          const m = this.moves()[a.slot]
-          if (m?.pp === 0) return this.msg("There's no PP left for this move!")
-          if (m?.disabled) return this.msg(`${m.name} can't be used right now!`)
-          return this.chooseMine(`move ${a.slot + 1}${a.mega && this.canMega ? ' mega' : ''}`)
-        }
-        case 'switch': {
-          const sim = this.sim('you', a.index)
-          return this.chooseMine(`switch ${this.side('you').pokemon.indexOf(sim) + 1}`)
-        }
-        case 'run': return this.run()
-        case 'ball': return this.throw(a.item)
-        case 'item': return this.useItem(a.item, a.index)
-      }
+      const list = Array.isArray(what) ? what : [what], picks = this.picks
+      for (const [i, a] of list.entries()) { const no = this.problem(a, picks[i]); if (no) return this.msg(no) }
+      this.commit(list)
     })
+  }
+
+  private commit(list: Action[]) {
+    const s = this.side('you'), todo = [...list], used: string[] = []
+    // Bag items and running happen before anyone moves.
+    const plans = this.deciders().map((d, slot) => {
+      if (d !== 'you') return d === 'other' && !this.result ? this.plan('you', slot, used) : 'skip'
+      const a = todo.shift()
+      if (!a || this.result) return 'skip'
+      if (a.kind === 'move') return `move ${a.slot + 1}${a.target && this.moves(slot)[a.slot]?.aim ? ` ${a.target}` : ''}${a.mega && this.megaAt(slot) ? ' mega' : ''}`
+      if (a.kind === 'switch') return `switch ${s.pokemon.indexOf(this.sim('you', a.index)) + 1}`
+      if (a.kind === 'run') { if (this.run(slot)) return 'skip'; todo.length = 0; return 'skip' }
+      if (a.kind === 'ball') this.throw(a.item)
+      else this.useItem(a.item, a.index, slot)
+      return 'skip'
+    })
+    if (this.result) return
+    if (!this.tell('you', plans)) { s.clearChoice(); return this.msg("You can't do that right now.") }
+    this.answer()
+  }
+  /** Passes one side's choices to the simulator, spot by spot. */
+  private tell(who: Who, plans: string[]): boolean {
+    const s = this.side(who)
+    s.clearChoice()
+    for (const [slot, plan] of plans.entries()) {
+      if (s.choice.actions.length > slot) continue
+      const [what, n, ...more] = plan.split(' ')
+      if (what === 'skip') s.choice.actions.push({ choice: 'pass' })
+      else if (what === 'switch' ? !s.chooseSwitch(n) : !s.chooseMove(Number(n), Number(more.find((x) => /^-?\d+$/.test(x)) ?? 0), more.includes('mega') && !s.choice.mega ? 'mega' : '')) return false
+    }
+    return true
+  }
+  /** Lets the foe choose, if it has to, and plays the turn. */
+  private answer() {
+    const s = this.side('foe')
+    if (!s.isChoiceDone()) {
+      const used: string[] = [], swap = this.battle.requestState === 'switch'
+      let bench = s.pokemon.filter((x: any) => !x.isActive && !x.fainted).length
+      const plans = s.active.map((x: any, i: number) => (!x || (swap ? !x.switchFlag || (!s.slotConditions[i].revivalblessing && bench-- <= 0) : x.fainted || x.volatiles.commanding) ? 'skip' : this.plan('foe', i, used)))
+      if (!this.tell('foe', plans)) { s.clearChoice(); s.autoChoose() }
+    }
+    // Places left empty on purpose don't count as unfinished.
+    for (const x of this.battle.sides) x.choice.forcedSwitchesLeft = 0
+    if (this.battle.allChoicesDone()) this.battle.commitChoices()
   }
 
   /** Answer to a 'learn' event that needed room; slot null = don't learn. */
@@ -238,28 +344,6 @@ export class BattleSession {
   }
   private msg(text: string) { this.out.push({ t: 'msg', text }) }
 
-  private chooseMine(choice: string) {
-    if (!this.battle.choose('p1', choice)) {
-      this.msg(this.trapped ? `${monName(this.p, this.active('you'))} can't be called back!` : "You can't do that right now.")
-      return
-    }
-    if (this.battle.requestState && !this.side('foe').isChoiceDone()) this.chooseFoe()
-  }
-
-  /** Lets the foe move while the player's turn went on something else. */
-  private skipMyTurn() {
-    const s = this.side('you')
-    s.clearChoice()
-    s.choice.actions = [{ choice: 'pass' }]
-    this.chooseFoe()
-  }
-
-  private chooseFoe() {
-    const s = this.side('foe')
-    const c = this.battle.requestState === 'switch' ? this.foeSwitch() : this.foeMove()
-    if (!this.battle.choose('p2', c)) { s.clearChoice(); s.autoChoose(); if (this.battle.allChoicesDone()) this.battle.commitChoices() }
-  }
-
   /** Runs any step that needs nothing from the player, like the foe sending out its next Pokémon. */
   private advance() {
     for (let guard = 0; guard < 20; guard++) {
@@ -268,8 +352,9 @@ export class BattleSession {
       if (this.battle.ended) return this.finish(this.battle.winner === 'You' ? 'win' : 'lose')
       const mine = this.side('you'), foe = this.side('foe')
       if (!this.battle.requestState) return
-      if (!mine.isChoiceDone() || foe.isChoiceDone()) return
-      this.chooseFoe()
+      if (!mine.isChoiceDone()) { if (this.picks.length) return; this.commit([]) }
+      else if (foe.isChoiceDone()) return
+      else this.answer()
     }
   }
 
@@ -278,108 +363,127 @@ export class BattleSession {
     this.out.push({ t: 'end', result })
   }
 
-  private run() {
-    if (!this.wild) return this.msg("You can't run from a trainer battle!")
-    if (this.trapped && this.active('you').ability !== 'runaway') return this.msg("You can't get away!")
-    const speed = (w: Who) => this.activeSim(w).getActionSpeed()
-    if (this.active('you').ability === 'runaway' || canRun(speed('you'), speed('foe'), this.runs++, this.random)) {
+  /** Whether you got away; if not, the turn is spent. */
+  private run(slot: number): boolean {
+    const fastest = (w: Who) => Math.max(...this.slots(w).map((x) => x.getActionSpeed()))
+    if (this.active('you', slot).ability === 'runaway' || canRun(fastest('you'), fastest('foe'), this.runs++, this.random)) {
       this.msg('Got away safely!')
-      return this.finish('run')
+      this.finish('run')
+      return true
     }
     this.msg("Couldn't get away!")
-    this.skipMyTurn()
+    return false
   }
 
   private throw(id: string) {
     const item = this.p.items[id]
-    if (!this.wild) return this.msg("You can't catch someone else's Pokémon!")
     if (item?.effect.kind !== 'ball') return
-    const foe = this.active('foe')
+    const slot = this.standing('foe')[0] ?? 0, foe = this.active('foe', slot)
     const shakes = throwBall(
       { catchRate: this.p.species[foe.species].catchRate, bonus: item.effect.bonus, hp: foe.hp, maxHp: monStats(this.p, foe).hp, status: foe.status, mechanics: this.p.rules.mechanics },
       this.random,
     )
-    this.out.push({ t: 'ball', item: id, shakes: Math.min(3, shakes), caught: shakes === 4 })
+    this.out.push({ t: 'ball', slot, item: id, shakes: Math.min(3, shakes), caught: shakes === 4 })
     if (shakes === 4) {
+      this.caught = foe
       this.msg(`Gotcha! ${this.p.species[foe.species].name} was caught!`)
       return this.finish('caught')
     }
     this.msg(['Oh no! It broke free!', 'Aww! It appeared to be caught!', 'Aargh! Almost had it!', 'Shoot! It was so close, too!'][shakes])
-    this.skipMyTurn()
   }
 
   /** Would using this on the battler out now change anything? */
-  boosts(id: string): boolean {
-    const e = this.p.items[id]?.effect, s = this.activeSim('you')
+  boosts(id: string, slot = 0): boolean {
+    const e = this.p.items[id]?.effect, s = this.activeSim('you', slot)
     if (e?.kind !== 'boost' || !s || s.fainted) return false
     return e.stat === 'crit' ? !s.volatiles.focusenergy : s.boosts[e.stat] < 6
   }
 
-  private useItem(id: string, index: number) {
+  private useItem(id: string, index: number, slot: number) {
     const e = this.p.items[id].effect
     if (e.kind === 'flee') {
-      if (!this.wild) return this.msg("You can't run from a trainer battle!")
       this.msg('Got away safely!')
       return this.finish('run')
     }
     if (e.kind === 'boost') {
-      if (!this.boosts(id)) return this.msg("It won't have any effect.")
-      const s = this.activeSim('you')
+      const s = this.activeSim('you', slot)
       if (e.stat === 'crit') s.addVolatile('focusenergy')
       else this.battle.boost({ [e.stat]: e.stages }, s, s, null)
-      return this.skipMyTurn()
+      return
     }
-    const m = this.party[index]
-    const wasDown = m.hp <= 0
+    const text = this.treat(id, this.sim('you', index))
+    this.msg(text ?? "It won't have any effect.")
+  }
+  /** Uses medicine on someone in the battle. */
+  private treat(id: string, s: any): string | null {
+    const m = this.monAt(s.name), wasDown = s.hp <= 0
+    m.hp = s.hp; m.status = s.hp > 0 ? s.status : ''
     const text = applyItem(this.p, this.p.items[id], m)
-    if (!text) return this.msg("It won't have any effect.")
-    const s = this.sim('you', index)
-    if (wasDown) { s.fainted = false; s.faintQueued = false; this.side('you').pokemonLeft++ }
+    if (!text) return null
+    if (wasDown) { s.fainted = false; s.faintQueued = false; s.side.pokemonLeft++ }
     s.hp = m.hp
     if (s.status && !m.status) { s.status = ''; s.statusState = this.battle.initEffectState({ id: '', target: s }) }
-    if (index === this.activeIndex('you')) {
-      this.out.push({ t: 'hp', who: 'you', hp: m.hp, max: s.maxhp, hit: false, effect: 0 }, { t: 'status', who: 'you', status: m.status })
-    }
-    this.msg(text)
-    this.skipMyTurn()
+    const who: Who = s.side === this.side('you') ? 'you' : 'foe', slot = this.side(who).active.indexOf(s)
+    if (slot >= 0) this.out.push({ t: 'hp', who, slot, hp: m.hp, max: s.maxhp, hit: false, effect: 0 }, { t: 'status', who, slot, status: m.status })
+    return text
   }
 
   /* -------------------------------------------------- the opponent's mind */
 
-  private foeMove(): string {
-    const mega = this.side('foe').activeRequest?.active?.[0]?.canMegaEvo && !this.wild ? ' mega' : ''
-    return this.foePick() + mega
-  }
-  private foePick(): string {
-    const req = this.side('foe').activeRequest?.active?.[0]
+  /** What someone who isn't the player does with one spot. `used` keeps two from sending out the same Pokémon. */
+  private plan(who: Who, slot: number, used: string[]): string {
+    const side = this.side(who), me = side.active[slot], owner = this.owner(me.name), skill = owner?.skill ?? 'easy', other: Who = who === 'you' ? 'foe' : 'you'
+    const foes: { x: any; at: number }[] = this.standing(other).map((i) => ({ x: this.activeSim(other, i), at: i + 1 }))
+    if (this.battle.requestState === 'switch') {
+      const down = !!side.slotConditions[slot].revivalblessing
+      const options = side.pokemon.map((x: any, i: number) => ({ x, i })).filter(({ x }: any) => (down ? x.fainted : !x.fainted && !x.isActive) && !used.includes(x.name) && (who === 'foe' || x.name[0] === 'a'))
+      if (skill === 'smart' && foes[0]) options.sort((a: any, b: any) => this.matchup(b.x, foes[0].x) - this.matchup(a.x, foes[0].x))
+      // Their own Pokémon before a teammate's.
+      options.sort((a: any, b: any) => Number(this.owner(a.x.name) !== owner) - Number(this.owner(b.x.name) !== owner))
+      if (!options.length) return 'skip'
+      used.push(options[0].x.name)
+      return `switch ${options[0].i + 1}`
+    }
+    if (owner && this.medicate(me, who === 'you' ? 2 : owner === this.setup.second?.trainer ? 1 : 0, owner)) return 'skip'
+    const req = side.activeRequest?.active?.[slot], mega = req?.canMegaEvo && owner ? ' mega' : ''
     const moves: { m: any; i: number }[] = (req?.moves ?? []).map((m: any, i: number) => ({ m, i })).filter(({ m }: any) => !m.disabled && m.pp !== 0)
     if (!moves.length) return 'move 1'
-    const skill = this.setup.trainer?.skill ?? 'easy'
-    if (skill === 'easy') return `move ${moves[Math.floor(this.random() * moves.length)].i + 1}`
-    const me = this.activeSim('foe'), you = this.activeSim('you')
-    const scored = moves.map(({ m, i }) => {
+    const pal = side.active.find((x: any, i: number) => i !== slot && x && !x.fainted)
+    const options = moves.flatMap(({ m, i }) => {
+      const aim = this.double ? AIMS[m.target] : undefined, where = (at: number) => `move ${i + 1}${at ? ` ${at}` : ''}${mega}`
+      if (aim === 'ally' || aim === 'mine') return [{ cmd: where(aim === 'ally' ? -((slot ^ 1) + 1) : -(slot + 1)), m, on: pal ? [me] : [] }]
+      if (aim) return foes.map((f) => ({ cmd: where(f.at), m, on: [f.x] }))
+      return [{ cmd: where(0), m, on: foes.map((f) => f.x) }]
+    })
+    if (!options.length) return 'move 1'
+    if (skill === 'easy') return options[Math.floor(this.random() * options.length)].cmd
+    const scored = options.map(({ cmd, m, on }) => {
       const info = this.gd.move(m.id)
-      let score: number
+      let score = 0
       if (info.category === 'Status') {
         const setup = me.hp > me.maxhp * 0.6 && this.battle.turn <= 3
-        score = you.status && this.gd.dex.moves.get(m.id).status ? 0 : setup ? 55 : 12
+        score = !on.length || (on[0].status && this.gd.dex.moves.get(m.id).status) ? 0 : setup ? 55 : 12
       } else {
-        const eff = this.gd.effectiveness(info.type, you.getTypes())
-        const ratio = info.category === 'Physical' ? me.storedStats.atk / you.storedStats.def : me.storedStats.spa / you.storedStats.spd
-        score = (info.power || 50) * eff * (me.hasType(info.type) ? 1.5 : 1) * ((info.accuracy || 100) / 100) * Math.min(2, ratio)
+        const worth = (x: any) => {
+          const ratio = info.category === 'Physical' ? me.storedStats.atk / x.storedStats.def : me.storedStats.spa / x.storedStats.spd
+          return (info.power || 50) * this.gd.effectiveness(info.type, x.getTypes()) * (me.hasType(info.type) ? 1.5 : 1) * ((info.accuracy || 100) / 100) * Math.min(2, ratio)
+        }
+        score = on.reduce((n, x) => n + worth(x), 0) * (on.length > 1 ? 0.75 : 1)
+        if (m.target === 'allAdjacent' && pal) score -= worth(pal) * 0.75
       }
-      return { i, score: score * (skill === 'smart' ? 0.95 + this.random() * 0.1 : 0.6 + this.random() * 0.8) }
+      return { cmd, score: score * (skill === 'smart' ? 0.95 + this.random() * 0.1 : 0.6 + this.random() * 0.8) }
     })
-    return `move ${scored.sort((a, b) => b.score - a.score)[0].i + 1}`
+    return scored.sort((a, b) => b.score - a.score)[0].cmd
   }
-
-  private foeSwitch(): string {
-    const team = this.side('foe').pokemon
-    const you = this.activeSim('you')
-    const options = team.map((x: any, i: number) => ({ x, i })).filter(({ x }: any) => !x.fainted && !x.isActive)
-    if (this.setup.trainer?.skill === 'smart' && you)
-      options.sort((a: any, b: any) => this.matchup(b.x, you) - this.matchup(a.x, you))
-    return options.length ? `switch ${options[0].i + 1}` : 'pass'
+  /** Trainers reach for their medicine when a Pokémon is nearly beaten. */
+  private medicate(x: any, bag: number, t: Trainer): boolean {
+    if (x.hp > x.maxhp / 4) return false
+    const i = this.bags[bag].findIndex((id) => this.p.items[id]?.effect.kind === 'heal')
+    if (i < 0) return false
+    const [id] = this.bags[bag].splice(i, 1)
+    this.msg(`${t.title} ${t.name} used ${this.p.items[id].name}!`.trim())
+    this.msg(cap(this.treat(id, x) ?? ''))
+    return true
   }
   private matchup(x: any, against: any) {
     return Math.max(...x.getTypes().map((t: string) => this.gd.effectiveness(t, against.getTypes()))) -
@@ -440,22 +544,21 @@ export class BattleSession {
     if (!transformed) s.moveSlots = s.baseMoveSlots.slice()
     // The list of choices was drawn up before the move was learned.
     const req = this.side('you').activeRequest
-    if (req?.active && index === this.activeIndex('you') && this.battle.requestState === 'move') req.active[0] = s.getMoveRequestData()
+    const spot = this.side('you').active.indexOf(s)
+    if (req?.active && spot >= 0 && this.battle.requestState === 'move') req.active[spot] = s.getMoveRequestData()
   }
 
   private names: Names = {
     mon: (ident) => {
-      const m = /^p([12])\w?: [mf](\d+)/.exec(ident)
+      const m = /^p[12]\w?: ([mfa]\d+)/.exec(ident)
       if (!m) return ident
-      if (m[1] === '1') return monName(this.p, this.party[+m[2]])
-      return (this.wild ? 'the wild ' : 'the foe’s ') + monName(this.p, this.foes[+m[2]])
+      return (m[1][0] === 'f' ? (this.wild ? 'the wild ' : 'the foe’s ') : '') + monName(this.p, this.monAt(m[1]))
     },
     move: (name) => (name ? this.gd.move(effectId(name)).name : ''),
   }
 
   private drain() {
     const log: string[] = this.battle.log
-    let effect: 0 | 1 | -1 = 0
     while (this.logPos < log.length) {
       let raw = log[this.logPos++]
       // Split lines come as an exact version followed by a public one.
@@ -469,44 +572,41 @@ export class BattleSession {
         else line.push(part)
       }
       const [cmd, ident] = line
-      const who: Who = ident?.startsWith('p1') ? 'you' : 'foe'
+      const who: Who = ident?.startsWith('p1') ? 'you' : 'foe', slot = spotOf(ident), key = /[mfa]\d+/.exec(ident ?? '')?.[0] ?? ''
       const hpOf = (s: string) => {
         const [frac, status = ''] = s.split(' ')
         const [hp, max] = frac.split('/').map(Number)
-        return { hp, max: max || this.activeSim(who)?.maxhp || 1, status: (status === 'fnt' ? '' : status) as Status }
+        return { hp, max: max || this.activeSim(who, slot)?.maxhp || 1, status: (status === 'fnt' ? '' : status) as Status }
       }
       switch (cmd) {
         case 'switch':
         case 'drag': {
-          const index = Number(/[mf](\d+)/.exec(ident)![1])
-          const name = who === 'you' ? monName(this.p, this.party[index]) : monName(this.p, this.foes[index])
-          if (who === 'you') { this.fought.add(index); this.msg(cmd === 'drag' ? `${name} was dragged out!` : `Go! ${name}!`) }
-          else {
-            this.fought = new Set([this.activeIndex('you')])
-            this.msg(this.wild ? `A wild ${name} appeared!` : `${this.setup.trainer!.title} ${this.setup.trainer!.name} sent out ${name}!`.trim())
-          }
-          this.out.push({ t: 'send', who, index, ...hpOf(line[3]) })
+          const index = Number(key.slice(1)), mon = this.monAt(key), name = monName(this.p, mon), t = this.owner(key), facing = () => new Set(this.slots('you').flatMap((x) => (x.name[0] === 'm' ? [Number(x.name.slice(1))] : [])))
+          if (who === 'you') for (const x of this.slots('foe')) { const n = Number(x.name.slice(1)); if (key[0] === 'm') this.fought.set(n, new Set([...(this.fought.get(n) ?? []), index])) }
+          if (who === 'foe') this.fought.set(index, facing())
+          this.msg(cmd === 'drag' && who === 'you' ? `${name} was dragged out!` : key[0] === 'm' ? `Go! ${name}!` : who === 'foe' && this.wild ? `A wild ${name} appeared!` : `${t!.title} ${t!.name} sent out ${name}!`.trim())
+          this.out.push({ t: 'send', who, slot, mon, key, index, ...hpOf(line[3]) })
           break
         }
         case 'move': {
           const mv = this.gd.move(effectId(line[2]))
           this.msg(`${cap(this.names.mon(ident))} used ${mv.name}!`)
-          this.out.push({ t: 'move', who, move: mv.id, type: mv.type, category: mv.category, missed: 'miss' in kw || 'notarget' in kw })
+          this.out.push({ t: 'move', who, slot, at: /^p[12][ab]/.test(line[3] ?? '') ? [line[3].startsWith('p1') ? 'you' : 'foe', spotOf(line[3])] : null, move: mv.id, type: mv.type, category: mv.category, missed: 'miss' in kw || 'notarget' in kw })
           break
         }
-        case '-supereffective': effect = 1; this.pendingEffect = 'supereffective'; break
-        case '-resisted': effect = -1; this.pendingEffect = 'resisted'; break
+        case '-supereffective': this.effects.set(key, 'supereffective'); break
+        case '-resisted': this.effects.set(key, 'resisted'); break
         case '-damage':
         case '-heal':
         case '-sethp': {
           const h = hpOf(line[2])
           const text = describe(line, kw, this.names)
           if (cmd === '-damage' && kw.from && text) this.msg(text)
-          this.out.push({ t: 'hp', who, hp: h.hp, max: h.max, hit: cmd === '-damage', effect })
+          const effect = this.effects.get(key)
+          if (slot >= 0) this.out.push({ t: 'hp', who, slot, hp: h.hp, max: h.max, hit: cmd === '-damage', effect: effect === 'supereffective' ? 1 : effect ? -1 : 0 })
           if (cmd !== '-damage' && text) this.msg(text)
-          if (this.pendingEffect) this.msg(describe(['-' + this.pendingEffect, ident], {}, this.names)!)
-          this.pendingEffect = null
-          effect = 0
+          if (effect) this.msg(describe(['-' + effect, ident], {}, this.names)!)
+          this.effects.delete(key)
           break
         }
         // A lasting change, and one that ends on leaving battle.
@@ -514,36 +614,37 @@ export class BattleSession {
         case '-formechange': {
           const id = effectId(line[2].split(',')[0])
           if (!this.p.species[id]) break
-          if (cmd === 'detailschange') this.forms.set(who + /[mf](\d+)/.exec(ident)![1], id)
-          this.out.push({ t: 'form', who, species: id })
+          if (cmd === 'detailschange') this.forms.set(key, id)
+          this.out.push({ t: 'form', who, slot, species: id })
           break
         }
         case '-transform':
-          this.out.push({ t: 'form', who, species: this.forms.get(`${who === 'you' ? 'foe' : 'you'}${this.activeIndex(who === 'you' ? 'foe' : 'you')}`) ?? this.active(who === 'you' ? 'foe' : 'you').species })
+          { const into = /[mfa]\d+/.exec(line[2] ?? '')?.[0]; if (into) this.out.push({ t: 'form', who, slot, species: this.forms.get(into) ?? this.monAt(into).species }) }
           this.say(line, kw)
           break
         case '-mega': this.msg(`${cap(this.names.mon(ident))} Mega Evolved!`); break
         case '-status':
         case '-curestatus':
-          if (/^p[12]a: /.test(ident)) this.out.push({ t: 'status', who, status: cmd === '-status' ? (line[2] as Status) : '' })
+          if (slot >= 0) this.out.push({ t: 'status', who, slot, status: cmd === '-status' ? (line[2] as Status) : '' })
           this.say(line, kw)
           break
         case '-boost':
         case '-unboost':
-          if (Number(line[3]) > 0) this.out.push({ t: 'stat', who, up: cmd === '-boost' })
+          if (Number(line[3]) > 0) this.out.push({ t: 'stat', who, slot, up: cmd === '-boost' })
           this.say(line, kw)
           break
+        case 'swap': this.out.push({ t: 'swap', who }); this.say(line, kw); break
         case 'faint':
-          this.out.push({ t: 'faint', who })
+          this.out.push({ t: 'faint', who, slot })
           this.msg(`${cap(this.names.mon(ident))} fainted!`)
-          if (who === 'foe') this.award(Number(/f(\d+)/.exec(ident)![1]))
+          if (who === 'foe') this.award(Number(key.slice(1)))
           break
         default:
           this.say(line, kw)
       }
     }
   }
-  private pendingEffect: 'supereffective' | 'resisted' | null = null
+  private effects = new Map<string, 'supereffective' | 'resisted'>()
 
   private say(line: string[], kw: Record<string, string>) {
     const text = describe(line, kw, this.names)
@@ -554,7 +655,7 @@ export class BattleSession {
     const foe = this.foes[foeIndex]
     const base = this.p.species[foe.species].expYield
     const alive = (i: number) => this.sim('you', i).hp > 0
-    const fighters = [...this.fought].filter(alive)
+    const fighters = [...(this.fought.get(foeIndex) ?? [])].filter(alive)
     const shared = this.p.rules.sharedExp
     this.party.forEach((m, i) => {
       if (!alive(i) || m.level >= MAX_LEVEL) return
@@ -563,7 +664,6 @@ export class BattleSession {
       const full = expGain(base, foe.level, !this.wild, shared ? 1 : fighters.length)
       this.giveExp(i, took ? full : Math.max(1, Math.floor(full / 2)))
     })
-    this.fought = new Set([this.activeIndex('you')])
   }
 
   private giveExp(i: number, amount: number) {
@@ -588,7 +688,7 @@ export class BattleSession {
       sim.level = sim.set.level = m.level
       sim.baseMaxhp = sim.maxhp = stats.hp
       sim.hp = m.hp
-      const now = this.forms.has(`you${i}`) ? monStats(this.p, { ...m, species: this.forms.get(`you${i}`)! }) : stats
+      const now = this.forms.has(`m${i}`) ? monStats(this.p, { ...m, species: this.forms.get(`m${i}`)! }) : stats
       if (!sim.transformed)
         for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) sim.baseStoredStats[k] = sim.storedStats[k] = now[k]
       sim.speed = sim.storedStats.spe
@@ -610,3 +710,7 @@ export class BattleSession {
 }
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+/** Which spot a name in the simulator's log stands in, or -1 off the field. */
+const spotOf = (ident: string | undefined) => { const m = /^p[12]([ab]):/.exec(ident ?? ''); return m ? (m[1] === 'a' ? 0 : 1) : -1 }
+/** Moves that ask who they're for, by the simulator's name for what they reach. */
+const AIMS: Record<string, MoveChoice['aim'] | undefined> = { normal: 'any', any: 'any', adjacentFoe: 'foe', adjacentAlly: 'ally', adjacentAllyOrSelf: 'mine' }

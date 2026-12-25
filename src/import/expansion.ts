@@ -10,6 +10,7 @@ import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, S
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readMaps } from './maps'
+import { NATURES } from '../engine/battle/formulas'
 import { sourceCries } from './cries'
 import { sourceMusic } from './music'
 import { pngInfo, readPal, recolour } from './png'
@@ -332,6 +333,17 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   const trainers: Record<string, Trainer> = {}
   const nameToId = new Map(Object.values(species).map((s) => [toID(s.name) + toID(s.form ?? ''), s.id]))
   for (const s of Object.values(species)) if (!s.form) nameToId.set(toID(s.name), s.id)
+  const spread = (text: string | undefined, rest: number) => {
+    if (text === undefined) return undefined
+    const out = { hp: rest, atk: rest, def: rest, spa: rest, spd: rest, spe: rest }
+    for (const m of text.matchAll(/(\d+)\s*(HP|Atk|Def|SpA|SpD|Spe)\b/gi)) out[m[2].toLowerCase() as keyof typeof out] = Number(m[1])
+    return out
+  }
+  const training = (lines: string[], sp: string): Partial<Trainer['party'][number]> => {
+    const of = (k: string) => lines.find((l) => l.startsWith(`${k}:`))?.slice(k.length + 1).trim(), nature = toID((of('Nature') ?? '').replace(/^NATURE_/, '')), own = of('Ability')
+    const ability = own && abilityId(/^ABILITY_/.test(own) ? own : `ABILITY_${own.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`), ivs = spread(of('IVs'), 31), evs = spread(of('EVs'), 0)
+    return { ...(ability && species[sp].abilities.includes(ability) ? { ability } : {}), ...(nature && NATURES[nature] ? { nature } : {}), ...(ivs ? { ivs } : {}), ...(evs ? { evs } : {}), ...(/^yes/i.test(of('Shiny') ?? '') ? { shiny: true } : {}) }
+  }
   for (const block of `${clean(await read('src/data/trainers.party'))}\n${clean(await read('src/data/trainers_frlg.party'))}`.split(/^===\s*/m).slice(1)) {
     const key = /^TRAINER_(\w+)/.exec(block)?.[1]
     if (!key || key === 'NONE' || trainers[`ex-${toID(key)}`]) continue
@@ -345,13 +357,16 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
       if (!sp) { note('Trainer Pokémon that weren’t found', inner); continue }
       const heldName = top[2]?.replace(/^ITEM_/, '') ?? '', held = toID(heldName)
       if (held) itemsUsed.set(`ITEM_${heldName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`, itemsUsed.get(`ITEM_${heldName.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`) ?? 'held')
-      party.push({ species: sp, level: Number(/^Level:\s*(\d+)/m.exec(m)?.[1] ?? 100), item: held, moves: lines.filter((l) => l.startsWith('- ')).map((l) => moveId(l.slice(2).startsWith('MOVE_') ? l.slice(2) : `MOVE_${l.slice(2)}`)).filter(Boolean).slice(0, 4) })
+      party.push({ species: sp, level: Number(/^Level:\s*(\d+)/m.exec(m)?.[1] ?? 100), item: held, moves: lines.filter((l) => l.startsWith('- ')).map((l) => moveId(l.slice(2).startsWith('MOVE_') ? l.slice(2) : `MOVE_${l.slice(2)}`)).filter(Boolean).slice(0, 4), ...training(lines, sp) })
     }
     if (!party.length) continue
     const pic = h.get('Pic') ?? '', sprite = portraitBySlug.get(toID(pic)) ?? portraitBySlug.get(toID(pic.replace(/^RS /, 'Ruby Sapphire ')))
     if (!sprite) note('Trainer pictures that weren’t found', pic)
     const ai = h.get('AI') ?? ''
+    const items = (h.get('Items') ?? '').split('/').map((x) => x.trim().replace(/^ITEM_/, '')).filter(Boolean)
+    for (const x of items) { const c = `ITEM_${x.replace(/[^A-Za-z0-9]+/g, '_').toUpperCase()}`; if (!itemsUsed.has(c)) itemsUsed.set(c, 'found') }
     trainers[`ex-${toID(key)}`] = {
+      ...(/yes|doubles/i.test(`${h.get('Double Battle') ?? ''}${h.get('Battle Type') ?? ''}`) ? { double: true } : {}), ...(items.length ? { items: items.map(toID) } : {}),
       id: `ex-${toID(key)}`, name: title(h.get('Name') ?? ''), title: title(h.get('Class') ?? '').replace(/^Pkmn/i, 'Pokémon'), sprite: sprite ?? '', party: party.slice(0, 6),
       money: party[party.length - 1].level * 40, before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: /Smart|Ace|Predict/i.test(ai) ? 'smart' : /Basic|Check Bad/i.test(ai) ? 'normal' : 'easy', music: heard.against(`TRAINER_CLASS_${(h.get('Class') ?? '').toUpperCase().replace(/&/g, 'AND').replace(/[^A-Z0-9]+/g, '_')}`) || heard.music.trainer || 'chip:trainer',
     }

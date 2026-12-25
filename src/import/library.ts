@@ -54,7 +54,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       for (const l of s.learnset) add('moves', l.move)
       add('characters', `mon-${id}`)
     }
-    if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } if (t.music) add('audio', t.music) }
+    if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } for (const x of t.items ?? []) add('items', x); if (t.music) add('audio', t.music) }
     if (k === 'items') { const e = pack.items[id].effect; if (e.kind === 'teach') add('moves', e.move) }
     if (k === 'maps') {
       const m = pack.maps![id]

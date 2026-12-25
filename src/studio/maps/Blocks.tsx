@@ -162,9 +162,12 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
     case 'giveItem': case 'takeItem': body = <div className="row">{pick('Item', 'item', () => itemChoices(p))}{num('How many', 'qty', 1, 99)}</div>; break
     case 'givePokemon': case 'wildBattle': body = <><div className="row">{pick('Pokémon', 'species', () => speciesChoices(p))}<span>Lv</span>{num('Level', 'level', 1, 100)}</div>
       {b.t === 'givePokemon' && <div className="row"><input type="text" aria-label="Its nickname" placeholder="Nickname (optional)" maxLength={12} value={b.nickname ?? ''} onChange={(e) => set((d) => { d.nickname = e.target.value })} /><Picker label="Holding" value={b.item ?? ''} none="Holding nothing" choices={() => itemChoices(p)} onChange={(v) => set((d) => { d.item = v })} /></div>}
-      <Check label="Shiny" checked={!!b.shiny} onChange={(v) => set((d) => { d.shiny = v })} />{b.t === 'wildBattle' && loseBox(!!b.canLose, set)}</>; break
+      <Check label="Shiny" checked={!!b.shiny} onChange={(v) => set((d) => { d.shiny = v })} />{b.t === 'wildBattle' && <Picker label="Together with" value={b.second ?? ''} none="On its own" choices={() => speciesChoices(p)} onChange={(v) => set((d) => { d.second = v || undefined })} />}{b.t === 'wildBattle' && loseBox(!!b.canLose, set)}</>; break
     case 'money': body = <>{num('Amount', 'amount', -999999, 999999)}<p className="hint">Use a minus to take money.</p></>; break
-    case 'trainerBattle': body = <>{pick('Trainer', 'trainer', () => trainerChoices(p))}{loseBox(!!b.canLose, set)}</>; break
+    case 'trainerBattle': body = <>{pick('Trainer', 'trainer', () => trainerChoices(p))}
+      <Picker label="Second opponent" value={b.second ?? ''} none="No second opponent" choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.second = v || undefined })} />
+      <Picker label="Partner" value={b.partner ?? ''} none="No partner at your side" choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.partner = v || undefined })} />
+      {(b.second || b.partner) && <p className="hint">A double battle. A partner picks their own moves.</p>}{loseBox(!!b.canLose, set)}</>; break
     case 'shop': body = <ItemSet value={b.items} onChange={(v) => set((d) => { d.items = v })} />; break
     case 'warp': body = <><div className="row"><span>{p.maps[b.map]?.name ?? 'Nowhere'}, {b.x}, {b.y}</span><Button small onClick={() => setSpot(true)}>Choose the spot…</Button>{facing}</div>
       {spot && <MapPoint plain title="Where does the player go?" value={b} onClose={() => setSpot(false)} onPick={(to) => { set((d) => { Object.assign(d, to) }); setSpot(false) }} />}</>; break

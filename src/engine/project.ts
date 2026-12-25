@@ -228,8 +228,8 @@ export type Block =
   | { t: 'money'; amount: number }
   | { t: 'givePokemon'; species: string; level: number; nickname?: string; item?: string; shiny?: boolean }
   /** `canLose`: the story goes on after a defeat. */
-  | { t: 'trainerBattle'; trainer: string; canLose?: boolean }
-  | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean }
+  | { t: 'trainerBattle'; trainer: string; canLose?: boolean; /** Another opponent at the same time. */ second?: string; /** A trainer who fights at your side. */ partner?: string }
+  | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean; /** Another one alongside it. */ second?: string }
   | { t: 'heal' }
   | { t: 'shop'; items: string[] }
   | { t: 'storage' }
@@ -405,6 +405,12 @@ export interface TrainerMon {
   level: number
   moves: string[]
   item: string
+  /** Left out, these are up to chance. */
+  ability?: string
+  nature?: string
+  ivs?: Stats
+  evs?: Stats
+  shiny?: boolean
 }
 export interface Trainer {
   id: string
@@ -417,6 +423,10 @@ export interface Trainer {
   defeat: string
   after: string
   skill: 'easy' | 'normal' | 'smart'
+  /** Sends out two at a time, if you can too. */
+  double?: boolean
+  /** Medicine they use when a Pokémon is in trouble, once each. */
+  items?: string[]
   music: string
 }
 
@@ -449,6 +459,8 @@ export interface Rules {
   sharedExp: boolean
   shinyOdds: number
   running: boolean
+  /** Chance in percent that two wild Pokémon appear at once. */
+  doubleWild?: number
   /** Lights the world by the time of day: the player's own clock, or a day of 24 minutes. */
   daylight?: 'real' | 'fast'
   /** Story switch that must be on first; left out, from the start. */
@@ -675,10 +687,11 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
   const lacks = (b: Block): string | false => {
     switch (b.t) {
       case 'giveItem': case 'takeItem': return !p.items[b.item] && 'an item'
-      case 'givePokemon': case 'wildBattle': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
+      case 'wildBattle': return (!p.species[b.species] || (!!b.second && !p.species[b.second])) && 'a Pokémon'
+      case 'givePokemon': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
       case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
       case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'
-      case 'trainerBattle': return !p.trainers[b.trainer]?.party.length && 'a trainer'
+      case 'trainerBattle': return [b.trainer, b.second, b.partner].some((x, i) => (x || !i) && !p.trainers[x!]?.party.length) && 'a trainer'
       case 'warp': return !p.maps[b.map] && 'a map'
       case 'shared': return !p.events?.[b.id] && 'a shared event'
       case 'badge': return !p.badges?.some((x) => x.id === b.id) && 'a badge'

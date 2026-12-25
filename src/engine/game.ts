@@ -8,14 +8,14 @@
 import { GameDex } from './battle/dex'
 import { createMon, evolveMon, healMon, monName, monStats, type Mon } from './battle/mon'
 import { companions, type Around } from './evolution'
-import type { Result } from './battle/session'
+import type { BattleSetup, Result } from './battle/session'
 import { BattleScene } from './battle/scene'
 import { Sound } from './audio'
 import { Events } from './events'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Weather } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
@@ -324,7 +324,10 @@ export class Game {
       const seen = world.spotted()[0]
       if (seen) return this.scene(() => this.challenge(seen.e, seen.steps))
       const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random)
-      if (wild) return this.scene(async () => { await this.wild(wild.species, wild.level) })
+      if (wild) return this.scene(async () => {
+        const two = this.random() * 100 < (this.p.rules.doubleWild ?? 0) ? world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random, true) : null
+        await this.wild(wild.species, wild.level, { second: two ?? undefined })
+      })
     }
   }
 
@@ -576,12 +579,12 @@ export class Game {
     bars()
   }
 
-  private async fight(foes: Mon[], trainer: Project['trainers'][string] | null, music: string, canLose = false): Promise<Result> {
+  private async fight(foes: Mon[], trainer: Trainer | null, music: string, canLose = false, more: Partial<BattleSetup> = {}): Promise<Result> {
     this.sound.music(music)
     await this.intro()
     const scene = new BattleScene(this)
     void this.fadeTo(0, 12, '16,16,24').catch(() => {})
-    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather] })
+    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather], ...more })
     await this.fadeTo(1, 12)
     const party = [...this.s.party]
     if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)
@@ -600,9 +603,12 @@ export class Game {
     if (o.shiny) m.shiny = true
     return m
   }
-  async wild(species: string, level: number, o: { shiny?: boolean; canLose?: boolean } = {}): Promise<Result> {
+  async wild(species: string, level: number, o: { shiny?: boolean; canLose?: boolean; second?: { species: string; level: number } } = {}): Promise<Result> {
     if (!this.s.party.some((m) => m.hp > 0)) return 'run'
-    return this.fight([this.make(species, level, o)], null, musicFor(this.p, 'wild'), o.canLose)
+    const foes = [this.make(species, level, o)]
+    // One Pokémon can't face two, so the other keeps its distance.
+    if (o.second && this.s.party.filter((m) => m.hp > 0).length > 1) foes.push(this.make(o.second.species, o.second.level))
+    return this.fight(foes, null, musicFor(this.p, 'wild'), o.canLose, { double: foes.length > 1 })
   }
   async offerNickname(m: Mon) {
     if (this.p.rules.nicknames === false) return
@@ -616,12 +622,16 @@ export class Game {
   }
   cry(species: string, rate = 1) { const s = this.p.species[species]; if (s) this.sound.cry(s, rate) }
 
-  async trainerBattle(id: string, canLose = false): Promise<Result> {
-    const t = this.p.trainers[id]
-    if (!t?.party.length || !this.s.party.some((m) => m.hp > 0)) return 'run'
-    const foes = t.party.map((m) => createMon({ ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }, m.species, m.level, this.gd.ppOf, { moves: m.moves, item: m.item, perfect: t.skill === 'smart', random: this.random }))
-    const r = await this.fight(foes, t, t.music || musicFor(this.p, 'trainer'), canLose)
-    if (r === 'win') this.s.beaten[id] = true
+  private team(t: Trainer): Mon[] {
+    const p = { ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }
+    return t.party.map((m) => createMon(p, m.species, m.level, this.gd.ppOf, { ...m, perfect: t.skill === 'smart', random: this.random }))
+  }
+  async trainerBattle(id: string, o: { canLose?: boolean; second?: string; partner?: string } = {}): Promise<Result> {
+    const get = (x?: string) => { const t = x ? this.p.trainers[x] : undefined; return t?.party.length ? { trainer: t, mons: this.team(t) } : null }
+    const a = get(id), second = get(o.second), partner = get(o.partner)
+    if (!a || !this.s.party.some((m) => m.hp > 0)) return 'run'
+    const r = await this.fight(a.mons, a.trainer, a.trainer.music || musicFor(this.p, 'trainer'), o.canLose, { double: a.trainer.double, second, partner })
+    if (r === 'win') for (const x of [id, o.second]) if (x) this.s.beaten[x] = true
     return r
   }
 

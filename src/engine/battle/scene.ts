@@ -6,11 +6,11 @@ import { drawWeather, lightAt, multiply } from '../sky'
 import { addItem, dayTime, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge, TYPE_COLORS } from '../ui'
 import { expProgress, type Status } from './formulas'
-import { monName, monStats, type Mon } from './mon'
+import { monName, type Mon } from './mon'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
 
-interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; shown: boolean; look: string }
-const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '' })
+interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; shown: boolean; look: string; key: string }
+const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '', key: '' })
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; color: string; size: number; g: number }
 
 const BACKDROPS: Record<string, { sky: string[]; ground: string[]; pad: string[] }> = {
@@ -21,12 +21,14 @@ const BACKDROPS: Record<string, { sky: string[]; ground: string[]; pad: string[]
 }
 
 export class BattleScene {
-  private you = fresh()
-  private foe = fresh()
+  private you = [fresh(), fresh()]
+  private foe = [fresh(), fresh()]
   private text = ''
   private sparks: Spark[] = []
   private ball: { x: number; y: number; r: number; item: string } | null = null
-  private portrait: { path: string; x: number } | null = null
+  private portraits: { path: string; x: number }[] = []
+  /** The spot being pointed at while choosing a target. */
+  private aimed: [Who, number] | null = null
   private flash = 0
   private mega = false
   private shake = 0
@@ -34,45 +36,53 @@ export class BattleScene {
   private scratch = document.createElement('canvas')
 
   constructor(private g: Game) {}
-  private f(w: Who) { return w === 'you' ? this.you : this.foe }
+  private f(w: Who, slot = 0) { return (w === 'you' ? this.you : this.foe)[slot] ?? fresh() }
+  /** Opponents walk on, or off. */
+  private async appear(paths: string[]) {
+    const g = this.g, wide = paths.length > 1 ? 40 : 0
+    this.portraits = paths.map((path) => ({ path, x: g.W }))
+    await this.tween(26, (k) => this.portraits.forEach((p, i) => { p.x = g.W - (g.W * 0.27 + 32 + (i ? -1 : 1) * wide) * ease(k) }))
+  }
+  private async leave() {
+    const from = this.portraits.map((p) => p.x)
+    await this.tween(16, (k) => this.portraits.forEach((p, i) => { p.x = from[i] + (this.g.W - from[i]) * k }))
+    this.portraits = []
+  }
 
   async run(setup: BattleSetup): Promise<Result> {
     const g = this.g
     const art = (m: Mon) => { const s = g.p.species[m.species].sprites; return [s.front, s.back, s.shinyFront, s.shinyBack, s.icon] }
-    await g.images.all([...setup.party, ...setup.foes].flatMap(art).concat(setup.trainer?.sprite ?? ''))
+    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
     this.session = new BattleSession(g.p, g.gd, setup)
-    for (const m of setup.foes) g.s.seen[m.species] = true
+    for (const m of this.session.foes) g.s.seen[m.species] = true
     const close = g.overlay(() => this.draw())
     try {
-      const t = setup.trainer
-      if (t) {
-        this.portrait = { path: t.sprite, x: g.W }
-        await this.tween(26, (k) => (this.portrait!.x = g.W - (g.W * 0.27 + 32) * ease(k)))
-        await this.say(`${t.title} ${t.name} would like to battle!`.trim())
-        const from = this.portrait.x
-        await this.tween(16, (k) => (this.portrait!.x = from + (g.W - from) * k))
-        this.portrait = null
+      const against = [setup.trainer, setup.second?.trainer].flatMap((t) => (t ? [t] : [])), called = against.map((t) => `${t.title} ${t.name}`.trim()).join(' and ')
+      if (against.length) {
+        await this.appear(against.map((t) => t.sprite))
+        await this.say(`${called} would like to battle!`)
+        await this.leave()
       }
       await this.play(this.session.start())
       while (this.session.waiting !== 'over') {
-        const act = this.session.waiting === 'switch' ? await this.replace() : await this.menu()
+        const act = this.session.waiting === 'switch' ? await this.replace() : await this.decide()
         await this.play(this.session.act(act))
       }
       const result = this.session.result!
-      if (result === 'win' && t) {
+      if (result === 'win' && against.length) {
         g.sound.music(musicFor(g.p, 'victory'))
-        await this.say(`You defeated ${t.title} ${t.name}!`)
-        if (t.defeat) {
-          this.portrait = { path: t.sprite, x: g.W }
-          await this.tween(20, (k) => (this.portrait!.x = g.W - (g.W * 0.27 + 32) * ease(k)))
+        await this.say(`You defeated ${called}!`)
+        for (const t of against) if (t.defeat) {
+          await this.appear([t.sprite])
           await this.say(t.defeat)
         }
-        if (t.money > 0) { g.s.money += t.money; await this.say(`You got $${t.money} for winning!`) }
+        const money = against.reduce((n, t) => n + t.money, 0)
+        if (money > 0) { g.s.money += money; await this.say(`You got $${money} for winning!`) }
       }
       if (result === 'caught') {
         const tune = musicFor(g.p, 'caught')
         if (tune) g.sound.music(tune)
-        const m = this.session.active('foe')
+        const m = this.session.caught!
         const where = obtain(g.s, m)
         await this.say(where === 'party' ? `${monName(g.p, m)} joined your party!` : `Your party is full, so ${monName(g.p, m)} was sent to storage.`)
         await g.offerNickname(m)
@@ -84,59 +94,66 @@ export class BattleScene {
 
   /* -------------------------------------------------------- player input */
 
-  private async menu(): Promise<Action> {
+  /** One choice for each Pokémon you have out. Backing out of the second goes back to the first. */
+  private async decide(): Promise<Action[]> {
+    const s = this.session, picks = s.picks, out: Action[] = []
+    while (out.length < picks.length) {
+      const a = await this.menu(picks[out.length], out)
+      if (a) { out.push(a); if (a.kind === 'run') break }
+      else {
+        const undone = out.pop()!
+        // Things from the bag go back in it.
+        if (undone.kind === 'item' || undone.kind === 'ball') addItem(this.g.s, undone.item, 1)
+      }
+    }
+    return out
+  }
+  private async menu(slot: number, before: Action[]): Promise<Action | null> {
     const g = this.g, s = this.session
-    const name = monName(g.p, s.active('you'))
-    this.text = `What will\n${name} do?`
+    const name = monName(g.p, s.active('you', slot))
+    const ask = () => { this.text = `What will\n${name} do?` }
+    const fine = async (a: Action) => { const no = s.problem(a, slot); if (no) { await this.say(no); ask() } return !no }
+    const taken = before.flatMap((a) => (a.kind === 'switch' ? [a.index] : []))
+    ask()
     let last = 0
     for (;;) {
-      const i = await this.grid(['Fight', 'Bag', 'Pokémon', 'Run'], last, g.W - 118, 118, false)
+      const i = await this.grid(['Fight', 'Bag', 'Pokémon', 'Run'], last, g.W - 118, 118, before.length > 0)
+      if (i < 0) return null
       last = i
       if (i === 0) {
-        const slot = await this.pickMove()
-        if (slot >= 0) return { kind: 'move', slot, mega: this.mega }
+        const a = await this.pickMove(slot, before.some((x) => x.kind === 'move' && x.mega))
+        if (a && (await fine(a))) return a
+        ask()
       } else if (i === 1) {
         const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', 'ball', 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
         if (!id) continue
-        if (g.p.items[id].effect.kind === 'ball') {
-          if (s.wild) addItem(g.s, id, -1)
-          return { kind: 'ball', item: id }
-        }
-        if (g.p.items[id].effect.kind === 'boost' || g.p.items[id].effect.kind === 'flee') {
-          if (g.p.items[id].effect.kind === 'flee' || s.boosts(id)) addItem(g.s, id, -1)
-          return { kind: 'item', item: id, index: s.activeIndex('you') }
-        }
-        const at = await g.ui.party({ title: `Use ${g.p.items[id].name} on…` })
+        const kind = g.p.items[id].effect.kind
+        const at = kind === 'ball' || kind === 'boost' || kind === 'flee' ? s.activeIndex('you', slot) : await g.ui.party({ title: `Use ${g.p.items[id].name} on…` })
         if (at < 0) continue
-        const m = s.party[at]
-        const hp = m.hp, st = m.status
-        // The session applies the item; only charge for it when it works.
-        if (this.wouldHelp(id, m)) addItem(g.s, id, -1)
-        m.hp = hp; m.status = st
-        return { kind: 'item', item: id, index: at }
+        const a: Action = kind === 'ball' ? { kind, item: id } : { kind: 'item', item: id, index: at }
+        // Only charge for it when it works.
+        if (!(await fine(a))) continue
+        addItem(g.s, id, -1)
+        return a
       } else if (i === 2) {
-        const at = await g.ui.party({ title: 'Send out who?', ok: (_, k) => s.canSwitchTo(k) })
-        if (at >= 0) return { kind: 'switch', index: at }
-      } else return { kind: 'run' }
+        const at = await g.ui.party({ title: 'Send out who?', ok: (_, k) => s.canSwitchTo(k, slot) && !taken.includes(k) })
+        if (at >= 0 && (await fine({ kind: 'switch', index: at }))) return { kind: 'switch', index: at }
+      } else if (await fine({ kind: 'run' })) return { kind: 'run' }
     }
   }
-  private wouldHelp(id: string, m: Mon) {
-    const e = this.g.p.items[id].effect
-    if (e.kind === 'heal') return m.hp > 0 && (m.hp < monStats(this.g.p, m).hp || !!(e.cure && m.status))
-    if (e.kind === 'revive') return m.hp <= 0
-    if (e.kind === 'cure') return m.hp > 0 && !!m.status && (e.status === 'all' || e.status === m.status || (e.status === 'psn' && m.status === 'tox'))
-    return false
+  private async replace(): Promise<Action[]> {
+    const s = this.session, out: Action[] = [], sent: number[] = []
+    for (const slot of s.picks) {
+      const index = await this.g.ui.party({ title: s.revivingAt(slot) ? 'Revive who?' : 'Send out who?', must: true, ok: (_, k) => s.canSwitchTo(k, slot) && !sent.includes(k) })
+      sent.push(index)
+      out.push({ kind: 'switch', index })
+    }
+    return out
   }
 
-  private async replace(): Promise<Action> {
-    const s = this.session
-    const at = await this.g.ui.party({ title: s.reviving ? 'Revive who?' : 'Send out who?', must: true, ok: (_, k) => s.canSwitchTo(k) })
-    return { kind: 'switch', index: at }
-  }
-
-  private async pickMove(): Promise<number> {
+  private async pickMove(slot: number, noMega: boolean): Promise<Action | null> {
     const g = this.g
-    const moves = this.session.moves(), can = this.session.canMega
+    const moves = this.session.moves(slot), can = this.session.megaAt(slot) && !noMega
     this.mega = false
     const w = g.W - 74
     const i = await this.grid(moves.map((m) => m.name), 0, 0, w, true, (k) => {
@@ -145,11 +162,33 @@ export class BattleScene {
       if (can) { panel(g.c, 0, g.H - 70, 118, 22, this.mega ? '#d868a8' : '#8890a8'); drawText(g.c, this.mega ? 'Mega Evolve ready!' : 'Shift: Mega Evolve', 9, g.H - 62, { color: this.mega ? '#b83888' : INK }) }
       drawText(g.c, m.pp === null ? 'PP -' : `PP ${m.pp}/${m.maxPp}`, w + 10, g.H - 36, { color: m.pp === 0 ? '#d04848' : INK })
       badge(g.c, m.type, TYPE_COLORS[m.type] ?? '#888', w + 9, g.H - 22, 42)
-      const foe = this.session.active('foe')
+      const foe = this.session.active('foe', this.session.standing('foe')[0] ?? 0)
       const eff = m.category === 'Status' ? 1 : g.gd.effectiveness(m.type, g.p.species[foe.species].types)
       if (g.s.owned[foe.species] || g.s.beaten[foe.species]) drawText(g.c, eff > 1 ? '▲' : eff === 0 ? '×' : eff < 1 ? '▼' : '', w + 56, g.H - 20, { color: eff > 1 ? '#38a860' : '#d06048', shadow: null })
     }, moves.map((m) => m.disabled || m.pp === 0), can ? () => { this.mega = !this.mega } : undefined)
-    return i
+    if (i < 0) return null
+    const { aim } = moves[i], a: Action = { kind: 'move', slot: i, mega: this.mega }
+    if (!aim || moves[i].disabled || moves[i].pp === 0) return a
+    const spots: [Who, number][] = [...(aim === 'any' || aim === 'foe' ? this.session.standing('foe').map((n): [Who, number] => ['foe', n]) : []), ...this.session.standing('you').filter((n) => (aim === 'mine' || (aim !== 'foe' && n !== slot))).map((n): [Who, number] => ['you', n])]
+    if (spots.length < 2) return spots[0] ? { ...a, target: spots[0][0] === 'foe' ? spots[0][1] + 1 : -(spots[0][1] + 1) } : a
+    const at = await this.point(spots, moves[i].name)
+    return at ? { ...a, target: at[0] === 'foe' ? at[1] + 1 : -(at[1] + 1) } : null
+  }
+  /** Picks someone on the field, one after another with the arrow keys. */
+  private async point(spots: [Who, number][], move: string): Promise<[Who, number] | null> {
+    const g = this.g
+    let i = 0
+    try {
+      for (;;) {
+        this.aimed = spots[i]
+        this.text = `${move} on\n${monName(g.p, this.session.active(...spots[i]))}?`
+        await g.frame()
+        const d = g.input.hit('right') || g.input.hit('down') ? 1 : g.input.hit('left') || g.input.hit('up') ? -1 : 0
+        if (d) { i = (i + d + spots.length) % spots.length; g.sound.play('move') }
+        if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return spots[i] }
+        if (g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return null }
+      }
+    } finally { this.aimed = null }
   }
 
   private async grid(items: string[], start: number, x: number, w: number, cancel: boolean, extra?: (i: number) => void, dim?: boolean[], onExtra?: () => void): Promise<number> {
@@ -201,9 +240,9 @@ export class BattleScene {
     for (const e of events) await this.show(e)
   }
 
-  private spot(w: Who): [number, number] {
-    const { W, H } = this.g
-    return w === 'you' ? [Math.round(W * 0.27), H - 48] : [Math.round(W * 0.73), Math.round((H - 48) * 0.57)]
+  private spot(w: Who, slot = 0): [number, number] {
+    const { W, H } = this.g, two = this.session?.double ? (slot ? 1 : -1) : 0
+    return w === 'you' ? [Math.round(W * (two ? 0.29 : 0.27) + two * 34), H - 48 + (two < 0 ? 4 : 0)] : [Math.round(W * 0.73 + two * 34), Math.round((H - 48) * 0.57) + (two > 0 ? 6 : two * 2)]
   }
 
   private async show(e: BattleEvent): Promise<void> {
@@ -211,15 +250,16 @@ export class BattleScene {
     if (e.t === 'msg') return this.say(e.text)
     if (e.t === 'end') return
     if (e.t === 'exp') {
-      const m = this.session.party[e.index]
-      if (m !== this.you.mon) return
+      const f = this.you.find((x) => x.mon === this.session.party[e.index])
+      if (!f) return
       g.sound.play('exp')
-      await this.tween(34, (k) => (this.you.exp = e.from + (e.to - e.from) * k))
-      if (e.to >= 1) this.you.exp = 0
+      await this.tween(34, (k) => (f.exp = e.from + (e.to - e.from) * k))
+      if (e.to >= 1) f.exp = 0
       return
     }
     if (e.t === 'level') {
-      if (this.session.party[e.index] === this.you.mon) Object.assign(this.you, { level: e.level, max: e.max, hp: e.hp })
+      const f = this.you.find((x) => x.mon === this.session.party[e.index])
+      if (f) Object.assign(f, { level: e.level, max: e.max, hp: e.hp })
       g.sound.play('levelup')
       return
     }
@@ -227,13 +267,14 @@ export class BattleScene {
       if (!e.needsRoom) { g.sound.play('item'); return }
       return this.learn(e.index, e.move)
     }
-    if (e.t === 'ball') return this.throwBall(e.item, e.shakes, e.caught)
-    const f = this.f(e.who), [x, y] = this.spot(e.who), side = e.who === 'you' ? 1 : -1
+    if (e.t === 'ball') return this.throwBall(e.slot, e.item, e.shakes, e.caught)
+    if (e.t === 'swap') { const s = e.who === 'you' ? this.you : this.foe; s.reverse(); return this.tween(16, () => {}) }
+    const f = this.f(e.who, e.slot), [x, y] = this.spot(e.who, e.slot), side = e.who === 'you' ? 1 : -1
     switch (e.t) {
       case 'send': {
-        const m = (e.who === 'you' ? this.session.party : this.session.foes)[e.index]
+        const m = e.mon
         if (f.shown) await this.tween(10, (k) => { f.scale = 1 - k; f.white = k })
-        Object.assign(f, fresh(), { mon: m, hp: e.hp, max: e.max, level: m.level, status: e.status, shown: true, look: this.session.forms.get(`${e.who}${e.index}`) ?? '', exp: expProgress(g.p.species[m.species].growth, m.exp) })
+        Object.assign(f, fresh(), { mon: m, hp: e.hp, max: e.max, level: m.level, status: e.status, shown: true, look: this.session.forms.get(e.key) ?? '', key: e.key, exp: expProgress(g.p.species[m.species].growth, m.exp) })
         if (e.who === 'foe' && this.session.wild) {
           await this.tween(28, (k) => (f.dx = (g.W * 0.6) * (1 - ease(k))))
         } else {
@@ -249,7 +290,7 @@ export class BattleScene {
       }
       case 'move': {
         if (e.missed) return this.tween(12, () => {})
-        const color = TYPE_COLORS[e.type] ?? '#ffffff', [tx, ty] = this.spot(e.who === 'you' ? 'foe' : 'you')
+        const color = TYPE_COLORS[e.type] ?? '#ffffff', [tx, ty] = e.at ? this.spot(...e.at) : this.spot(e.who === 'you' ? 'foe' : 'you')
         if (e.category === 'Physical') {
           await this.tween(8, (k) => { f.dx = side * 22 * k; f.dy = -side * 9 * k })
           this.burst(tx, ty - 26, color, 12)
@@ -319,9 +360,9 @@ export class BattleScene {
   }
   private async yes(text: string) { this.text = text; return (await this.g.ui.choose(['Yes', 'No'], { x: this.g.W - 58, y: this.g.H - 96, w: 50 })) === 0 }
 
-  private async throwBall(item: string, shakes: number, caught: boolean) {
-    const g = this.g, f = this.foe
-    const [x0, y0] = this.spot('you'), [x1, foot] = this.spot('foe'), y1 = foot - 30
+  private async throwBall(slot: number, item: string, shakes: number, caught: boolean) {
+    const g = this.g, f = this.foe[slot]
+    const [x0, y0] = this.spot('you'), [x1, foot] = this.spot('foe', slot), y1 = foot - 30
     this.text = `You threw a ${g.p.items[item].name}!`
     g.sound.play('throw')
     this.ball = { x: x0, y: y0, r: 0, item }
@@ -372,25 +413,31 @@ export class BattleScene {
       c.fillRect(-4, y, W + 8, 1)
     }
     if (this.g.sunlit) multiply(c, W + 8, field, lightAt(dayTime(this.g.s)))
+    const spots = (this.session?.double ? [0, 1] : [0]) as number[]
     for (const w of ['foe', 'you'] as const) {
-      const [x, y] = this.spot(w), rx = w === 'foe' ? 46 : 58, ry = w === 'foe' ? 11 : 13
+      const [x, y] = this.session?.double ? [Math.round(W * (w === 'foe' ? 0.73 : 0.27)), this.spot(w, 1)[1]] : this.spot(w), rx = (w === 'foe' ? 46 : 58) + (this.session?.double ? 22 : 0), ry = w === 'foe' ? 11 : 13
       const cy = w === 'foe' ? y - 5 : y - 1
       for (const [k, col] of [[1, look.pad[0]], [0.88, look.pad[1]]] as const) {
         c.fillStyle = col
         for (let j = -ry; j <= ry; j++) { const half = Math.round(rx * k * Math.sqrt(Math.max(0, 1 - (j / (ry * k)) ** 2))); if (half) c.fillRect(x - half, cy + j, half * 2, 1) }
       }
     }
-    if (this.portrait) { const i = this.g.images.get(this.portrait.path); if (i) c.drawImage(i, Math.round(this.portrait.x), this.spot('foe')[1] - i.height) }
-    this.sprite('foe')
+    for (const p of this.portraits) { const i = this.g.images.get(p.path); if (i) c.drawImage(i, Math.round(p.x), Math.round(field * 0.57) - i.height) }
+    for (const n of spots) this.sprite('foe', n)
     if (this.ball) this.drawBall()
-    this.sprite('you')
+    for (const n of [...spots].reverse()) this.sprite('you', n)
     this.sparks = this.sparks.filter((s) => s.life-- > 0)
     for (const s of this.sparks) { c.fillStyle = s.color; c.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); s.x += s.vx; s.y += s.vy; s.vy += s.g }
     const sky = this.session?.weather
     if (sky) drawWeather(c, W, field, sky, this.g.ticks)
     c.restore()
-    if (this.foe.shown) this.box(this.foe, 6, 8, 104, false)
-    if (this.you.shown) this.box(this.you, W - 114, H - 48 - 43, 110, true)
+    if (this.session?.double) for (const n of spots) {
+      if (this.foe[n].shown) this.box(this.foe[n], 3, 2 + n * 29, 100, false)
+      if (this.you[n].shown) this.box(this.you[n], W - 103, field - 60 + n * 29, 100, false)
+    } else {
+      if (this.foe[0].shown) this.box(this.foe[0], 6, 8, 104, false)
+      if (this.you[0].shown) this.box(this.you[0], W - 114, H - 48 - 43, 110, true)
+    }
     panel(c, 0, H - 48, W, 48, '#5c7cb8')
     this.lines(W - 28).forEach((l, i) => drawText(c, l, 14, H - 36 + i * 16))
     if (this.flash > 0) { c.fillStyle = `rgba(255,255,255,${this.flash})`; c.fillRect(0, 0, W, H) }
@@ -405,14 +452,15 @@ export class BattleScene {
     return out.slice(-2)
   }
 
-  private sprite(w: Who) {
-    const f = this.f(w)
+  private sprite(w: Who, slot: number) {
+    const f = this.f(w, slot)
     if (!f.shown || !f.mon) return
     const s = this.g.p.species[f.look || f.mon.species].sprites
     const path = w === 'you' ? (f.mon.shiny && s.shinyBack) || s.back : (f.mon.shiny && s.shinyFront) || s.front
     const img = this.g.images.get(path) ?? this.g.images.get(s.front)
     if (!img) return
-    const c = this.g.c, [x, y] = this.spot(w)
+    const c = this.g.c, [x, y] = this.spot(w, slot), aimed = this.aimed?.[0] === w && this.aimed[1] === slot
+    if (aimed && this.g.ticks % 20 < 8) return
     const { w: iw, h: ih } = frameOf(img)
     const foot = Math.min(ih, this.g.images.baseline(this.g.images.get(path) ? path : s.front))
     const dw = Math.round(iw * f.scale), dh = Math.round(ih * f.scale)

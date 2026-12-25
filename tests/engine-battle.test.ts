@@ -206,7 +206,7 @@ describe('changing form', () => {
     s.start()
     expect(s.canMega).toBe(true)
     const ev = s.act({ kind: 'move', slot: 0, mega: true })
-    expect(ev).toContainEqual({ t: 'form', who: 'you', species: 'megaleaf' })
+    expect(ev).toContainEqual({ t: 'form', who: 'you', slot: 0, species: 'megaleaf' })
     expect(text(ev)).toContain('Mega Evolved!')
     const sim = (s as any).sim('you', 0)
     expect(sim.baseStoredStats.atk).toBe(monStats(p, { ...m, species: 'megaleaf' }).atk)
