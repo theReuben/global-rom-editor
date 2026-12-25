@@ -1,10 +1,12 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { builtinMoves } from '../../engine/battle/dex'
-import { freshId, FIELD_MOVES, STATS, TYPES, walkBlocks, wildLists, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
+import { freshId, FIELD_MOVES, STATS, TYPES, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
 import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
 import { abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
 import { AddFromLibrary, KeepButton } from '../library/Library'
+import { UsesDialog } from '../UsesDialog'
+import { entryUses } from '../uses'
 import { EvolutionRow } from './EvolutionRow'
 import { newItem, newMove, newSpecies, newTrainer } from './defaults'
 
@@ -18,7 +20,7 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   const focus = useStudio((s) => s.focus[TAB[kind]])
   const [q, setQ] = useState('')
   const [top, setTop] = useState(0)
-  const [library, setLibrary] = useState(false)
+  const [library, setLibrary] = useState(false), [uses, setUses] = useState(false)
   const table = p[kind] as unknown as Record<string, T>
   const all = useMemo(() => { const l = Object.values(table); return sort ? l.sort(sort) : l }, [table])
   const list = useMemo(() => { const n = q.trim().toLowerCase(); return n ? all.filter((t) => label(t).toLowerCase().includes(n)) : all }, [all, q])
@@ -26,7 +28,7 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   const box = (el: HTMLDivElement | null) => { if (el && !el.dataset.ready) { el.dataset.ready = '1'; const i = list.findIndex((t) => t.id === cur?.id); if (i > 6) el.scrollTop = (i - 3) * ROW } }
   const put = (t: T) => { edit(`Add ${noun}`, (d) => { (d[kind] as any)[t.id] = t }); setQ(''); setFocus(TAB[kind], t.id) }
   const remove = () => {
-    const uses = whereUsed(p, kind, cur.id)
+    const uses = entryUses(p, kind, cur.id).length
     edit(`Delete ${cur.name}`, (d) => { delete (d[kind] as any)[cur.id] })
     toast(uses ? `${cur.name} deleted. It was used in ${uses} ${uses === 1 ? 'place' : 'places'}; see Problems.` : `${cur.name} deleted.`, { undo: true })
   }
@@ -42,25 +44,11 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
       </div>
     </aside>
     {cur ? <main className="entry" key={cur.id}>
-      <header className="entryhead"><h1>{label(cur)}</h1><span className="spring" /><KeepButton kind={kind} id={cur.id} name={cur.name} /><Button small icon="copy" onClick={() => put({ ...structuredClone(cur), id: freshId(table, cur.name), name: `${cur.name} copy` })}>Duplicate</Button><Button small look="danger" icon="trash" onClick={remove}>Delete</Button></header>
+      <header className="entryhead"><h1>{label(cur)}</h1><span className="spring" /><Button small icon="search" onClick={() => setUses(true)}>Where it's used</Button><KeepButton kind={kind} id={cur.id} name={cur.name} /><Button small icon="copy" onClick={() => put({ ...structuredClone(cur), id: freshId(table, cur.name), name: `${cur.name} copy` })}>Duplicate</Button><Button small look="danger" icon="trash" onClick={remove}>Delete</Button></header>
       {children(cur, (label, fn, key) => edit(label, (d) => fn((d[kind] as any)[cur.id]), key && `${kind}:${cur.id}:${key}`))}
+      {uses && <UsesDialog name={cur.name} list={entryUses(p, kind, cur.id)} onClose={() => setUses(false)} />}
     </main> : <Empty title={`No ${noun} yet`} />}
   </div>
-}
-
-function whereUsed(p: Project, kind: Kind, id: string): number {
-  let n = 0
-  for (const m of Object.values(p.maps)) {
-    if (kind === 'species') for (const l of wildLists(m)) n += l.filter((e) => e.species === id).length
-    for (const o of m.objects) {
-      if (kind === 'items' && o.kind === 'item' && o.item === id) n++
-      if (kind === 'trainers' && o.kind === 'character' && o.trainer?.id === id) n++
-      if ('script' in o) for (const b of walkBlocks(o.script)) if ((kind === 'species' && 'species' in b && b.species === id) || (kind === 'items' && 'item' in b && b.item === id) || (kind === 'trainers' && 'trainer' in b && b.trainer === id)) n++
-    }
-  }
-  if (kind === 'species') { for (const t of Object.values(p.trainers)) n += t.party.filter((m) => m.species === id).length; for (const s of Object.values(p.species)) n += s.evolutions.filter((e) => e.to === id).length }
-  if (kind === 'moves') for (const s of Object.values(p.species)) n += s.learnset.filter((l) => l.move === id).length
-  return n
 }
 
 /** Picture box: click to choose a file, or drop one on it. */

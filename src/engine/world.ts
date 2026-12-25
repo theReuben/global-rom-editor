@@ -81,6 +81,7 @@ export class World {
     if (e.hidden) return false
     const o = e.obj
     if (!o) return true
+    if (this.s.gone[`${map.id}/${o.id}`]) return false
     if (o.kind === 'item' && this.s.done[`${map.id}/${o.id}`]) return false
     return holds(this.s, o.showIf)
   }

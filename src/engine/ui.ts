@@ -7,6 +7,7 @@ import { maxPp, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
 import { drawText, LINE, textWidth, wrapText } from './font'
 import type { Game } from './game'
+import { spriteFrame } from './images'
 import { addItem } from './state'
 
 type Ctx = CanvasRenderingContext2D
@@ -43,7 +44,7 @@ function arrow(c: Ctx, x: number, y: number) {
   for (let i = 0; i < 4; i++) c.fillRect(x + i, y + i, 1, 7 - i * 2)
 }
 
-export interface ChooseOptions { x?: number; y?: number; w?: number; rows?: number; cancel?: boolean; initial?: number; onMove?: (i: number) => void; right?: string[]; disabled?: boolean[] }
+export interface ChooseOptions { /** Sits just above this line. */ above?: number; x?: number; y?: number; w?: number; rows?: number; cancel?: boolean; initial?: number; onMove?: (i: number) => void; right?: string[]; disabled?: boolean[] }
 
 const FIELD_HINT: Record<FieldMove, string> = {
   surf: 'Stand facing the water to use this.',
@@ -117,7 +118,7 @@ export class UI {
     const rows = Math.min(o.rows ?? 8, items.length)
     const w = o.w ?? Math.max(...items.map(textWidth), 30) + 28
     const h = rows * LINE + 14
-    const x = o.x ?? this.W - w - 4, y = o.y ?? 4
+    const x = o.x ?? this.W - w - 4, y = o.above !== undefined ? Math.max(2, o.above - h) : (o.y ?? 4)
     let i = Math.max(0, Math.min(items.length - 1, o.initial ?? 0))
     let top = Math.max(0, Math.min(i - rows + 1, items.length - rows))
     o.onMove?.(i)
@@ -145,6 +146,41 @@ export class UI {
         }
         if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return i }
         if (o.cancel !== false && (g.input.hit('b') || g.input.hit('start'))) { g.input.swallow(); g.sound.play('cancel'); return -1 }
+      }
+    } finally { close() }
+  }
+
+  /** A picture held up in the middle of the screen. */
+  showcase(path: string) {
+    const img = this.g.images.get(path)
+    if (!img) return
+    const f = frameOf(img), size = Math.max(f.w, f.h) <= 32 ? 2 : 1, w = f.w * size, h = f.h * size
+    const x = Math.round((this.W - w) / 2), y = Math.round((this.H - 50 - h) / 2)
+    panel(this.c, x - 8, y - 8, w + 16, h + 16)
+    this.c.drawImage(img, 0, 0, f.w, f.h, x, y, w, h)
+  }
+
+  /** Who will you be? Resolves to an index. */
+  async pickLook(ids: string[]): Promise<number> {
+    const g = this.g
+    let i = 0
+    const close = g.overlay(() => {
+      this.screen('#6890c8')
+      drawText(this.c, 'What do you look like?', this.W / 2, 24, { align: 'center', color: '#fff', shadow: '#3c6498' })
+      const step = Math.min(64, (this.W - 20) / ids.length), left = this.W / 2 - (step * ids.length) / 2
+      ids.forEach((id, k) => {
+        const s = g.p.characters[id], img = g.images.get(s.image), cx = Math.round(left + step * (k + 0.5)), y = Math.round(this.H / 2)
+        panel(this.c, cx - 22, y - 30, 44, 60, k === i ? '#f07058' : '#5c9cb8')
+        const f = spriteFrame(s, 'down', k === i ? ([0, 1, 0, 2] as const)[Math.floor(g.ticks / 10) % 4] : 0)
+        if (img) this.c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, Math.round(cx - s.frameW / 2), y + 20 - s.frameH, s.frameW, s.frameH)
+      })
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const d = g.input.hit('right') ? 1 : g.input.hit('left') ? -1 : 0
+        if (d) { i = (i + d + ids.length) % ids.length; g.sound.play('move') }
+        if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return i }
       }
     } finally { close() }
   }
@@ -246,9 +282,10 @@ export class UI {
           continue
         }
         const m = list[i]
-        const act = await this.choose(['Summary', 'Switch', ...(m.item ? ['Take item'] : ['Give item']), 'Cancel'], { y: this.H - 74 })
+        const act = await this.choose(['Summary', 'Switch', m.item ? 'Take item' : 'Give item', 'Rename', 'Cancel'], { above: this.H - 2 })
         if (act === 0) await this.summary(list, i)
         if (act === 1) moving = i
+        if (act === 3) await g.rename(m)
         if (act === 2) {
           if (m.item) { await this.say(`Took the ${g.p.items[m.item]?.name ?? 'item'} from ${monName(g.p, m)}.`); addItem(g.s, m.item, 1); m.item = '' }
           else {

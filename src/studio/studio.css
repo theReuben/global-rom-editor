@@ -108,3 +108,9 @@ input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(-
 a { color: var(--brand) }
 .evo { padding: 8px 0; border-bottom: 1px solid var(--line) } .evo .need { margin: 6px 0 0 24px }
 .tilebtn.wrap span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 1.2 }
+.addrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px } .stepfind { padding: 10px 10px 0; position: sticky; top: 0; background: var(--panel) } .stepfind input { width: 100% }
+.insert { display: flex; margin-top: -2px } .insert .picker { min-height: 26px; font-size: 12px } .choiceopt { border-left: 3px solid var(--line); padding-left: 8px; display: flex; flex-direction: column; gap: 6px } .choiceopt input { flex: 1; min-width: 0 }
+.andalso { display: flex; gap: 6px; align-items: flex-start; border-left: 3px solid var(--line); padding-left: 8px } .andalso .cond { flex: 1; min-width: 0 }
+.notes { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 4px; margin: 0 0 10px } .notes li { display: flex; align-items: center; gap: 8px; min-height: 34px } .notes input { flex: 1; max-width: 340px } .notes small { color: var(--dim) }
+.badges { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 10px } .badgecard { width: 150px; border: 1px solid var(--line); border-radius: var(--r); padding: 10px; background: var(--panel) }
+.page section > .btn, .blockbody > .btn, .cond > .btn { align-self: flex-start; justify-self: start } .insert { align-self: flex-start } .insert .picker { width: auto; border-color: transparent; background: none; color: var(--dim) }

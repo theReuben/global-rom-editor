@@ -101,6 +101,15 @@ const SHEET: [string, string][] = [
 # .###. #... ....... ....... #.#.. #.... .#...#. .. .##.##.`],
 ]
 
+SHEET.push(['♥♪', `
+....... ..##.
+.##.##. ..#.#
+####### ..#.#
+####### ..#..
+.#####. .##..
+..###.. ###..
+...#... .#...`])
+
 export const LINE = 14
 const ASCENT = 7
 interface Glyph { w: number; px: [number, number][] }

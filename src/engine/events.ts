@@ -1,0 +1,192 @@
+/** Plays story events: one step of a script after another. */
+import { healMon, monName } from './battle/mon'
+import { WALK, type Game } from './game'
+import type { Block } from './project'
+import { addItem, holds, obtain } from './state'
+import type { Entity } from './world'
+
+export class Events {
+  /** Set to leave every script that is running. */
+  ended = false
+  private depth = 0
+  constructor(private g: Game) {}
+
+  async run(blocks: Block[], self: Entity | null) {
+    const { g } = this
+    this.ended = false
+    this.depth++
+    try { await this.exec(blocks, self) } finally {
+      this.ended = false
+      // However a script ends, the player gets the screen back.
+      if (!--this.depth) await g.clearStage()
+    }
+  }
+
+  private who(id: string, self: Entity | null): Entity | null {
+    if (id === 'player') return this.g.world.player
+    if (id === 'self' || !id) return self
+    return this.g.world.entities.find((e) => e.id === id) ?? null
+  }
+
+  private async exec(blocks: Block[], self: Entity | null): Promise<void> {
+    for (const b of blocks) {
+      if (this.ended) return
+      await this.step(b, self)
+    }
+  }
+
+  private async step(b: Block, self: Entity | null): Promise<unknown> {
+    const { g } = this, { s, p, ui, world, sound } = g
+    switch (b.t) {
+      case 'say': return ui.say(b.text, { name: b.name })
+      case 'ask': return this.exec((await ui.ask(b.text)) ? b.yes : b.no, self)
+      case 'choose': {
+        if (!b.options.length) return ui.say(b.text)
+        if (b.text) await ui.say(b.text, { hold: true })
+        const labels = b.options.map((o) => g.fill(o.label) || '…')
+        const i = await ui.choose(labels, { above: g.H - 50, cancel: false, rows: 6 })
+        ui.drop()
+        return this.exec(b.options[i].then, self)
+      }
+      case 'if': return this.exec(holds(s, b.cond) ? b.then : b.else, self)
+      case 'random': return this.exec(g.random() * 100 < b.percent ? b.then : b.else, self)
+      case 'shared': {
+        const e = p.events?.[b.id]
+        // Lets the screen refresh, so an event that calls itself can't hang the game.
+        await g.frame()
+        return e && this.exec(e.script, self)
+      }
+      case 'switch': s.switches[b.id] = b.on; return
+      case 'var': s.vars[b.id] = b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; return
+      case 'typeText': {
+        const word = await ui.typeName(b.text || 'What will you write?', g.fill(b.id ? s.texts[b.id] || b.suggest : s.name))
+        if (b.id) s.texts[b.id] = word
+        else s.name = word
+        return
+      }
+      case 'giveItem': return g.gain(b.item, b.qty)
+      case 'takeItem': return addItem(s, b.item, -b.qty)
+      case 'money': s.money = Math.max(0, s.money + b.amount); return
+      case 'badge': {
+        const badge = p.badges?.find((x) => x.id === b.id)
+        if (!badge) return
+        if (!b.on) { delete s.badges[b.id]; return }
+        const had = s.badges[b.id]
+        s.badges[b.id] = true
+        if (had) return
+        await g.images.load(badge.icon)
+        const close = g.overlay(() => ui.showcase(badge.icon))
+        try { sound.play('caught'); await ui.say(`{player} received the ${badge.name}!`) } finally { close() }
+        return
+      }
+      case 'givePokemon': {
+        if (!p.species[b.species]) return
+        const m = g.make(b.species, b.level, { item: b.item, shiny: b.shiny })
+        m.nickname = b.nickname ? g.fill(b.nickname) : ''
+        const where = obtain(s, m)
+        sound.play('caught')
+        await ui.say(`{player} received ${monName(p, m)}!${where === 'box' ? ' It was sent to storage.' : ''}`)
+        if (!m.nickname) await g.offerNickname(m)
+        return
+      }
+      case 'takePokemon': {
+        const i = s.party.findIndex((m) => m.species === b.species)
+        if (i >= 0) s.party.splice(i, 1)
+        else { const k = s.box.findIndex((m) => m.species === b.species); if (k >= 0) s.box.splice(k, 1) }
+        return
+      }
+      case 'trade': {
+        const want = p.species[b.want]
+        if (!want || !p.species[b.species] || !s.party.length) return this.exec(b.else, self)
+        const i = await ui.party({ title: `Trade which ${want.name}?`, ok: (m) => m.species === b.want })
+        if (i < 0) return this.exec(b.else, self)
+        const mine = s.party[i]
+        const theirs = g.make(b.species, mine.level, {})
+        theirs.nickname = g.fill(b.nickname)
+        if (mine.item) addItem(s, mine.item, 1)
+        s.party[i] = theirs
+        s.seen[theirs.species] = s.owned[theirs.species] = true
+        await ui.say(`{player} sent ${monName(p, mine)}…`, { auto: 40 })
+        sound.play('caught')
+        await ui.say(`…and received ${monName(p, theirs)}!`)
+        return this.exec(b.then, self)
+      }
+      case 'teach': {
+        if (!s.party.length) return
+        const i = await ui.party({ title: `Teach ${g.gd.move(b.move).name} to…`, ok: (m) => !m.moves.some((x) => x.id === b.move) && (p.species[m.species].teach?.includes(b.move) ?? true) })
+        if (i >= 0) await g.learn(s.party[i], b.move)
+        return
+      }
+      case 'trainerBattle': return g.trainerBattle(b.trainer, b.canLose)
+      case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose })
+      case 'heal':
+        for (const m of s.party) healMon(p, m, g.gd.ppOf)
+        s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }
+        sound.play('heal')
+        return g.wait(56)
+      case 'shop': return ui.shop(b.items)
+      case 'storage': return ui.storage()
+      case 'warp': return g.warp(b)
+      case 'move': {
+        const e = this.who(b.who, self)
+        if (!e) return
+        for (const d of b.steps) {
+          e.dir = d
+          if (world.tryStep(e, d).kind === 'ok') { world.begin(e, d, WALK); await g.settle(e) } else await g.wait(8)
+        }
+        return g.sync()
+      }
+      case 'place': {
+        const e = this.who(b.who, self)
+        if (!e) return
+        Object.assign(e, { x: b.x, y: b.y, dir: b.dir, mv: null })
+        return g.sync()
+      }
+      case 'face': {
+        const e = this.who(b.who, self), me = world.player
+        if (!e) return
+        if (b.dir !== 'player') { e.dir = b.dir; return }
+        const dx = me.x - e.x, dy = me.y - e.y
+        e.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up'
+        return
+      }
+      case 'emote': {
+        const e = this.who(b.who, self)
+        if (!e) return
+        e.emote = b.emote
+        if (b.emote === '!') sound.play('alert')
+        try { await g.wait(46) } finally { e.emote = '' }
+        return
+      }
+      case 'vanish': {
+        const e = this.who(b.who, self)
+        if (!e) return
+        if (e.obj) { const k = world.key(e.obj); if (b.gone) s.gone[k] = true; else delete s.gone[k] }
+        e.hidden = b.gone
+        return
+      }
+      case 'look': if (p.characters[b.sprite]) { await g.images.load(p.characters[b.sprite].image); s.sprite = b.sprite } return
+      case 'fade': return g.veil(b.to, b.ms)
+      case 'shake': {
+        sound.play('bump')
+        const n = Math.max(1, frames(b.ms))
+        try { for (let i = 0; i < n; i++) { g.stage.shake = (Math.floor(i / 2) % 2 ? 1 : -1) * Math.ceil(3 * (1 - i / n)); await g.frame() } } finally { g.stage.shake = 0 }
+        return
+      }
+      case 'flash': for (let i = 8; i >= 0; i--) { g.stage.flash = i / 8; await g.frame() } return
+      case 'camera': return g.pan(b.dx, b.dy, frames(b.ms))
+      case 'picture': {
+        const front = p.species[b.species]?.sprites.front ?? ''
+        if (front) { await g.images.load(front); g.cry(b.species) }
+        g.stage.picture = front
+        return g.wait(10)
+      }
+      case 'wait': return g.wait(frames(b.ms))
+      case 'sound': sound.play(b.id); return
+      case 'music': sound.music(b.id); return
+      case 'credits': return g.finale()
+      case 'end': this.ended = true
+    }
+  }
+}
+const frames = (ms: number) => Math.round((ms / 1000) * 60)

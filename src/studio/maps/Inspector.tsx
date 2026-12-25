@@ -43,9 +43,10 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
-      <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>
+      <SelectField label="Happens" value={o.when ?? 'step'} options={[{ id: 'step', name: 'When stepped on' }, { id: 'arrive', name: 'On coming to this map' }]} onChange={(v) => up('Change trigger', (d: any) => { d.when = v })} />
+      {o.when !== 'arrive' && <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>}
       <Check label="Happens only once" checked={o.once} onChange={(v) => up('Change trigger', (d: any) => { d.once = v })} />
-      {script('When stepped on', o.script)}
+      {script(o.when === 'arrive' ? 'What happens' : 'When stepped on', o.script)}
     </>}
     {o.kind === 'item' && <>
       <div className="cols"><Field label="Item">{(id) => <Picker id={id} label="Item" value={o.item} choices={() => itemChoices(p)} onChange={(v) => up('Change item', (d: any) => { if (d.name === p.items[d.item]?.name) d.name = p.items[v].name; d.item = v })} />}</Field>

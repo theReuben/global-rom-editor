@@ -89,13 +89,20 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look'
 export interface Condition {
-  /** 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon. */
-  kind: 'switch' | 'var' | 'item' | 'party'
-  /** Switch / variable / item id. */
+  /**
+   * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
+   * 'badge' one badge, 'badges', 'money' and 'owned' (kinds caught) an amount, 'species' who is in the party,
+   * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character.
+   */
+  kind: ConditionKind
+  /** What it tests: a switch, item, trainer… */
   id: string
   op?: '>=' | '<=' | '='
   value?: number | boolean
+  /** These must be true as well. */
+  and?: Condition[]
 }
 
 interface ObjectBase {
@@ -143,6 +150,8 @@ export interface TriggerObject extends ObjectBase {
   w: number
   h: number
   once: boolean
+  /** 'arrive' runs on coming to the map, wherever the player stands. */
+  when?: 'step' | 'arrive'
   script: Block[]
 }
 export type MapObject = CharacterObject | DoorObject | SignObject | ItemObject | TriggerObject
@@ -201,9 +210,10 @@ export type Block =
   | { t: 'giveItem'; item: string; qty: number }
   | { t: 'takeItem'; item: string; qty: number }
   | { t: 'money'; amount: number }
-  | { t: 'givePokemon'; species: string; level: number }
-  | { t: 'trainerBattle'; trainer: string }
-  | { t: 'wildBattle'; species: string; level: number }
+  | { t: 'givePokemon'; species: string; level: number; nickname?: string; item?: string; shiny?: boolean }
+  /** `canLose`: the story goes on after a defeat. */
+  | { t: 'trainerBattle'; trainer: string; canLose?: boolean }
+  | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean }
   | { t: 'heal' }
   | { t: 'shop'; items: string[] }
   | { t: 'storage' }
@@ -213,8 +223,37 @@ export type Block =
   | { t: 'wait'; ms: number }
   | { t: 'sound'; id: string }
   | { t: 'music'; id: string }
+  | { t: 'choose'; text: string; options: { label: string; then: Block[] }[] }
+  | { t: 'random'; percent: number; then: Block[]; else: Block[] }
+  /** Runs one of the project's shared events. */
+  | { t: 'shared'; id: string }
+  | { t: 'badge'; id: string; on: boolean }
+  /** Lets the player type a word; '' renames the player. */
+  | { t: 'typeText'; id: string; text: string; suggest: string }
+  | { t: 'teach'; move: string }
+  | { t: 'takePokemon'; species: string }
+  | { t: 'trade'; want: string; species: string; nickname: string; then: Block[]; else: Block[] }
+  | { t: 'emote'; who: string; emote: Emote }
+  /** Goes away, or comes back, for the rest of the game. */
+  | { t: 'vanish'; who: string; gone: boolean }
+  | { t: 'place'; who: string; x: number; y: number; dir: Dir }
+  | { t: 'fade'; to: 'clear' | 'black' | 'white'; ms: number }
+  | { t: 'shake'; ms: number }
+  | { t: 'flash' }
+  /** Slides the view this many tiles away from the player. */
+  | { t: 'camera'; dx: number; dy: number; ms: number }
+  /** Shows a Pokémon, or puts the picture away when empty. */
+  | { t: 'picture'; species: string }
+  | { t: 'look'; sprite: string }
+  /** Rolls the credits, then returns to the title screen. */
+  | { t: 'credits' }
   | { t: 'end' }
 export type BlockType = Block['t']
+export const EMOTES = ['!', '?', '…', '♥', '♪', 'Zz'] as const
+export type Emote = (typeof EMOTES)[number]
+/** A piece of story used from more than one place. */
+export interface SharedEvent { id: string; name: string; script: Block[] }
+export interface Badge { id: string; name: string; icon: string }
 
 /* ------------------------------------------------------------- database */
 
@@ -390,6 +429,8 @@ export interface Rules {
   sharedExp: boolean
   shinyOdds: number
   running: boolean
+  /** Offers to name Pokémon you catch or are given; on unless turned off. */
+  nicknames?: boolean
   /** Money lost on a blackout, percent. */
   blackoutLoss: number
 }
@@ -421,7 +462,11 @@ export interface Project {
   title: string
   author: string
   view: 'classic' | 'wide'
-  start: { map: string; x: number; y: number; dir: Dir; sprite: string; name: string; money: number }
+  start: { map: string; x: number; y: number; dir: Dir; sprite: string; name: string; money: number
+    /** Characters to choose from in a new game; fewer than two skips the question. */
+    looks?: string[]
+    /** Shared event that opens a new game, before the first map is seen. */
+    intro?: string }
   startItems: { item: string; qty: number }[]
   rules: Rules
   maps: Record<string, GameMap>
@@ -435,6 +480,11 @@ export interface Project {
   /** Names for story switches and variables, keyed by id. */
   switches: Record<string, string>
   variables: Record<string, string>
+  /** Words the player types in, by name. */
+  texts?: Record<string, string>
+  events?: Record<string, SharedEvent>
+  /** In the order they are earned. */
+  badges?: Badge[]
   /** Music and sound ids → asset path or `chip:` built-in. */
   audio: Record<string, { name: string; src: string; kind: 'music' | 'sound'; /** Recordings a `.song` plays, in its order. */ samples?: string[] }>
   /** What plays when nothing else is chosen; left out means the built-in tune, '' means none. */
@@ -514,14 +564,36 @@ export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
   return kind
 }
 
-/** Every nested block list of a script, for searching and validation. */
-export function* walkBlocks(list: Block[]): Generator<Block> {
-  for (const b of list) {
-    yield b
-    if (b.t === 'ask') { yield* walkBlocks(b.yes); yield* walkBlocks(b.no) }
-    if (b.t === 'if') { yield* walkBlocks(b.then); yield* walkBlocks(b.else) }
+/** The step lists inside a step. */
+export function nested(b: Block): Block[][] {
+  switch (b.t) {
+    case 'ask': return [b.yes, b.no]
+    case 'if': case 'random': case 'trade': return [b.then, b.else]
+    case 'choose': return b.options.map((o) => o.then)
+    default: return []
   }
 }
+/** The same step with its inner lists changed. */
+export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
+  switch (b.t) {
+    case 'ask': return { ...b, yes: f(b.yes), no: f(b.no) }
+    case 'if': case 'random': case 'trade': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
+    default: return b
+  }
+}
+/** Every step of a script, including those inside others. */
+export function* walkBlocks(list: Block[]): Generator<Block> {
+  for (const b of list) { yield b; for (const l of nested(b)) yield* walkBlocks(l) }
+}
+export interface ScriptPlace { name: string; script: Block[]; map?: string; object?: string }
+/** Every script in the game and where it lives. */
+export function* allScripts(p: Project): Generator<ScriptPlace> {
+  for (const m of Object.values(p.maps)) for (const o of m.objects) if ('script' in o) yield { name: `${o.name} in ${m.name}`, script: o.script, map: m.id, object: o.id }
+  for (const e of Object.values(p.events ?? {})) yield { name: `the shared event ${e.name}`, script: e.script }
+}
+/** A condition and everything it asks for as well. */
+export const conditions = (c: Condition | null | undefined): Condition[] => (c ? [c, ...(c.and ?? []).flatMap(conditions)] : [])
 
 export interface Problem {
   severity: 'error' | 'warning'
@@ -569,17 +641,28 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       }
       if (o.kind === 'item' && !p.items[o.item])
         out.push({ severity: 'error', text: `${o.name} in ${m.name} holds an item that no longer exists.`, ...at(o) })
-      if ('script' in o)
-        for (const b of walkBlocks(o.script)) {
-          const bad =
-            ((b.t === 'giveItem' || b.t === 'takeItem') && !p.items[b.item] && 'an item') ||
-            ((b.t === 'givePokemon' || b.t === 'wildBattle') && !p.species[b.species] && 'a Pokémon') ||
-            (b.t === 'trainerBattle' && !p.trainers[b.trainer] && 'a trainer') ||
-            (b.t === 'warp' && !p.maps[b.map] && 'a map')
-          if (bad) out.push({ severity: 'error', text: `The event on ${o.name} in ${m.name} uses ${bad} that isn't in the game.`, ...at(o) })
-        }
     }
   }
+  const lacks = (b: Block): string | false => {
+    switch (b.t) {
+      case 'giveItem': case 'takeItem': return !p.items[b.item] && 'an item'
+      case 'givePokemon': case 'wildBattle': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
+      case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
+      case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'
+      case 'trainerBattle': return !p.trainers[b.trainer]?.party.length && 'a trainer'
+      case 'warp': return !p.maps[b.map] && 'a map'
+      case 'shared': return !p.events?.[b.id] && 'a shared event'
+      case 'badge': return !p.badges?.some((x) => x.id === b.id) && 'a badge'
+      case 'look': return !p.characters[b.sprite] && 'a character'
+      default: return false
+    }
+  }
+  for (const at of allScripts(p))
+    for (const b of walkBlocks(at.script)) {
+      const bad = lacks(b)
+      if (bad) out.push({ severity: 'error', text: `The event on ${at.name} uses ${bad} that isn't in the game.`.replace('on the shared', 'in the shared'), map: at.map, object: at.object })
+    }
+  if (p.start.intro && !p.events?.[p.start.intro]) out.push({ severity: 'warning', text: 'The opening event no longer exists. Choose another in Settings.' })
   for (const t of Object.values(p.trainers))
     for (const mon of t.party)
       if (!p.species[mon.species]) out.push({ severity: 'error', text: `Trainer ${t.name} uses a Pokémon that no longer exists.` })

@@ -74,6 +74,7 @@ export class BattleScene {
         const m = this.session.active('foe')
         const where = obtain(g.s, m)
         await this.say(where === 'party' ? `${monName(g.p, m)} joined your party!` : `Your party is full, so ${monName(g.p, m)} was sent to storage.`)
+        await g.offerNickname(m)
       }
       return result
     } finally { close() }

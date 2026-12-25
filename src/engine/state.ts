@@ -1,6 +1,7 @@
 /** Everything a save file remembers. */
 import { emptyMap, type Condition, type Dir, type Project } from './project'
 import type { Mon } from './battle/mon'
+import { timeOfDay } from './evolution'
 
 export interface GameState {
   version: 1
@@ -28,6 +29,14 @@ export interface GameState {
   repel?: number
   /** Where an Escape Rope leads: the way into this cave. */
   out?: { map: string; x: number; y: number; dir: Dir } | null
+  /** Badges earned. */
+  badges: Record<string, true>
+  /** Characters an event sent away, as `map/object`. */
+  gone: Record<string, true>
+  /** Words the player typed in. */
+  texts: Record<string, string>
+  /** How the last battle ended. */
+  last?: 'win' | 'lose' | 'run' | 'caught'
   options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
 }
 
@@ -36,7 +45,7 @@ export function newState(p: Project, over: Partial<GameState> = {}): GameState {
   return {
     version: 1, name, sprite, map, x, y, dir, rest: { map, x, y, dir }, party: [], box: [],
     bag: Object.fromEntries(p.startItems.filter((i) => p.items[i.item]).map((i) => [i.item, i.qty])),
-    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, seconds: 0,
+    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, seconds: 0,
     options: { textSpeed: 2, music: 0.6, sound: 0.7 }, ...over,
   }
 }
@@ -62,13 +71,29 @@ export function adoptState(p: Project, raw: GameState): GameState {
 }
 
 export function holds(s: GameState, c: Condition | null | undefined): boolean {
-  if (!c) return true
-  if (c.kind === 'switch') return !!s.switches[c.id] === (c.value !== false)
-  if (c.kind === 'item') return ((s.bag[c.id] ?? 0) > 0) === (c.value !== false)
-  if (c.kind === 'party') return (s.party.length > 0) === (c.value !== false)
-  const v = s.vars[c.id] ?? 0, n = Number(c.value ?? 0)
-  return c.op === '<=' ? v <= n : c.op === '=' ? v === n : v >= n
+  return !c || (test(s, c) && (c.and ?? []).every((x) => holds(s, x)))
 }
+function test(s: GameState, c: Condition): boolean {
+  const is = (yes: boolean) => yes === (c.value !== false)
+  const amount = (v: number) => { const n = Number(c.value ?? 0); return c.op === '<=' ? v <= n : c.op === '=' ? v === n : v >= n }
+  switch (c.kind) {
+    case 'switch': return is(!!s.switches[c.id])
+    case 'item': return is((s.bag[c.id] ?? 0) > 0)
+    case 'party': return is(s.party.length > 0)
+    case 'badge': return is(!!s.badges[c.id])
+    case 'species': return is(s.party.some((m) => m.species === c.id))
+    case 'beaten': return is(!!s.beaten[c.id])
+    case 'time': return is(timeOfDay(hourOf(s)) === c.id)
+    case 'result': return is(s.last === c.id)
+    case 'look': return is(s.sprite === c.id)
+    case 'badges': return amount(Object.keys(s.badges).length)
+    case 'money': return amount(s.money)
+    case 'owned': return amount(Object.keys(s.owned).length)
+    case 'var': return amount(s.vars[c.id] ?? 0)
+  }
+}
+/** The hour in the game's world. */
+export const hourOf = (_s: GameState): number => new Date().getHours()
 
 export function addItem(s: GameState, id: string, n: number) {
   const v = Math.max(0, Math.min(999, (s.bag[id] ?? 0) + n))

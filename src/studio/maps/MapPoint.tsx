@@ -6,7 +6,7 @@ import { mapChoices } from '../lists'
 import { drawMap, drawObject } from './draw'
 
 type Point = { map: string; x: number; y: number }
-export function MapPoint({ title, value, onPick, onClose, plain }: { title: string; value: Point; onPick: (p: Point, both: boolean) => void; onClose: () => void; plain?: boolean }) {
+export function MapPoint({ title, value, onPick, onClose, plain, stay }: { title: string; value: Point; onPick: (p: Point, both: boolean) => void; onClose: () => void; plain?: boolean; /** Only this map. */ stay?: boolean }) {
   const p = useProject()
   const [at, setAt] = useState<Point>({ map: value.map, x: value.x, y: value.y })
   const [both, setBoth] = useState(true)
@@ -29,7 +29,7 @@ export function MapPoint({ title, value, onPick, onClose, plain }: { title: stri
   }, [p, m, at])
   const move = (dx: number, dy: number) => setAt({ ...at, x: Math.max(0, Math.min(m.w - 1, at.x + dx)), y: Math.max(0, Math.min(m.h - 1, at.y + dy)) })
   return <Dialog title={title} size="large" onClose={onClose} actions={<>{!plain && <Check label="Also lead back here" checked={both} onChange={setBoth} />}<span className="spring" /><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={!m} onClick={() => onPick(at, both && !plain)}>Use this spot</Button></>}>
-    <Picker label="Map" value={at.map} choices={() => mapChoices(p)} onChange={(map) => setAt({ map, x: Math.floor(p.maps[map].w / 2), y: Math.floor(p.maps[map].h / 2) })} />
+    {!stay && <Picker label="Map" value={at.map} choices={() => mapChoices(p)} onChange={(map) => setAt({ map, x: Math.floor(p.maps[map].w / 2), y: Math.floor(p.maps[map].h / 2) })} />}
     <p className="hint">Click a tile, or use the arrow keys.</p>
     {m && <div className="pointbox"><canvas ref={ref} tabIndex={0} aria-label={`${m.name}, spot ${at.x}, ${at.y}`} style={{ width: m.w * 16 * z, height: m.h * 16 * z, cursor: 'crosshair' }}
       onKeyDown={(e) => { const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key]; if (d) { e.preventDefault(); move(...d) } }}

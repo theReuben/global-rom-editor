@@ -9,6 +9,7 @@ import { ItemsTab, MovesTab, PokemonTab, TrainersTab } from './database/Database
 import { download, ExportDialog, fileName } from './ExportDialog'
 import { MapsTab } from './maps/MapsTab'
 import { playFrom, useTest } from './play'
+import { StoryTab } from './Story'
 import { SettingsTab } from './Settings'
 import { storage, type ProjectInfo } from './storage'
 import { closeProject, flush, go, openMap, openProject, redo, studio, undo, useOpen, useStudio, type Tab } from './store'
@@ -20,9 +21,9 @@ import { Button, Check, Dialog, Field, FileButton, Icon, IconButton, toast, Toas
 
 const TABS: { id: Tab; name: string; icon: string }[] = [
   { id: 'maps', name: 'Maps', icon: 'map' }, { id: 'pokemon', name: 'Pokémon', icon: 'paw' }, { id: 'trainers', name: 'Trainers', icon: 'users' }, { id: 'items', name: 'Items', icon: 'bag' },
-  { id: 'moves', name: 'Moves', icon: 'zap' }, { id: 'assets', name: 'Assets', icon: 'image' }, { id: 'settings', name: 'Settings', icon: 'gear' },
+  { id: 'moves', name: 'Moves', icon: 'zap' }, { id: 'story', name: 'Story', icon: 'flag' }, { id: 'assets', name: 'Assets', icon: 'image' }, { id: 'settings', name: 'Settings', icon: 'gear' },
 ]
-const VIEW = { maps: MapsTab, pokemon: PokemonTab, trainers: TrainersTab, items: ItemsTab, moves: MovesTab, assets: AssetsTab, settings: SettingsTab }
+const VIEW = { maps: MapsTab, pokemon: PokemonTab, trainers: TrainersTab, items: ItemsTab, moves: MovesTab, story: StoryTab, assets: AssetsTab, settings: SettingsTab }
 
 export function App() { return <>{useOpen() ? <Editor /> : <Welcome />}<Toasts /></> }
 

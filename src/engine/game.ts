@@ -11,6 +11,7 @@ import { companions, type Around } from './evolution'
 import type { Result } from './battle/session'
 import { BattleScene } from './battle/scene'
 import { Sound } from './audio'
+import { Events } from './events'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
@@ -32,7 +33,7 @@ export interface PlayOptions {
 }
 
 class Stopped extends Error {}
-const WALK = 16, RUN = 8
+export const WALK = 16, RUN = 8
 
 export class Game {
   readonly W: number
@@ -62,7 +63,8 @@ export class Game {
   private fade = 0
   private fadeColor = '0,0,0'
   private banner = { text: '', t: 0 }
-  private random: () => number
+  readonly random: () => number
+  readonly events = new Events(this)
 
   constructor(readonly p: Project, readonly assets: Assets, private canvas: HTMLCanvasElement, private o: PlayOptions) {
     const v = VIEWS[p.view]
@@ -128,7 +130,9 @@ export class Game {
     return () => { const i = this.overlays.lastIndexOf(draw); if (i >= 0) this.overlays.splice(i, 1) }
   }
   fill(t: string) {
-    return t.replace(/\{player\}/gi, this.s.name).replace(/\{var:([^}]+)\}/g, (_, id) => String(this.s.vars[id] ?? 0))
+    const { s } = this
+    return t.replace(/\{player\}/gi, s.name).replace(/\{money\}/gi, String(s.money)).replace(/\{lead\}/gi, () => (s.party[0] ? monName(this.p, s.party[0]) : 'your partner'))
+      .replace(/\{var:([^}]+)\}/g, (_, id) => String(s.vars[id] ?? 0)).replace(/\{text:([^}]+)\}/g, (_, id) => s.texts[id] || this.p.texts?.[id] || '…')
   }
 
   private tick() {
@@ -145,7 +149,7 @@ export class Game {
   private async main() {
     const { p, o } = this
     await this.images.all([
-      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? x.sprite : '')))].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
+      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? x.sprite : '')))].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
     ])
     if (o.from) {
       this.s = newState(p, { ...o.from })
@@ -158,13 +162,14 @@ export class Game {
       return
     }
     for (;;) {
-      await this.title()
-      await this.field()
+      const fresh = await this.title()
+      await this.field(fresh)
     }
   }
 
   private async title() {
     const { p, ui } = this
+    let fresh = false
     this.inWorld = false
     this.sound.music(musicFor(this.p, 'title'))
     const saved = await this.o.save?.read().catch(() => null)
@@ -198,29 +203,40 @@ export class Game {
         if (items[i] === 'Continue') { this.s = adoptState(p, saved!); break }
         if (saved && !(await ui.ask('Start over? Saving will replace your old game.'))) continue
         const name = await ui.typeName('What is your name?', p.start.name)
-        this.s = newState(p, { name })
+        const looks = (p.start.looks ?? []).filter((id) => p.characters[id])
+        const sprite = looks.length > 1 ? looks[await ui.pickLook(looks)] : p.start.sprite
+        this.s = newState(p, { name, sprite })
+        fresh = true
         break
       }
       this.sound.setVolume(this.s.options)
       await this.fadeTo(1)
     } finally { close() }
+    return fresh
   }
 
-  private async field() {
+  private async field(fresh = false) {
     this.overlays = []
+    this.stage = { veil: 0, color: '0,0,0', shake: 0, flash: 0, cam: [0, 0], picture: '' }
     const pl = entity('player', this.s.x, this.s.y, this.s.dir)
     this.world = new World(this.p, this.s, pl)
     this.inWorld = true
     this.busy = false
     this.quit = false
+    const intro = fresh && this.p.events?.[this.p.start.intro ?? '']
+    if (intro) {
+      this.stage.veil = 1
+      this.fade = 0
+      await this.scene(() => this.run(intro.script, null))
+    } else void this.fadeTo(0)
     this.arrive()
-    void this.fadeTo(0)
     let turning = 0
     while (!this.quit) {
       await this.frame()
       const { input, world } = this
       const me = world.player
       if (me.mv) continue
+      if (this.arrived) { this.arrived = false; if (await this.welcome()) continue }
       if (input.hit('start')) { input.swallow(); await this.scene(() => this.menu()); continue }
       if (input.hit('a')) { input.swallow(); await this.interact(); continue }
       const dir = input.dir
@@ -233,6 +249,18 @@ export class Game {
     this.sound.music('')
   }
   private quit = false
+  private arrived = false
+  /** Events that play by themselves on coming to a map. */
+  private async welcome(): Promise<boolean> {
+    const { world, s } = this
+    for (const o of world.map.objects) {
+      if (o.kind !== 'trigger' || o.when !== 'arrive' || !o.script.length || !holds(s, o.showIf) || s.done[world.key(o)]) continue
+      if (o.once) s.done[world.key(o)] = true
+      await this.scene(() => this.run(o.script, null))
+      return true
+    }
+    return false
+  }
   private walked = false
 
   private async step(dir: Dir) {
@@ -273,8 +301,8 @@ export class Game {
     this.walked = input.dir !== null
     await this.landed()
   }
-  private sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir }) }
-  private async settle(e: Entity) { while (e.mv) await this.frame() }
+  sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir }) }
+  async settle(e: Entity) { while (e.mv) await this.frame() }
 
   /** Everything that can happen on arriving at a new tile. */
   private async landed() {
@@ -283,7 +311,7 @@ export class Game {
     const door = world.objectAt(me.x, me.y, 'door')
     if (door?.kind === 'door' && !door.exit && door.to) return this.scene(() => this.useDoor(door))
     const t = world.objectAt(me.x, me.y, 'trigger')
-    if (t?.kind === 'trigger' && t.script.length && !this.s.done[world.key(t)]) {
+    if (t?.kind === 'trigger' && t.when !== 'arrive' && t.script.length && !this.s.done[world.key(t)]) {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null))
     }
@@ -307,6 +335,7 @@ export class Game {
     const m = this.world.map
     this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
     this.sound.music(m.music)
+    this.arrived = true
   }
 
   private async interact() {
@@ -434,7 +463,7 @@ export class Game {
     this.s.done[this.world.key(o)] = true
     await this.gain(o.item, o.qty, 'found')
   }
-  private async gain(id: string, n: number, verb = 'received') {
+  async gain(id: string, n: number, verb = 'received') {
     const it = this.p.items[id]
     if (!it) return
     addItem(this.s, id, n)
@@ -487,7 +516,7 @@ export class Game {
     bars()
   }
 
-  private async fight(foes: Mon[], trainer: Project['trainers'][string] | null, music: string): Promise<Result> {
+  private async fight(foes: Mon[], trainer: Project['trainers'][string] | null, music: string, canLose = false): Promise<Result> {
     this.sound.music(music)
     await this.intro()
     const scene = new BattleScene(this)
@@ -497,21 +526,41 @@ export class Game {
     const party = [...this.s.party]
     if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)
     this.sound.music(this.world.map.music)
-    if (result === 'lose') await this.blackout()
+    this.s.last = result
+    if (result === 'lose') {
+      if (canLose) for (const m of this.s.party) healMon(this.p, m, this.gd.ppOf)
+      else await this.blackout()
+    }
     void this.fadeTo(0)
     return result
   }
 
-  async wild(species: string, level: number): Promise<Result> {
-    if (!this.s.party.some((m) => m.hp > 0)) return 'run'
-    return this.fight([createMon(this.p, species, level, this.gd.ppOf, { random: this.random })], null, musicFor(this.p, 'wild'))
+  make(species: string, level: number, o: { item?: string; shiny?: boolean } = {}): Mon {
+    const m = createMon(this.p, species, level, this.gd.ppOf, { item: o.item && this.p.items[o.item] ? o.item : '', random: this.random })
+    if (o.shiny) m.shiny = true
+    return m
   }
+  async wild(species: string, level: number, o: { shiny?: boolean; canLose?: boolean } = {}): Promise<Result> {
+    if (!this.s.party.some((m) => m.hp > 0)) return 'run'
+    return this.fight([this.make(species, level, o)], null, musicFor(this.p, 'wild'), o.canLose)
+  }
+  async offerNickname(m: Mon) {
+    if (this.p.rules.nicknames === false) return
+    const name = this.p.species[m.species].name
+    if (await this.ui.ask(`Would you like to give ${name} a nickname?`)) await this.rename(m)
+  }
+  async rename(m: Mon) {
+    const own = this.p.species[m.species].name
+    const word = await this.ui.typeName(`What will ${monName(this.p, m)} be called?`, monName(this.p, m))
+    m.nickname = word === own ? '' : word
+  }
+  cry(_species: string) {}
 
-  async trainerBattle(id: string): Promise<Result> {
+  async trainerBattle(id: string, canLose = false): Promise<Result> {
     const t = this.p.trainers[id]
     if (!t?.party.length || !this.s.party.some((m) => m.hp > 0)) return 'run'
     const foes = t.party.map((m) => createMon({ ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }, m.species, m.level, this.gd.ppOf, { moves: m.moves, item: m.item, perfect: t.skill === 'smart', random: this.random }))
-    const r = await this.fight(foes, t, t.music || musicFor(this.p, 'trainer'))
+    const r = await this.fight(foes, t, t.music || musicFor(this.p, 'trainer'), canLose)
     if (r === 'win') this.s.beaten[id] = true
     return r
   }
@@ -547,9 +596,8 @@ export class Game {
     dark()
     this.arrive()
     // Stop whatever event was running; the player is somewhere else now.
-    this.ended = true
+    this.events.ended = true
   }
-  private ended = false
 
   around = (): Around => ({ party: this.s.party, map: this.s.map, bag: this.s.bag })
   async evolve(m: Mon, evo: Evolution, canStop: boolean) {
@@ -603,73 +651,25 @@ export class Game {
 
   /* ------------------------------------------------------------- events */
 
-  private who(id: string, self: Entity | null): Entity | null {
-    if (id === 'player') return this.world.player
-    if (id === 'self' || !id) return self
-    return this.world.entities.find((e) => e.id === id) ?? null
-  }
+  run(blocks: Block[], self: Entity | null) { return this.events.run(blocks, self) }
 
-  async run(blocks: Block[], self: Entity | null) {
-    this.ended = false
-    await this.exec(blocks, self)
-    this.ended = false
+  /** What a cutscene has done to the screen. */
+  stage = { veil: 0, color: '0,0,0', shake: 0, flash: 0, cam: [0, 0] as [number, number], picture: '' }
+  async veil(to: 'clear' | 'black' | 'white', ms: number) {
+    const st = this.stage, from = st.veil, goal = to === 'clear' ? 0 : 1, n = Math.max(1, Math.round((ms / 1000) * 60))
+    if (to !== 'clear') st.color = to === 'white' ? '255,255,255' : '0,0,0'
+    for (let i = 1; i <= n; i++) { st.veil = from + ((goal - from) * i) / n; await this.frame() }
   }
-  private async exec(blocks: Block[], self: Entity | null): Promise<void> {
-    const s = this.s
-    for (const b of blocks) {
-      if (this.ended) return
-      switch (b.t) {
-        case 'say': await this.ui.say(b.text, { name: b.name }); break
-        case 'ask': await this.exec((await this.ui.ask(b.text)) ? b.yes : b.no, self); break
-        case 'if': await this.exec(holds(s, b.cond) ? b.then : b.else, self); break
-        case 'switch': s.switches[b.id] = b.on; break
-        case 'var': s.vars[b.id] = b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; break
-        case 'giveItem': await this.gain(b.item, b.qty); break
-        case 'takeItem': addItem(s, b.item, -b.qty); break
-        case 'money': s.money = Math.max(0, s.money + b.amount); break
-        case 'givePokemon': {
-          if (!this.p.species[b.species]) break
-          const m = createMon(this.p, b.species, b.level, this.gd.ppOf, { random: this.random })
-          const where = obtain(s, m)
-          this.sound.play('caught')
-          await this.ui.say(`{player} received ${monName(this.p, m)}!${where === 'box' ? ' It was sent to storage.' : ''}`)
-          break
-        }
-        case 'trainerBattle': await this.trainerBattle(b.trainer); break
-        case 'wildBattle': if (this.p.species[b.species]) await this.wild(b.species, b.level); break
-        case 'heal':
-          for (const m of s.party) healMon(this.p, m, this.gd.ppOf)
-          s.rest = { map: s.map, x: this.world.player.x, y: this.world.player.y, dir: this.world.player.dir }
-          this.sound.play('heal')
-          await this.wait(56)
-          break
-        case 'shop': await this.ui.shop(b.items); break
-        case 'storage': await this.ui.storage(); break
-        case 'warp': await this.warp(b); break
-        case 'move': {
-          const e = this.who(b.who, self)
-          if (!e) break
-          for (const d of b.steps) {
-            e.dir = d
-            const r = this.world.tryStep(e, d)
-            if (r.kind === 'ok') { this.world.begin(e, d, WALK); await this.settle(e) } else await this.wait(8)
-          }
-          this.sync()
-          break
-        }
-        case 'face': {
-          const e = this.who(b.who, self), me = this.world.player
-          if (!e) break
-          if (b.dir !== 'player') e.dir = b.dir
-          else { const dx = me.x - e.x, dy = me.y - e.y; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up' }
-          break
-        }
-        case 'wait': await this.wait(Math.round((b.ms / 1000) * 60)); break
-        case 'sound': this.sound.play(b.id); break
-        case 'music': this.sound.music(b.id); break
-        case 'end': this.ended = true; return
-      }
-    }
+  async pan(x: number, y: number, frames: number) {
+    const st = this.stage, [fx, fy] = st.cam, n = Math.max(1, frames)
+    for (let i = 1; i <= n; i++) { const k = i / n, e = k * k * (3 - 2 * k); st.cam = [fx + (x - fx) * e, fy + (y - fy) * e]; await this.frame() }
+  }
+  async clearStage() {
+    const st = this.stage
+    if (this.quit) return
+    st.picture = ''
+    if (st.cam[0] || st.cam[1]) await this.pan(0, 0, 20)
+    if (st.veil) await this.veil('clear', 250)
   }
 
   private async menu() {
@@ -687,11 +687,7 @@ export class Game {
         this.next = null
         if (go) { await go(); return }
       }
-      if (pick === 'Save') {
-        this.sync()
-        try { await this.o.save!.write(structuredClone(this.s)); this.sound.play('save'); await this.ui.say('{player} saved the game.') }
-        catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") }
-      }
+      if (pick === 'Save') await this.save()
       if (pick === 'Options') await this.options()
       if (pick === 'Stop playing') { this.o.onQuit?.(); return }
       if (pick === 'Title screen' && (await this.ui.ask('Return to the title screen? Anything not saved is lost.'))) {
@@ -701,6 +697,38 @@ export class Game {
         return
       }
     }
+  }
+  /** The end of the story: credits roll, then back to the title. */
+  async finale() {
+    const { p, W, H } = this
+    this.sync()
+    if (this.o.save && (await this.ui.ask('Save the game before the credits?'))) await this.save()
+    await this.veil('black', 900)
+    this.sound.music(musicFor(p, 'title'))
+    const lines: [string, string][] = [[p.title, '#f8e8a0'], ...(p.author ? [['', ''], ['Made by', '#a8b8d8'], [p.author, '#fff']] as [string, string][] : []), ['', '']]
+    for (const c of p.credits) lines.push([c.what, '#a8b8d8'], ...wrapText(c.who, W - 40).slice(0, 4).map((l): [string, string] => [l, '#fff']), ['', ''])
+    lines.push([`Thank you for playing, ${this.s.name}!`, '#f8e8a0'])
+    let y = H
+    const close = this.overlay(() => {
+      this.c.fillStyle = '#101018'; this.c.fillRect(0, 0, W, H)
+      lines.forEach(([l, color], i) => { const at = Math.round(y) + i * 14; if (l && at > -12 && at < H) drawText(this.c, l, W / 2, at, { align: 'center', color, shadow: null }) })
+    })
+    try {
+      const stop = H / 2 - (lines.length - 1) * 14
+      while (y > stop) { y = Math.max(stop, y - (this.input.held('a') || this.input.held('b') ? 3 : 0.5)); await this.frame() }
+      while (!this.input.hit('a') && !this.input.hit('b') && !this.input.hit('start')) await this.frame()
+      this.input.swallow()
+    } finally { close() }
+    this.fade = 1; this.fadeColor = '0,0,0'
+    this.events.ended = true
+    if (this.o.from) { this.fade = 0; this.stage.veil = 0; this.o.onQuit?.(); return }
+    this.quit = true
+  }
+
+  private async save() {
+    this.sync()
+    try { await this.o.save!.write(structuredClone(this.s)); this.sound.play('save'); await this.ui.say('{player} saved the game.') }
+    catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") }
   }
   /** Full-screen text that scrolls. Lines starting with { are headings. */
   private async page(title: string, text: string[]) {
@@ -765,7 +793,16 @@ export class Game {
     c.globalAlpha = 1
     c.fillStyle = '#101018'
     c.fillRect(0, 0, W, H)
-    if (this.inWorld && this.world) this.drawWorld()
+    if (this.inWorld && this.world) {
+      const st = this.stage
+      c.save()
+      if (st.shake) c.translate(st.shake, 0)
+      this.drawWorld()
+      c.restore()
+      if (st.veil > 0) { c.fillStyle = `rgba(${st.color},${st.veil})`; c.fillRect(0, 0, W, H) }
+      if (st.picture) this.ui.showcase(st.picture)
+      if (st.flash > 0) { c.fillStyle = `rgba(255,255,255,${st.flash})`; c.fillRect(0, 0, W, H) }
+    }
     if (this.fade > 0 && !this.overlays.length) this.cover()
     for (const d of this.overlays) d()
     if (this.fade > 0 && this.overlays.length) this.cover()
@@ -786,7 +823,8 @@ export class Game {
   private drawWorld() {
     const { c, W, H, world } = this
     const me = world.player, [ox, oy] = this.shift(me)
-    const camX = me.x * TILE + ox + 8 - W / 2, camY = me.y * TILE + oy + 8 - H / 2
+    const [px, py] = this.stage.cam
+    const camX = me.x * TILE + ox + 8 - W / 2 + Math.round(px * TILE), camY = me.y * TILE + oy + 8 - H / 2 + Math.round(py * TILE)
     const parts = [{ map: world.map, dx: 0, dy: 0 }, ...neighbours(this.p, world.map)]
     this.drawBorder(world.map, camX, camY)
     for (const layer of ['ground', 'detail'] as LayerName[]) for (const q of parts) this.drawLayer(q.map, layer, q.dx * TILE - camX, q.dy * TILE - camY)
@@ -800,7 +838,7 @@ export class Game {
       if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
     }
     for (const q of parts) this.drawLayer(q.map, 'over', q.dx * TILE - camX, q.dy * TILE - camY)
-    for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x, y - 32, 16, 18, '#e8e4f0'); drawText(c, e.emote, x + 7, y - 27, { color: '#e04848', shadow: null }) }
+    for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x - 1, y - 32, 18, 18, '#e8e4f0'); drawText(c, e.emote, x + 8, y - 27, { color: e.emote === '♪' || e.emote === 'Zz' ? '#4878c8' : e.emote === '…' ? '#605c74' : '#e04848', shadow: null, align: 'center' }) }
     if (this.banner.t > 0) {
       const t = this.banner.t, y = t > 118 ? -((t - 118) * 2) : t < 12 ? -((12 - t) * 2) : 0
       const w = Math.max(80, this.banner.text.length * 6 + 26)

@@ -10,7 +10,7 @@ enableMapSet()
 // cloned before painting; freezing them on every stroke is wasted work.
 setAutoFreeze(false)
 
-export type Tab = 'maps' | 'pokemon' | 'trainers' | 'items' | 'moves' | 'assets' | 'settings'
+export type Tab = 'maps' | 'pokemon' | 'trainers' | 'items' | 'moves' | 'story' | 'assets' | 'settings'
 export type Selection = { map: string; object: string } | null
 
 interface Step { label: string; project: Project; key: string }
