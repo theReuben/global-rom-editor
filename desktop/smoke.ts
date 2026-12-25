@@ -41,8 +41,9 @@ async function play(this: void, step: 'first' | 'again') {
   if (ball) {
     Object.assign(g.p.items[ball.id].effect, { bonus: 255 })
     g.s.bag = { [ball.id]: 5 }
-    // Right moves to Bag and Enter confirms. If it lands on Fight first, the wild
-    // Pokémon may faint, so allow a few tries.
+    // Right moves to Bag and Enter confirms. If it lands on Fight first, a
+    // harmless move leaves the wild Pokémon standing for the next turn.
+    g.s.party[0].moves = [{ id: 'splash', pp: 40 }]
     for (let tries = 0; tries < 8 && g.s.party.length < 2; tries++) {
       let turn = 0, over = false
       const fight = g.wild(species[0], 2).then(() => { over = true })
