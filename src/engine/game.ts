@@ -14,7 +14,7 @@ import { Sound } from './audio'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project } from './project'
 import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
@@ -166,7 +166,7 @@ export class Game {
   private async title() {
     const { p, ui } = this
     this.inWorld = false
-    this.sound.music('chip:town')
+    this.sound.music(musicFor(this.p, 'title'))
     const saved = await this.o.save?.read().catch(() => null)
     const mons = Object.values(p.species).slice(0, 12)
     await this.images.all(mons.map((s) => s.sprites.front))
@@ -504,14 +504,14 @@ export class Game {
 
   async wild(species: string, level: number): Promise<Result> {
     if (!this.s.party.some((m) => m.hp > 0)) return 'run'
-    return this.fight([createMon(this.p, species, level, this.gd.ppOf, { random: this.random })], null, 'chip:battle')
+    return this.fight([createMon(this.p, species, level, this.gd.ppOf, { random: this.random })], null, musicFor(this.p, 'wild'))
   }
 
   async trainerBattle(id: string): Promise<Result> {
     const t = this.p.trainers[id]
     if (!t?.party.length || !this.s.party.some((m) => m.hp > 0)) return 'run'
     const foes = t.party.map((m) => createMon({ ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }, m.species, m.level, this.gd.ppOf, { moves: m.moves, item: m.item, perfect: t.skill === 'smart', random: this.random }))
-    const r = await this.fight(foes, t, t.music || 'chip:trainer')
+    const r = await this.fight(foes, t, t.music || musicFor(this.p, 'trainer'))
     if (r === 'win') this.s.beaten[id] = true
     return r
   }

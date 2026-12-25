@@ -23,6 +23,8 @@ export interface MapTools {
   character: (c: string) => string
   item: (c: string) => string
   trainers: Record<string, Trainer>
+  /** The library's id for a song, or ''. */
+  song(symbol: string): string
   tick: (done: number) => Promise<void>
 }
 const toID = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -197,7 +199,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   for (const { j, name, id, p, grid, w, h } of raw.values()) {
     if (++n % 20 === 0) await t.tick(0.5 + (n / raw.size) * 0.4)
     const indoor = j.map_type === 'MAP_TYPE_INDOOR' || j.map_type === 'MAP_TYPE_SECRET_BASE'
-    const m: GameMap = { ...emptyMap(id, words(name), w, h, p.ids[0]), tilesets: p.ids, indoor, backdrop: indoor ? 'indoor' : j.map_type === 'MAP_TYPE_UNDERGROUND' ? 'cave' : 'field', objects: [], connections: {} }
+    const m: GameMap = { ...emptyMap(id, words(name), w, h, p.ids[0]), tilesets: p.ids, indoor, backdrop: indoor ? 'indoor' : j.map_type === 'MAP_TYPE_UNDERGROUND' ? 'cave' : 'field', music: t.song(j.music ?? ''), objects: [], connections: {} }
     const does = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? '' : (p.look(grid[y * w + x] & 0x3ff)?.does ?? ''))
     for (let i = 0; i < w * h; i++) {
       const k = p.look(grid[i] & 0x3ff)

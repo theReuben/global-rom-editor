@@ -10,6 +10,7 @@ import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, S
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readMaps } from './maps'
+import { sourceMusic } from './music'
 import { pngInfo, readPal, recolour } from './png'
 
 const MARK = 'src/data/pokemon/species_info/'
@@ -17,7 +18,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(src\/graphics\.c|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/(?!.*\/anim\/).*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(src\/(graphics|pokemon)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/(?!.*\/anim\/).*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -310,6 +311,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     characters[id] = { id, name: v ? `${name} (Kanto)` : name, image: path, frameW: 16, frameH: 16, layout: 'still', group: 'Obstacles' }
   }
 
+  /* Music, which trainers and maps ask for */
+  say('Reading music', 0.86)
+  const heard = await sourceMusic({ have, files, read, bytes, note, tick: async (d) => { say('Reading music', 0.86 + d * 0.02); await pause() } })
+
   /* Trainers */
   say('Reading trainers', 0.88)
   const portraitBySlug = new Map<string, string>()
@@ -344,7 +349,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     const ai = h.get('AI') ?? ''
     trainers[`ex-${toID(key)}`] = {
       id: `ex-${toID(key)}`, name: title(h.get('Name') ?? ''), title: title(h.get('Class') ?? '').replace(/^Pkmn/i, 'Pokémon'), sprite: sprite ?? '', party: party.slice(0, 6),
-      money: party[party.length - 1].level * 40, before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: /Smart|Ace|Predict/i.test(ai) ? 'smart' : /Basic|Check Bad/i.test(ai) ? 'normal' : 'easy', music: 'chip:trainer',
+      money: party[party.length - 1].level * 40, before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: /Smart|Ace|Predict/i.test(ai) ? 'smart' : /Basic|Check Bad/i.test(ai) ? 'normal' : 'easy', music: heard.against(`TRAINER_CLASS_${(h.get('Class') ?? '').toUpperCase().replace(/&/g, 'AND').replace(/[^A-Z0-9]+/g, '_')}`) || heard.music.trainer || 'chip:trainer',
     }
   }
 
@@ -352,7 +357,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   const looks = new Map([...clean(await read('src/data/object_events/object_event_graphics_info.h')).matchAll(/gObjectEventGraphicsInfo_(\w+)\s*=\s*\{[^;]*?\.images\s*=\s*sPicTable_(\w+)/g)].map((m) => [m[1], `ex-${toID(m[2])}`]))
   const cast = new Map([...clean(await read('src/data/object_events/object_event_graphics_info_pointers.h')).matchAll(/\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)/g)].map((m) => [m[1], looks.get(m[2]) ?? '']))
   const { maps, tilesets, switches } = await readMaps({
-    cpp, have, files, bytes, read, note, trainers, species: speciesId,
+    cpp, have, files, bytes, read, note, trainers, song: (s) => heard.id(s === 'MUS_ROUTE118' ? 'MUS_ROUTE119' : s), species: speciesId,
     character: (c) => { const mon = /SPECIES\w*\((\w+)\)/.exec(c)?.[1], id = mon ? `mon-${speciesId(`SPECIES_${mon.replace('SPECIES_', '')}`)}` : (cast.get(c) ?? ''); return characters[id] ? id : '' },
     item: (by) => { const c = same(by); if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
     tick: async (d) => { say('Reading maps', 0.89 + d * 0.06); await pause() },
@@ -432,7 +437,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   }
   const artists = people.filter((p) => p.art).map((p) => p.name)
   const credits: Credit[] = [
-    { what: `Pokémon, characters, trainers and maps from pokeemerald-expansion ${version}`, who: 'RHH (Rom Hacking Hideout)' },
+    { what: `Pokémon, characters, trainers, maps and music from pokeemerald-expansion ${version}`, who: 'RHH (Rom Hacking Hideout)' },
     ...(artists.length ? [{ what: 'pokeemerald-expansion art and design', who: artists.join(', ') }] : []),
     ...(people.length ? [{ what: 'pokeemerald-expansion contributors', who: people.map((p) => p.name).join(', ') }] : []),
     { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' },
@@ -441,10 +446,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   say('Finishing', 0.97)
   const shown = new Set<string>()
-  JSON.stringify([species, characters, trainers, items, tilesets], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, audio: heard.audio, music: heard.music, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)

@@ -1,4 +1,5 @@
 /** Sound: imported files, plus built-in effects and original chip tunes. */
+import { SongPlayer, wavSamples, type Song } from './song'
 import type { Assets, Project } from './project'
 
 /** Notes are `C4`, `-` holds, `.` rests; each is one eighth note. */
@@ -118,14 +119,54 @@ export class Sound {
   dispose() { this.stopMusic?.(); void this.ctx?.close(); this.ctx = null }
 
   private resolve(id: string) { return this.p.audio[id]?.src ?? id }
-  private load(path: string) {
+  /** A song from a game, with its recordings; null when a file is missing. */
+  private player(id: string, src: string, once = false): SongPlayer | null {
+    try {
+      const own = this.assets.get(src), song = own && (JSON.parse(new TextDecoder().decode(own)) as Song)
+      return song && this.ctx ? new SongPlayer(song, (this.p.audio[id]?.samples ?? []).map((s) => { const b = this.assets.get(s); return b ? wavSamples(b) : new Int8Array() }), this.ctx.sampleRate, once) : null
+    } catch { return null }
+  }
+  /** Keeps a little ahead of what's being heard. */
+  private stream(p: SongPlayer): () => void {
+    const ctx = this.ctx!, out = ctx.createGain(), n = Math.round(ctx.sampleRate / 4)
+    out.connect(this.musicOut)
+    let at = ctx.currentTime + 0.06
+    const fill = () => {
+      if (at < ctx.currentTime) at = ctx.currentTime + 0.06
+      // Enough for a window in the background, where timers run once a second.
+      for (let k = 0; k < 4 && !p.done && at < ctx.currentTime + 2; k++) {
+        const b = ctx.createBuffer(2, n, ctx.sampleRate), s = ctx.createBufferSource()
+        p.render(b.getChannelData(0), b.getChannelData(1))
+        s.buffer = b; s.connect(out); s.start(at)
+        at += n / ctx.sampleRate
+      }
+      if (p.done) clearInterval(timer)
+    }
+    const timer = setInterval(fill, 100)
+    fill()
+    return () => { clearInterval(timer); out.gain.setTargetAtTime(0, ctx.currentTime, 0.02); setTimeout(() => out.disconnect(), 150) }
+  }
+  private load(path: string, id = path) {
     let f = this.files.get(path)
     if (!f) {
       const bytes = this.assets.get(path)
-      f = bytes && this.ctx ? this.ctx.decodeAudioData(bytes.slice().buffer as ArrayBuffer).catch(() => null) : Promise.resolve(null)
+      f = path.endsWith('.song') ? Promise.resolve(this.short(id, path)) : bytes && this.ctx ? this.ctx.decodeAudioData(bytes.slice().buffer as ArrayBuffer).catch(() => null) : Promise.resolve(null)
       this.files.set(path, f)
     }
     return f
+  }
+
+  /** A sound effect, played through once ahead of time. */
+  private short(id: string, src: string): AudioBuffer | null {
+    const p = this.player(id, src, true), rate = this.ctx?.sampleRate ?? 0
+    if (!p) return null
+    const l = new Float32Array(rate * 12), r = new Float32Array(rate * 12)
+    let n = 0
+    for (const step = Math.round(rate / 20); !p.done && n + step <= l.length; n += step) p.render(l, r, n, step)
+    if (!n) return null
+    const b = this.ctx!.createBuffer(2, n, rate)
+    b.copyToChannel(l.subarray(0, n), 0); b.copyToChannel(r.subarray(0, n), 1)
+    return b
   }
 
   play(id: string) {
@@ -134,7 +175,7 @@ export class Sound {
     const src = this.resolve(id)
     const beeps = SOUNDS[src.replace(/^chip:/, '')]
     if (!beeps) {
-      void this.load(src).then((b) => { if (b && this.ctx) { const n = ctx.createBufferSource(); n.buffer = b; n.connect(this.soundOut); n.start() } })
+      void this.load(src, id).then((b) => { if (b && this.ctx) { const n = ctx.createBufferSource(); n.buffer = b; n.connect(this.soundOut); n.start() } })
       return
     }
     for (const [wave, from, to, len, vol, delay = 0] of beeps) this.beep(this.soundOut, wave, from, to, ctx.currentTime + delay, len, vol)
@@ -171,6 +212,7 @@ export class Sound {
     if (!this.ctx || !id) return
     const src = this.resolve(id)
     if (src.startsWith('chip:')) { const t = TUNES[src.slice(5)]; if (t) this.stopMusic = this.sequence(t); return }
+    if (src.endsWith('.song')) { const p = this.player(id, src); if (p) this.stopMusic = this.stream(p); return }
     let node: AudioBufferSourceNode | null = null, stopped = false
     this.stopMusic = () => { stopped = true; node?.stop() }
     void this.load(src).then((b) => {

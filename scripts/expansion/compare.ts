@@ -1,4 +1,5 @@
 /** Judges a new emerald-expansion version against the approved one. */
+import { SongPlayer, wavSamples } from '../../src/engine/song'
 import { inflateSync } from 'node:zlib'
 import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
@@ -22,7 +23,7 @@ export const LIMITS = {
   redrawn: 0.05,
 }
 /** Far below any real release; catches an importer that silently read half the data. */
-export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20 }
+export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20, songs: 100, sounds: 100, 'maps with music': 450 }
 
 /** Pixels of an indexed, non-interlaced PNG as RGBA numbers (0 = see-through). */
 export function pixels(b: Uint8Array): Uint32Array {
@@ -55,8 +56,8 @@ export const movesUsed = (p: Pack) => new Set([...Object.values(p.species).flatM
 
 /** What stands on the maps: a whole region can go quiet without a single broken reference. */
 export function onMaps(p: Pack) {
-  const all = Object.values(p.maps ?? {}).flatMap((m) => m.objects)
-  return { people: all.filter((o) => o.kind === 'character').length, 'items on maps': all.filter((o) => o.kind === 'item').length, 'presents on maps': all.filter((o) => 'script' in o && [...walkBlocks(o.script)].some((b) => b.t === 'giveItem')).length }
+  const all = Object.values(p.maps ?? {}).flatMap((m) => m.objects), heard = Object.values(p.audio ?? {})
+  return { people: all.filter((o) => o.kind === 'character').length, 'items on maps': all.filter((o) => o.kind === 'item').length, 'presents on maps': all.filter((o) => 'script' in o && [...walkBlocks(o.script)].some((b) => b.t === 'giveItem')).length, songs: heard.filter((a) => a.kind === 'music').length, sounds: heard.filter((a) => a.kind === 'sound').length, 'maps with music': Object.values(p.maps ?? {}).filter((m) => p.audio?.[m.music]).length }
 }
 
 /** Things that must be right in any version. Empty means good. */
@@ -70,6 +71,15 @@ export function faults({ pack, files }: Loaded): string[] {
     if (!ok(i.w, i.h)) return say(`Wrong size for ${what}`, `${who} (${i.w}×${i.h})`)
     try { if (!pixels(b).some((c) => c)) say(`Empty ${what}`, who) } catch (e) { say(`Unreadable ${what}`, `${who}: ${(e as Error).message}`) }
   }
+  for (const a of Object.values(pack.audio ?? {})) {
+    if ([a.src, ...(a.samples ?? [])].some((f) => !files.get(f)?.length)) { say('Songs with a missing recording', a.name); continue }
+    const p = new SongPlayer(JSON.parse(new TextDecoder().decode(files.get(a.src)!)), a.samples!.map((f) => wavSamples(files.get(f)!)), 8000), l = new Float32Array(8000), r = new Float32Array(8000)
+    let loud = 0
+    for (let s = 0; s < 6 && !loud; s++) { p.render(l, r); for (let i = 0; i < l.length; i++) loud = Math.max(loud, Math.abs(l[i]), Math.abs(r[i])) }
+    if (!(loud > 0.001 && loud < 4)) say('Songs that are silent or broken', a.name)
+  }
+  const tunes = [...Object.values(pack.maps ?? {}), ...Object.values(pack.trainers)].filter((x) => x.music && !x.music.startsWith('chip:') && !pack.audio?.[x.music])
+  for (const x of tunes) say('Music that isn’t there', x.name)
   const battle = (w: number, h: number) => w === 64 && (h === 64 || h === 128)
   for (const s of Object.values(pack.species)) {
     const who = label(s)

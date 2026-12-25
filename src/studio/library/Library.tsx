@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { cellSlot, cellTile, LAYERS, type GameMap } from '../../engine/project'
+import { Sound } from '../../engine/audio'
+import { cellSlot, cellTile, LAYERS, type GameMap, type Project } from '../../engine/project'
 import { pageUrl, type Approved } from '../../import/approved'
 import { everything, MINE, outdated, table, type Kind, type Update } from '../../import/library'
 import { Button, Dialog, Icon, IconButton, toast } from '../ui'
@@ -71,7 +72,7 @@ export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id:
   }
   return <Dialog title="Import from a ROM" onClose={() => { if (!busy) onClose() }}>
     <p>Bring in the Pokémon, characters, trainers, items and maps from a Game Boy Advance game or ROM hack you have. Then build on them here, and export your game as an app.</p>
-    <dl className="facts"><dt>Works with</dt><dd>Ruby, Sapphire, Emerald, FireRed, LeafGreen, and many hacks of them</dd><dt>Not included</dt><dd>Music, story scenes and custom game code</dd><dt>Privacy</dt><dd>The file is read on this computer and never uploaded or changed</dd></dl>
+    <dl className="facts"><dt>Works with</dt><dd>Ruby, Sapphire, Emerald, FireRed, LeafGreen, and many hacks of them</dd><dt>Not included</dt><dd>Story scenes and custom game code</dd><dt>Privacy</dt><dd>The file is read on this computer and never uploaded or changed</dd></dl>
     <p className="hint">Use a copy you're allowed to have. Pokémon belongs to Nintendo, Creatures Inc. and GAME FREAK, so think about that before sharing a game made with these.</p>
     {error && <p className="notice bad" role="alert"><Icon name="warn" /><span>{error}</span></p>}
     {busy ? <div role="status" className="progress"><span>{busy.text}</span><progress value={busy.done} max={1} aria-label="Progress" /></div> :
@@ -148,6 +149,10 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
     const n = q.trim().toLowerCase()
     return Object.values(table(x.pack, shown)).filter((o) => !(shown === 'characters' && o.id.startsWith('mon-') && !n)).map((o) => ({ o, name: o.form ? `${o.name} (${o.form})` : shown === 'trainers' ? `${o.title} ${o.name}`.trim() : o.name })).filter((e) => !n || e.name.toLowerCase().includes(n) || (e.o.types ?? []).some((t: string) => t.toLowerCase() === n)).sort((a, b) => (a.o.num ?? 0) - (b.o.num ?? 0) || place(a.o) - place(b.o) || (shown === 'species' ? 0 : a.name.localeCompare(b.name)))
   }, [x, shown, q])
+  // Songs have no picture, so choosing one plays it.
+  const heard = useRef<Sound | null>(null), quiet = () => { heard.current?.dispose(); heard.current = null }
+  useEffect(() => quiet, [x, shown])
+  const listen = (id: string) => { quiet(); const s = (heard.current = new Sound({ audio: x!.pack.audio } as Project, x!.files)); s.unlock(); if (x!.pack.audio![id].kind === 'music') s.music(id); else s.play(id) }
   const back = () => (cards?.length ? setGetting(false) : onClose())
   if (getting === 'rom') return <GetRom onClose={back} onDone={setFrom} />
   if (getting) return <GetExpansion onClose={back} />
@@ -171,9 +176,9 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
       <div className="row"><div className="switcher" role="group" aria-label="Kind">{tabs.map((t) => <button key={t.id} type="button" aria-pressed={t.id === shown} onClick={() => setTab(t.id)}>{t.name}</button>)}</div><div className="searchbox grow"><Icon name="search" size={15} /><input type="search" autoFocus aria-label="Search" placeholder={shown === 'species' ? 'Name or type' : 'Search'} value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       <Grid key={`${shown}${q}`} n={list.length} cell={(i) => {
         const { o, name } = list[i], oid = idOf(o, shown!), key = `${shown}/${oid}`, inside = !!table(project, shown!)[oid], on = picks.has(key)
-        return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''} ${shown === 'maps' ? 'wrap' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m) }}>{shown === 'maps' ? <MapPic x={x} m={o} size={44} /> : <PackPic x={x} {...picture(shown!, o)} size={52} />}<span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
+        return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''} ${shown === 'maps' ? 'wrap' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m); if (shown === 'audio') { if (on) quiet(); else listen(oid) } }}>{shown === 'maps' ? <MapPic x={x} m={o} size={44} /> : shown === 'audio' ? <Icon name={o.kind === 'music' ? 'music' : 'play'} size={26} /> : <PackPic x={x} {...picture(shown!, o)} size={52} />}<span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
       }} />
-      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : ''}</p></>}
+      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : ''}</p></>}
   </Dialog>
 }
 

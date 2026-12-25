@@ -1,6 +1,7 @@
 /** Draws a battle and plays back what the session reports. */
 import { drawText, textWidth } from '../font'
 import type { Game } from '../game'
+import { musicFor } from '../project'
 import { addItem, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge, TYPE_COLORS } from '../ui'
 import { expProgress, type Status } from './formulas'
@@ -58,7 +59,7 @@ export class BattleScene {
       }
       const result = this.session.result!
       if (result === 'win' && t) {
-        g.sound.music('chip:victory')
+        g.sound.music(musicFor(g.p, 'victory'))
         await this.say(`You defeated ${t.title} ${t.name}!`)
         if (t.defeat) {
           this.portrait = { path: t.sprite, x: g.W }
@@ -68,6 +69,8 @@ export class BattleScene {
         if (t.money > 0) { g.s.money += t.money; await this.say(`You got $${t.money} for winning!`) }
       }
       if (result === 'caught') {
+        const tune = musicFor(g.p, 'caught')
+        if (tune) g.sound.music(tune)
         const m = this.session.active('foe')
         const where = obtain(g.s, m)
         await this.say(where === 'party' ? `${monName(g.p, m)} joined your party!` : `Your party is full, so ${monName(g.p, m)} was sent to storage.`)

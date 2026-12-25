@@ -130,7 +130,7 @@ in grass and caves.
 - "Add everything" leaves maps out: there are more than 900.
 - Long story scripts are not run. People say what they'd say at the start of
   the story, and those who only appear later are left out.
-- Not carried over: music, bridges you can walk both over and under, water
+- Not carried over: bridges you can walk both over and under, water
   currents, moving floors, puzzles, diving, and the rooms for playing over a cable.
 
 A present is given once. `src/import/gifts.ts` wraps it in a story switch, and
@@ -153,8 +153,26 @@ emerald-expansion. The file never leaves the computer and isn't kept.
 - Checked by importing ROMs built from the sources and comparing every map,
   trainer and Pokémon with the sources themselves.
 
-Not imported: music, story scenes, custom code, and names for single buildings
+Not imported: story scenes, custom code, and names for single buildings
 (a ROM only has the town's name, so rooms are numbered).
+
+## Music and sounds
+Imported songs stay as notes and instruments, not recordings. That keeps each
+one small and makes it repeat without a gap.
+
+- `src/engine/song.ts` holds the format (`.song` files) and the player, which
+  follows the games' own sound driver. `audio.ts` keeps it two seconds ahead.
+- `src/import/songs.ts` reads MIDI files the way `mid2agb` does, and song data
+  from ROMs. `music.ts` gives songs names and picks battle music for trainers.
+- A ROM's song table is only trusted when nearly every song its maps ask for
+  can be read from it.
+- Songs share recordings: `audio[id].samples` lists the files a song plays.
+- Maps and trainers bring their own music. A game's first imported map also
+  sets the title and battle music, unless you've chosen some (Settings, Music).
+- Checked in two ways: the same songs read from the source and from a ROM built
+  from it come out identical, note for note. The sound was compared with
+  recordings from the mGBA emulator, one instrument at a time.
+- Not imported: Pokémon cries.
 
 ## Evolutions
 `src/engine/evolution.ts` decides. An evolution can need a time of day (the

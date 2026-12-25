@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { Project, Rules } from '../engine/project'
+import { musicFor, type Moment, type Project, type Rules } from '../engine/project'
 import { edit, studio, useProject } from './store'
 import { Button, Check, Field, IconButton, NumberField, NumberInput, Picker, SelectField, TextField } from './ui'
-import { characterChoices, itemChoices } from './lists'
+import { characterChoices, itemChoices, musicChoices } from './lists'
 import { MapPoint } from './maps/MapPoint'
 
 const PRESETS: { name: string; note: string; rules: Partial<Rules> }[] = [
@@ -11,6 +11,8 @@ const PRESETS: { name: string; note: string; rules: Partial<Rules> }[] = [
   { name: 'Gen 5', note: 'Black and White rules', rules: { mechanics: 5, sharedExp: false, shinyOdds: 8192 } },
   { name: 'Modern', note: 'Newest rules, Fairy type, shared experience', rules: { mechanics: 9, sharedExp: true, shinyOdds: 4096 } },
 ]
+
+const TUNES: [Moment, string][] = [['title', 'Title screen'], ['wild', 'Wild battles'], ['trainer', 'Trainer battles'], ['victory', 'Beating a trainer'], ['caught', 'Catching a Pokémon']]
 
 export function SettingsTab() {
   const p = useProject()
@@ -27,6 +29,8 @@ export function SettingsTab() {
         <TextField label="Suggested name" required max={10} value={p.start.name} onChange={(v) => set('Change name', (d) => { d.start.name = v }, 'pname')} /><NumberField label="Money" value={p.start.money} max={999999} onChange={(v) => set('Change money', (d) => { d.start.money = v }, 'money')} /></div>
       <h3>In the bag</h3>{p.startItems.map((s, i) => <div className="row" key={i}><Picker label="Item" value={s.item} choices={() => itemChoices(p)} onChange={(v) => set('Change starting items', (d) => { d.startItems[i].item = v })} /><NumberInput label="How many" value={s.qty} min={1} max={99} onChange={(v) => set('Change starting items', (d) => { d.startItems[i].qty = v }, 'items')} /><IconButton icon="x" label="Remove" onClick={() => set('Remove starting item', (d) => { d.startItems.splice(i, 1) })} /></div>)}
       <Picker label="Add an item" value="" empty="Add an item…" choices={() => itemChoices(p)} onChange={(item) => set('Add starting item', (d) => { d.startItems.push({ item, qty: 1 }) })} /></section>
+    <section><h2>Music</h2><p className="hint">Maps and trainers can have their own.</p>
+      <div className="cols three">{TUNES.map(([k, name]) => <Field key={k} label={name}>{(id) => <Picker id={id} label={name} value={musicFor(p, k)} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (d) => { d.music = { ...d.music, [k]: v } })} />}</Field>)}</div></section>
     <section><h2>Rules</h2><p className="hint">Start from a generation, then change anything you like.</p>
       <div className="cards">{PRESETS.map((x) => { const on = Object.entries(x.rules).every(([k, v]) => r[k as keyof Rules] === v); return <button key={x.name} type="button" className={`card ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => set(`Use ${x.name} rules`, (d) => { Object.assign(d.rules, x.rules) })}><strong>{x.name}</strong><small>{x.note}</small></button> })}</div>
       <SelectField label="Battle mechanics" value={String(r.mechanics)} options={[3, 4, 5, 6, 7, 8, 9].map((g) => ({ id: String(g), name: `Generation ${g}` }))} onChange={(v) => set('Change mechanics', (d) => { d.rules.mechanics = Number(v) as Rules['mechanics'] })} />

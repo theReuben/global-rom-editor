@@ -19,6 +19,8 @@ export interface Pack {
   /** Places, with links to each other that are kept only where both ends are in a game. */
   maps?: Record<string, GameMap>
   audio?: Project['audio']
+  /** What this game plays for battles and the title. */
+  music?: Project['music']
   /** Names for the story switches the maps use. */
   switches?: Record<string, string>
   credits: Credit[]
@@ -40,7 +42,7 @@ export async function hashOf(files: Iterable<[string, Uint8Array]>): Promise<str
 /* One file per pack: quick to load, and easy to copy to another computer. */
 export function savePack(pack: Pack, files: PackFiles): Uint8Array {
   const z: Zippable = { 'pack.json': [strToU8(JSON.stringify(pack)), { level: 6 }] }
-  for (const [k, v] of files) z[`files/${k}`] = [v, { level: 0 }]
+  for (const [k, v] of files) z[`files/${k}`] = [v, { level: k.endsWith('.song') ? 6 : 0 }]
   return zipSync(z)
 }
 export function openPack(b: Uint8Array): { pack: Pack; files: PackFiles } {

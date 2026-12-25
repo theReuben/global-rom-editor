@@ -5,7 +5,7 @@ import { PROJECT_FORMAT, type Assets, type Project } from './project'
 export function packProject(p: Project, assets: Assets): Uint8Array {
   const files: Zippable = { 'project.json': [strToU8(JSON.stringify(p)), { level: 6 }] }
   // Pictures and audio are compressed already.
-  for (const [k, v] of assets) files[`assets/${k}`] = [v, { level: 0 }]
+  for (const [k, v] of assets) files[`assets/${k}`] = [v, { level: k.endsWith('.song') ? 6 : 0 }]
   return zipSync(files)
 }
 

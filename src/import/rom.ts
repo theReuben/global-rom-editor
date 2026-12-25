@@ -18,6 +18,7 @@ import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
 import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, tilesToPic, trainerPics, expansionExtras, u16, u32, unpack, type Pic } from './rom-bytes'
 import { RomScripts, type Told } from './rom-scripts'
+import { mapSong, romMusic } from './music'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
 import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
 
@@ -244,6 +245,11 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     return { method: 'other', to, note: 'A special way of evolving' }
   }
 
+  /* ------------------------------------------------------------ music */
+  await say('Reading music', 0.58)
+  const headers = (g.mapModule ? discoverMaps(bytes)?.banks : null)?.flat() ?? []
+  const heard = await romMusic(bytes, P, family, headers.map((h) => mapSong(bytes, h, family)).filter(Boolean), files, note)
+
   /* --------------------------------------------------------- trainers */
   await say('Reading trainers', 0.62)
   const trainers: Record<string, Trainer> = {}, T = g.trainerModule, portraits = wide ? null : trainerPics(bytes), drawn = new Map<number, string>()
@@ -259,7 +265,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     const id = `${P}-${e.id}`
     trainers[id] = {
       id, name: calm(e.name), title: calm(T!.classOptions?.find((c) => c.value === t.trainerClass)?.label ?? '').replace(/^Pkmn|^Pok[eé]mon/i, 'Pokémon'), sprite: portrait(t.pic), party: mons, money: mons[mons.length - 1].level * 40,
-      before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: wide ? (t.aiFlags & ~7 ? 'smart' : t.aiFlags ? 'normal' : 'easy') : t.aiFlags & ~7 ? 'smart' : t.aiFlags & 6 ? 'smart' : t.aiFlags & 1 ? 'normal' : 'easy', music: 'chip:trainer',
+      before: "Let's battle!", defeat: 'I lost!', after: 'That was a good battle.', skill: wide ? (t.aiFlags & ~7 ? 'smart' : t.aiFlags ? 'normal' : 'easy') : t.aiFlags & ~7 ? 'smart' : t.aiFlags & 6 ? 'smart' : t.aiFlags & 1 ? 'normal' : 'easy', music: heard.against(t.trainerClass) || heard.music.trainer || 'chip:trainer',
     }
   }
 
@@ -379,7 +385,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       if (++done % 20 === 0) await say('Reading maps', 0.72 + (done / places.size) * 0.22)
       const kind = bytes[r.header + 0x17], indoor = kind === 8 || kind === 9, id = idOf(r.key), base = r.area || `Map ${r.key}`, nth = (used.get(base) ?? 0) + 1
       used.set(base, nth)
-      const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', objects: [], connections: {} }
+      const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', music: heard.id(mapSong(bytes, r.header, family)), objects: [], connections: {} }
       r.grid.forEach((v, i) => { const k = r.p.look(v & 0x3ff); m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0; m.layers.detail[i] = 0; m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0; m.solid[i] = sheets.mark(r.p, k, (v & 0xc00) !== 0) })
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0
@@ -453,8 +459,8 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
 
   await say('Finishing', 0.96)
   const pack: Pack = {
-    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('1')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches,
-    credits: [{ what: `Pokémon, characters and maps from the ROM “${title}”`, who: 'Its original creators' }, { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' }],
+    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('2')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, audio: heard.audio, music: heard.music,
+    credits: [{ what: `Pokémon, characters, maps and music from the ROM “${title}”`, who: 'Its original creators' }, { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' }],
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   await say('Done', 1)

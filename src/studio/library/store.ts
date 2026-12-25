@@ -117,8 +117,9 @@ export async function droppedFiles(items: DataTransferItemList): Promise<File[]>
   const walk = async (e: FileSystemEntry, path: string): Promise<void> => {
     const full = path + e.name
     if (e.isFile) { const f = await new Promise<File>((ok, no) => (e as FileSystemFileEntry).file(ok, no)); Object.defineProperty(f, 'webkitRelativePath', { value: full }); out.push(f); return }
-    // Only at the top: src/data and data/maps are needed.
-    if (path.split('/').length === 2 && /^(\.git|sound|build|tools|test|node_modules)$/.test(e.name)) return
+    // Only at the top: src/data and data/maps are needed. Cries alone are most of the sound folder.
+    if (path.split('/').length === 2 && /^(\.git|build|tools|test|node_modules)$/.test(e.name)) return
+    if (/\/sound\/direct_sound_samples\/cries$/.test(full)) return
     const r = (e as FileSystemDirectoryEntry).createReader()
     for (;;) { const batch = await new Promise<FileSystemEntry[]>((ok, no) => r.readEntries(ok, no)); if (!batch.length) break; await Promise.all(batch.map((x) => walk(x, `${full}/`))) }
   }

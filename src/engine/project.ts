@@ -410,6 +410,11 @@ export interface Credit {
   who: string
 }
 
+/** Times the game picks music by itself. */
+export const MOMENTS = { title: 'chip:town', wild: 'chip:battle', trainer: 'chip:trainer', caught: '', victory: 'chip:victory' } as const
+export type Moment = keyof typeof MOMENTS
+export const musicFor = (p: Project, m: Moment) => p.music?.[m] ?? MOMENTS[m]
+
 export interface Project {
   format: number
   id: string
@@ -431,7 +436,9 @@ export interface Project {
   switches: Record<string, string>
   variables: Record<string, string>
   /** Music and sound ids → asset path or `chip:` built-in. */
-  audio: Record<string, { name: string; src: string; kind: 'music' | 'sound' }>
+  audio: Record<string, { name: string; src: string; kind: 'music' | 'sound'; /** Recordings a `.song` plays, in its order. */ samples?: string[] }>
+  /** What plays when nothing else is chosen; left out means the built-in tune, '' means none. */
+  music?: Partial<Record<Moment, string>>
   credits: Credit[]
   packs?: Record<string, PackUse>
 }

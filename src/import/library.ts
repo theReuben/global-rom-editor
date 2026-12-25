@@ -1,5 +1,5 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import { walkBlocks, wildLists, type Assets, type Block, type Edge, type GameMap, type Project } from '../engine/project'
+import { walkBlocks, wildLists, type Assets, type Block, type Edge, type GameMap, type Moment, type Project } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
 export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'maps'] as const
@@ -59,13 +59,14 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
     if (k === 'maps') {
       const m = pack.maps![id]
       for (const x of m.tilesets) add('tilesets', x)
+      add('audio', m.music)
       for (const l of wildLists(m)) for (const e of l) add('species', e.species)
       for (const o of m.objects) {
         if (o.kind === 'item') add('items', o.item)
         if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id) }
         // Buildings come with the place they stand in; neighbouring places don't.
         if (o.kind === 'door' && o.to && pack.maps![o.to.map]?.indoor) add('maps', o.to.map)
-        if ('script' in o) for (const i of handed(o.script)) add('items', i)
+        if ('script' in o) { for (const i of handed(o.script)) add('items', i); for (const b of walkBlocks(o.script)) if (b.t === 'music' || b.t === 'sound') add('audio', b.id) }
       }
     }
   }
@@ -90,8 +91,8 @@ function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): Gam
   }) as GameMap['objects']
   return same ? m : { ...m, connections, objects }
 }
-/** All assets. Maps are left for people to choose: there are hundreds, and they'd swamp a game. */
-export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && (k !== 'tilesets' || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))
+/** All assets. Maps are left for people to choose: there are hundreds, and they'd swamp a game. What only maps use waits for them. */
+export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && ((k !== 'tilesets' && k !== 'audio') || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))
 
 export interface Change { project: Project; files: [string, Uint8Array][]; added: number; kept: string[] }
 
@@ -99,6 +100,9 @@ export interface Change { project: Project; files: [string, Uint8Array][]; added
 export function addFromPack(project: Project, pack: Pack, files: PackFiles, picks: Picks): Change {
   const p = { ...project, credits: [...project.credits], packs: { ...project.packs } }
   const used = new Map<string, string>(), kept: string[] = []
+  // A game's first places bring its battle music, unless the maker has chosen some.
+  const tunes = [...(picks.maps ?? [])].length ? Object.entries(pack.music ?? {}).filter(([k, id]) => id && pack.audio?.[id] && p.music?.[k as Moment] === undefined) : []
+  if (tunes.length) { p.music = { ...Object.fromEntries(tunes), ...p.music }; picks = { ...picks, audio: [...(picks.audio ?? []), ...tunes.map(([, id]) => id!)] } }
   const use = { name: pack.name, version: pack.version, hash: pack.hash, added: { ...project.packs?.[pack.id]?.added } }
   let added = 0
   for (const [k, ids] of withNeeds(pack, picks)) {
@@ -170,7 +174,8 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
   }
   // People may sell or give something this game doesn't have yet.
   const updated = Object.entries(tables.get('maps')!).filter(([id, m]) => now[`maps/${id}`] === mark(m)).map(([, m]) => m as GameMap), wanted = updated.flatMap((m) => m.objects.flatMap((o) => ('script' in o ? handed(o.script) : [])))
-  for (const [k, ids] of withNeeds(pack, { items: wanted })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
+  const tuned = [...updated, ...Object.entries(tables.get('trainers')!).filter(([id, t]) => now[`trainers/${id}`] === mark(t)).map(([, t]) => t)].map((x) => x.music).filter(Boolean)
+  for (const [k, ids] of withNeeds(pack, { items: wanted, audio: tuned })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
   nameSwitches(p, pack, updated)
   for (const [k, t] of tables) (p as any)[k] = t
   // An evolution may now lead to something this game doesn't have.
