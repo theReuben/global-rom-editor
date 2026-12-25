@@ -309,8 +309,8 @@ describe('approving a version', () => {
 
 describe('keeping other people’s assets out of the repository', () => {
   const tracked = existsSync('.git') ? execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).trim().split('\n') : []
-  it('tracks no pictures, sounds, archives or packs besides the starter art', () => {
-    expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/'))).toEqual([])
+  it('tracks no pictures, sounds, archives or packs besides the starter art and our own icon', () => {
+    expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/') && f !== 'desktop/icon.png')).toEqual([])
   })
   it('uploads nothing from workflows except the website', () => {
     for (const f of readdirSync('.github/workflows')) {
