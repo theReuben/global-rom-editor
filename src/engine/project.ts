@@ -189,6 +189,7 @@ export type Block =
   | { t: 'wildBattle'; species: string; level: number }
   | { t: 'heal' }
   | { t: 'shop'; items: string[] }
+  | { t: 'storage' }
   | { t: 'warp'; map: string; x: number; y: number; dir: Dir }
   | { t: 'move'; who: string; steps: Dir[] }
   | { t: 'face'; who: string; dir: Dir | 'player' }
@@ -295,13 +296,21 @@ export interface Trainer {
 
 /* -------------------------------------------------------------- project */
 
-/** A 'sheet' is a 9-frame walk cycle; see spriteFrame in render.ts. */
+/**
+ * How frames are arranged in a character's picture:
+ * - walk9: one row, Gen 3 order (down, up, left, then two steps of each; right is mirrored)
+ * - pairs6: one row, two frames each of down, up, left (overworld Pokémon)
+ * - grid4: four rows (down, left, right, up) of four frames, the common RPG Maker layout
+ * - still: one picture for every direction
+ */
+export type SheetLayout = 'walk9' | 'pairs6' | 'grid4' | 'still'
 export interface CharacterSprite {
   id: string
   name: string
   image: string
   frameW: number
   frameH: number
+  layout: SheetLayout
 }
 
 export interface Rules {

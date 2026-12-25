@@ -23,7 +23,7 @@ export function tinyProject(): Project {
     rules: { mechanics: 9, sharedExp: false, shinyOdds: 0, running: true, blackoutLoss: 50 },
     maps: { town: map }, mapOrder: ['town'],
     tilesets: { tiles: { id: 'tiles', name: 'Tiles', image: 'tiles.png', columns: 4, count: 16, kinds: { 1: 'wall', 2: 'grass', 3: 'ledge-down', 4: 'water' }, terrains: [], stamps: [] } },
-    characters: { hero: { id: 'hero', name: 'Hero', image: 'hero.png', frameW: 16, frameH: 32 } },
+    characters: { hero: { id: 'hero', name: 'Hero', image: 'hero.png', frameW: 16, frameH: 32, layout: 'walk9' } },
     species: { leafling: species('leafling', 'Leafling', 'Grass', 'thornling'), thornling: species('thornling', 'Thornling', 'Grass'), emberkit: species('emberkit', 'Emberkit', 'Fire') },
     moves: { petalstorm: { id: 'petalstorm', name: 'Petal Storm', type: 'Fairy', category: 'Special', power: 80, accuracy: 100, pp: 10, desc: '', basedOn: 'razorleaf' } },
     items: {

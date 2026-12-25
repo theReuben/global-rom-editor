@@ -1,0 +1,80 @@
+/** Everything a save file remembers. */
+import { emptyMap, type Condition, type Dir, type Project } from './project'
+import type { Mon } from './battle/mon'
+
+export interface GameState {
+  version: 1
+  name: string
+  sprite: string
+  map: string
+  x: number
+  y: number
+  dir: Dir
+  /** Where you wake up after losing. */
+  rest: { map: string; x: number; y: number; dir: Dir }
+  party: Mon[]
+  box: Mon[]
+  bag: Record<string, number>
+  money: number
+  switches: Record<string, boolean>
+  vars: Record<string, number>
+  /** `map/object` ids of items picked up and one-time triggers used. */
+  done: Record<string, true>
+  beaten: Record<string, true>
+  seen: Record<string, true>
+  owned: Record<string, true>
+  seconds: number
+  options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
+}
+
+export function newState(p: Project, over: Partial<GameState> = {}): GameState {
+  const { map, x, y, dir, sprite, name, money } = p.start
+  return {
+    version: 1, name, sprite, map, x, y, dir, rest: { map, x, y, dir }, party: [], box: [],
+    bag: Object.fromEntries(p.startItems.filter((i) => p.items[i.item]).map((i) => [i.item, i.qty])),
+    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, seconds: 0,
+    options: { textSpeed: 2, music: 0.6, sound: 0.7 }, ...over,
+  }
+}
+
+/**
+ * Fits an older save to a game that has since been changed: anything the
+ * game no longer has is dropped instead of crashing later.
+ */
+export function adoptState(p: Project, raw: GameState): GameState {
+  const s = { ...newState(p), ...raw }
+  const ok = (m: Mon) => !!p.species[m.species]
+  s.party = s.party.filter(ok)
+  s.box = s.box.filter(ok)
+  s.bag = Object.fromEntries(Object.entries(s.bag).filter(([id]) => p.items[id]))
+  if (!p.maps[s.map]) Object.assign(s, { map: p.start.map, x: p.start.x, y: p.start.y })
+  if (!p.maps[s.rest.map]) s.rest = { map: p.start.map, x: p.start.x, y: p.start.y, dir: p.start.dir }
+  if (!p.characters[s.sprite]) s.sprite = p.start.sprite
+  const m = p.maps[s.map] ?? emptyMap('', '', 1, 1, '')
+  s.x = Math.max(0, Math.min(m.w - 1, s.x))
+  s.y = Math.max(0, Math.min(m.h - 1, s.y))
+  return s
+}
+
+export function holds(s: GameState, c: Condition | null | undefined): boolean {
+  if (!c) return true
+  if (c.kind === 'switch') return !!s.switches[c.id] === (c.value !== false)
+  if (c.kind === 'item') return ((s.bag[c.id] ?? 0) > 0) === (c.value !== false)
+  if (c.kind === 'party') return (s.party.length > 0) === (c.value !== false)
+  const v = s.vars[c.id] ?? 0, n = Number(c.value ?? 0)
+  return c.op === '<=' ? v <= n : c.op === '=' ? v === n : v >= n
+}
+
+export function addItem(s: GameState, id: string, n: number) {
+  const v = Math.max(0, Math.min(999, (s.bag[id] ?? 0) + n))
+  if (v) s.bag[id] = v
+  else delete s.bag[id]
+}
+
+/** Adds to the party, or to storage when the party is full. */
+export function obtain(s: GameState, m: Mon): 'party' | 'box' {
+  s.seen[m.species] = s.owned[m.species] = true
+  if (s.party.length < 6) { s.party.push(m); return 'party' }
+  s.box.push(m)
+  return 'box'
+}

@@ -1,0 +1,432 @@
+/** Windows, menus and text boxes. Everything here is drawn at game size. */
+import type { Item, Species } from './project'
+import { applyItem } from './battle/session'
+import { evolutionFor, monName, monStats, type Mon } from './battle/mon'
+import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
+import { drawText, LINE, textWidth, wrapText } from './font'
+import type { Game } from './game'
+import { addItem } from './state'
+
+type Ctx = CanvasRenderingContext2D
+export const INK = '#403c50', SOFT = '#7c7890', BLUE = '#3868b8'
+
+export const TYPE_COLORS: Record<string, string> = {
+  Normal: '#9c9a84', Fire: '#ec7c34', Water: '#5c8cf0', Grass: '#5cb850', Electric: '#e4b820', Ice: '#64c4c4', Fighting: '#c03c30', Poison: '#a048a4',
+  Ground: '#d0a850', Flying: '#9484e8', Psychic: '#f05888', Bug: '#98a820', Rock: '#a89038', Ghost: '#6c5890', Dragon: '#6c3cf0', Dark: '#6c5848', Steel: '#9c9cb8', Fairy: '#e088a8',
+}
+const STATUS: Record<string, [string, string]> = { psn: ['PSN', '#a048a4'], tox: ['PSN', '#a048a4'], par: ['PAR', '#d8a820'], slp: ['SLP', '#808098'], brn: ['BRN', '#e06838'], frz: ['FRZ', '#58b0c8'] }
+
+export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone = '#5c7cb8') {
+  c.fillStyle = '#383450'; c.fillRect(x + 2, y, w - 4, h); c.fillRect(x, y + 2, w, h - 4); c.fillRect(x + 1, y + 1, w - 2, h - 2)
+  c.fillStyle = tone; c.fillRect(x + 2, y + 1, w - 4, h - 2); c.fillRect(x + 1, y + 2, w - 2, h - 4)
+  c.fillStyle = '#fcfcff'; c.fillRect(x + 4, y + 3, w - 8, h - 6); c.fillRect(x + 3, y + 4, w - 6, h - 8)
+}
+export function badge(c: Ctx, text: string, color: string, x: number, y: number, w = 34) {
+  c.fillStyle = color; c.fillRect(x + 1, y, w - 2, 11); c.fillRect(x, y + 1, w, 9)
+  drawText(c, text, x + w / 2, y + 2, { color: '#fff', shadow: 'rgba(0,0,0,.35)', align: 'center' })
+}
+export function statusBadge(c: Ctx, status: string, x: number, y: number) {
+  const s = STATUS[status]
+  if (s) badge(c, s[0], s[1], x, y, 22)
+}
+export function hpBar(c: Ctx, x: number, y: number, w: number, part: number) {
+  c.fillStyle = '#484860'; c.fillRect(x - 1, y - 1, w + 2, 5)
+  c.fillStyle = '#d8d8e0'; c.fillRect(x, y, w, 3)
+  const px = part > 0 ? Math.max(1, Math.round(w * Math.min(1, part))) : 0
+  const [a, b] = part > 0.5 ? ['#58d080', '#38a860'] : part > 0.2 ? ['#f8d048', '#d8a020'] : ['#f86050', '#c83838']
+  c.fillStyle = a; c.fillRect(x, y, px, 2); c.fillStyle = b; c.fillRect(x, y + 2, px, 1)
+}
+function arrow(c: Ctx, x: number, y: number) {
+  c.fillStyle = INK
+  for (let i = 0; i < 4; i++) c.fillRect(x + i, y + i, 1, 7 - i * 2)
+}
+
+export interface ChooseOptions { x?: number; y?: number; w?: number; rows?: number; cancel?: boolean; initial?: number; onMove?: (i: number) => void; right?: string[]; disabled?: boolean[] }
+
+export class UI {
+  constructor(private g: Game) {}
+  private get c() { return this.g.c }
+  private get W() { return this.g.W }
+  private get H() { return this.g.H }
+
+  /** Text box; resolves when the player has read it. */
+  async say(raw: string, o: { name?: string; hold?: boolean; auto?: number } = {}) {
+    const g = this.g
+    const text = g.fill(raw)
+    const lines = wrapText(text, this.W - 34)
+    const top = this.H - 46
+    let page = 0, shown = 0
+    const draw = () => {
+      panel(this.c, 4, top, this.W - 8, 42)
+      if (o.name) { const n = g.fill(o.name), w = textWidth(n) + 14; panel(this.c, 10, top - 13, w, 17); drawText(this.c, n, 17, top - 8, { color: BLUE }) }
+      let left = shown
+      lines.slice(page, page + 2).forEach((l, i) => {
+        const part = [...l].slice(0, Math.max(0, left)).join('')
+        left -= l.length
+        drawText(this.c, part, 16, top + 10 + i * LINE)
+      })
+      if (shown >= total() && !o.auto && Math.floor(g.ticks / 16) % 2) { this.c.fillStyle = '#e06058'; for (let i = 0; i < 4; i++) this.c.fillRect(this.W - 21 + i, top + 30 + i, 8 - i * 2, 1) }
+    }
+    const total = () => lines.slice(page, page + 2).reduce((a, l) => a + l.length, 0)
+    const close = g.overlay(draw)
+    try {
+      for (;;) {
+        shown = 0
+        while (shown < total()) {
+          await g.frame()
+          shown += [0.5, 1, 3][g.s.options.textSpeed - 1]
+          if (g.input.held('b') || g.input.held('a')) shown += 1.5
+          if (Math.floor(g.ticks) % 4 === 0) g.sound.play('text')
+        }
+        if (o.auto) await g.wait(o.auto)
+        else if (!(o.hold && page + 2 >= lines.length)) {
+          do await g.frame()
+          while (!g.input.hit('a') && !g.input.hit('b'))
+          g.input.swallow()
+          g.sound.play('move')
+        }
+        page += 2
+        if (page >= lines.length) break
+      }
+    } finally { if (!o.hold) close() }
+    if (o.hold) { page -= 2; shown = 9999; this.held = close }
+  }
+  private held: (() => void) | null = null
+  drop() { this.held?.(); this.held = null }
+
+  async ask(text: string): Promise<boolean> {
+    await this.say(text, { hold: true })
+    const i = await this.choose(['Yes', 'No'], { x: this.W - 58, y: this.H - 88, w: 50, cancel: true })
+    this.drop()
+    return i === 0
+  }
+
+  /** Vertical menu. Resolves to the picked row, or -1 when cancelled. */
+  async choose(items: string[], o: ChooseOptions = {}): Promise<number> {
+    const g = this.g
+    const rows = Math.min(o.rows ?? 8, items.length)
+    const w = o.w ?? Math.max(...items.map(textWidth), 30) + 28
+    const h = rows * LINE + 14
+    const x = o.x ?? this.W - w - 4, y = o.y ?? 4
+    let i = Math.max(0, Math.min(items.length - 1, o.initial ?? 0))
+    let top = Math.max(0, Math.min(i - rows + 1, items.length - rows))
+    o.onMove?.(i)
+    const close = g.overlay(() => {
+      panel(this.c, x, y, w, h)
+      for (let r = 0; r < rows; r++) {
+        const k = top + r
+        const yy = y + 9 + r * LINE
+        const color = o.disabled?.[k] ? '#b0acc0' : INK
+        drawText(this.c, items[k], x + 17, yy, { color })
+        if (o.right) drawText(this.c, o.right[k] ?? '', x + w - 10, yy, { align: 'right', color: SOFT })
+        if (k === i) arrow(this.c, x + 9, yy)
+      }
+      if (top > 0) drawText(this.c, '▲', x + w / 2, y + 1, { align: 'center', color: '#e06058', shadow: null })
+      if (top + rows < items.length) drawText(this.c, '▼', x + w / 2, y + h - 8, { align: 'center', color: '#e06058', shadow: null })
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const d = g.input.hit('down') ? 1 : g.input.hit('up') ? -1 : g.input.hit('right') ? rows : g.input.hit('left') ? -rows : 0
+        if (d) {
+          const n = Math.abs(d) === 1 ? (i + d + items.length) % items.length : Math.max(0, Math.min(items.length - 1, i + d))
+          if (n !== i) { i = n; g.sound.play('move'); o.onMove?.(i) }
+          top = Math.max(Math.min(top, i), i - rows + 1)
+        }
+        if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return i }
+        if (o.cancel !== false && (g.input.hit('b') || g.input.hit('start'))) { g.input.swallow(); g.sound.play('cancel'); return -1 }
+      }
+    } finally { close() }
+  }
+
+  async amount(max: number, price: number): Promise<number> {
+    const g = this.g
+    let n = 1
+    const close = g.overlay(() => {
+      panel(this.c, this.W - 104, this.H - 82, 98, 34)
+      drawText(this.c, `×${n}`, this.W - 92, this.H - 70)
+      drawText(this.c, `$${n * price}`, this.W - 16, this.H - 70, { align: 'right' })
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const d = g.input.hit('up') ? 1 : g.input.hit('down') ? -1 : g.input.hit('right') ? 10 : g.input.hit('left') ? -10 : 0
+        if (d) { n = d === 1 && n === max ? 1 : d === -1 && n === 1 ? max : Math.max(1, Math.min(max, n + d)); g.sound.play('move') }
+        if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return n }
+        if (g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return 0 }
+      }
+    } finally { close() }
+  }
+
+  /** Typed on a keyboard; a gamepad can accept the suggestion. */
+  async typeName(prompt: string, initial: string, max = 12): Promise<string> {
+    const g = this.g
+    let text = initial, done = false
+    g.input.onType = (e) => {
+      if (e.key === 'Enter') done = true
+      else if (e.key === 'Backspace') text = text.slice(0, -1)
+      else if (e.key.length === 1 && [...text].length < max) text += e.key
+    }
+    const close = g.overlay(() => {
+      this.screen('#6890c8')
+      panel(this.c, this.W / 2 - 80, this.H / 2 - 34, 160, 68)
+      drawText(this.c, g.fill(prompt), this.W / 2, this.H / 2 - 22, { align: 'center', color: BLUE })
+      const w = textWidth(text)
+      drawText(this.c, text, this.W / 2, this.H / 2 - 3, { align: 'center' })
+      if (Math.floor(g.ticks / 20) % 2) { this.c.fillStyle = '#e06058'; this.c.fillRect(Math.round(this.W / 2 + w / 2) + 2, this.H / 2 - 4, 1, 9) }
+      this.c.fillStyle = '#c8c4d8'; this.c.fillRect(this.W / 2 - 50, this.H / 2 + 9, 100, 1)
+      drawText(this.c, 'Type, then press Enter', this.W / 2, this.H / 2 + 17, { align: 'center', color: SOFT })
+    })
+    try { while (!done && !g.input.hit('a')) await g.frame() } finally { close(); g.input.onType = null; g.input.swallow() }
+    g.sound.play('select')
+    return text.trim() || initial
+  }
+
+  screen(color: string) {
+    this.c.fillStyle = color; this.c.fillRect(0, 0, this.W, this.H)
+    this.c.fillStyle = 'rgba(255,255,255,.08)'
+    for (let y = 0; y < this.H; y += 16) for (let x = (y / 16) % 2 ? 0 : 16; x < this.W; x += 32) this.c.fillRect(x, y, 16, 16)
+  }
+  private title(t: string, right = '') {
+    this.c.fillStyle = '#383450'; this.c.fillRect(0, 0, this.W, 17)
+    drawText(this.c, t, 8, 5, { color: '#fff', shadow: '#6c6890' })
+    if (right) drawText(this.c, right, this.W - 8, 5, { color: '#fff', shadow: '#6c6890', align: 'right' })
+  }
+
+  /* -------------------------------------------------------------- party */
+
+  /** Party list. `pick` returns the chosen index instead of opening a menu. */
+  async party(pick?: { title: string; ok?: (m: Mon, i: number) => boolean; must?: boolean }): Promise<number> {
+    const g = this.g, list = g.s.party
+    let i = 0, moving = -1
+    const half = Math.floor((this.W - 12) / 2)
+    const close = g.overlay(() => {
+      this.screen('#58a098')
+      this.title(moving >= 0 ? 'Swap with which?' : (pick?.title ?? 'Pokémon'), pick?.must ? '' : 'X: Back')
+      list.forEach((m, k) => {
+        const x = 4 + (k % 2) * (half + 4), y = 21 + Math.floor(k / 2) * 44
+        panel(this.c, x, y, half, 41, k === moving ? '#e8a848' : k === i ? '#f07058' : m.hp > 0 ? '#5c9cb8' : '#a0687c')
+        if (k === i) { this.c.strokeStyle = '#f07058'; this.c.strokeRect(x + 3.5, y + 3.5, half - 7, 34) }
+        this.icon(m, x + 4, y + 3 + (k === i && Math.floor(g.ticks / 12) % 2 ? -1 : 0))
+        drawText(this.c, clip(monName(g.p, m), half - 44), x + 37, y + 7)
+        const max = monStats(g.p, m).hp
+        hpBar(this.c, x + 38, y + 20, half - 48, m.hp / max)
+        drawText(this.c, `Lv${m.level}`, x + 37, y + 27, { color: SOFT })
+        if (m.hp <= 0) badge(this.c, 'FNT', '#c84848', x + half - 30, y + 26, 22)
+        else if (m.status) statusBadge(this.c, m.status, x + half - 30, y + 26)
+        else drawText(this.c, `${m.hp}/${max}`, x + half - 8, y + 27, { align: 'right', color: SOFT })
+      })
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const d = g.input.hit('down') ? 2 : g.input.hit('up') ? -2 : g.input.hit('right') ? 1 : g.input.hit('left') ? -1 : 0
+        if (d && list[i + d]) { i += d; g.sound.play('move') }
+        if (g.input.hit('b')) {
+          g.input.swallow()
+          if (moving >= 0) { moving = -1; continue }
+          if (!pick?.must) { g.sound.play('cancel'); return -1 }
+        }
+        if (!g.input.hit('a') || !list[i]) continue
+        g.input.swallow(); g.sound.play('select')
+        if (moving >= 0) { [list[moving], list[i]] = [list[i], list[moving]]; moving = -1; continue }
+        if (pick) {
+          if (!pick.ok || pick.ok(list[i], i)) return i
+          await this.say(list[i].hp <= 0 ? `${monName(g.p, list[i])} has no energy left to battle!` : `${monName(g.p, list[i])} can't be chosen.`)
+          continue
+        }
+        const m = list[i]
+        const act = await this.choose(['Summary', 'Switch', ...(m.item ? ['Take item'] : ['Give item']), 'Cancel'], { y: this.H - 74 })
+        if (act === 0) await this.summary(list, i)
+        if (act === 1) moving = i
+        if (act === 2) {
+          if (m.item) { await this.say(`Took the ${g.p.items[m.item]?.name ?? 'item'} from ${monName(g.p, m)}.`); addItem(g.s, m.item, 1); m.item = '' }
+          else {
+            const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'heal')
+            if (id) { addItem(g.s, id, -1); m.item = id; await this.say(`${monName(g.p, m)} is now holding the ${g.p.items[id].name}.`) }
+          }
+        }
+      }
+    } finally { close() }
+  }
+
+  icon(m: Mon, x: number, y: number) {
+    const s = this.g.p.species[m.species]
+    const img = this.g.images.get(s.sprites.icon) ?? this.g.images.get(s.sprites.front)
+    if (img) this.c.drawImage(img, 0, 0, img.width, Math.min(img.width, img.height), x, y, 32, 32)
+  }
+
+  async summary(list: Mon[], at: number) {
+    const g = this.g
+    let i = at, page = 0
+    const close = g.overlay(() => {
+      const m = list[i], s: Species = g.p.species[m.species]
+      this.screen('#7888c8')
+      this.title(['Pokémon info', 'Stats', 'Moves'][page], '◄ ► Page'.replace(/[◄►]/g, '').trim() + ` ${page + 1}/3`)
+      panel(this.c, 4, 21, 84, this.H - 25)
+      const art = g.images.get(m.shiny ? s.sprites.shinyFront || s.sprites.front : s.sprites.front)
+      if (art) { const f = frameOf(art); this.c.drawImage(art, 0, 0, f.w, f.h, 46 - f.w / 2, 88 - g.images.baseline(m.shiny ? s.sprites.shinyFront || s.sprites.front : s.sprites.front), f.w, f.h) }
+      drawText(this.c, clip(monName(g.p, m), 72), 46, 94, { align: 'center' })
+      drawText(this.c, `Lv${m.level} ${m.gender === 'M' ? '♂' : m.gender === 'F' ? '♀' : ''}${m.shiny ? ' ★' : ''}`, 46, 108, { align: 'center', color: SOFT })
+      s.types.forEach((t, k) => badge(this.c, t, TYPE_COLORS[t] ?? '#888', 46 - (s.types.length > 1 ? 37 : 18) + k * 38, 121, 36))
+      const x = 92, w = this.W - 96
+      panel(this.c, x, 21, w, this.H - 25)
+      const row = (k: number, a: string, b: string, color = INK) => { drawText(this.c, a, x + 10, 31 + k * 13, { color: SOFT }); drawText(this.c, b, x + w - 10, 31 + k * 13, { align: 'right', color }) }
+      if (page === 0) {
+        const nat = m.nature.charAt(0).toUpperCase() + m.nature.slice(1)
+        row(0, 'Species', s.name); row(1, 'Nature', nat); row(2, 'Ability', g.gd.abilityName(m.ability)); row(3, 'Item', g.p.items[m.item]?.name ?? 'None')
+        row(4, 'EXP.', String(m.exp)); row(5, 'Next level', m.level >= MAX_LEVEL ? '-' : String(expForLevel(s.growth, m.level + 1) - m.exp))
+        this.c.fillStyle = '#d8d8e0'; this.c.fillRect(x + 10, 111, w - 20, 3); this.c.fillStyle = '#48a0e8'; this.c.fillRect(x + 10, 111, Math.round((w - 20) * expProgress(s.growth, m.exp)), 3)
+      } else if (page === 1) {
+        const st = monStats(g.p, m)
+        row(0, 'HP', `${m.hp}/${st.hp}`)
+        ;([['Attack', 'atk'], ['Defense', 'def'], ['Sp. Atk', 'spa'], ['Sp. Def', 'spd'], ['Speed', 'spe']] as const).forEach(([n, k], r) => row(r + 1, n, String(st[k])))
+      } else m.moves.forEach((mv, r) => {
+        const d = g.gd.move(mv.id), y = 30 + r * 29
+        badge(this.c, d.type, TYPE_COLORS[d.type] ?? '#888', x + 9, y, 38)
+        drawText(this.c, d.name, x + 51, y + 2)
+        drawText(this.c, `PP ${mv.pp}/${g.gd.ppOf(mv.id)}`, x + w - 10, y + 15, { align: 'right', color: SOFT })
+        drawText(this.c, d.category === 'Status' ? 'Status' : `Pow ${d.power || '-'}`, x + 51, y + 15, { color: SOFT })
+      })
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const n = g.input.hit('right') || g.input.hit('a') ? 1 : g.input.hit('left') ? -1 : 0
+        if (n) { page = (page + n + 3) % 3; g.sound.play('move') }
+        const v = g.input.hit('down') ? 1 : g.input.hit('up') ? -1 : 0
+        if (v && list[i + v]) { i += v; g.sound.play('move') }
+        if (g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return }
+      }
+    } finally { close() }
+  }
+
+  /* ---------------------------------------------------------------- bag */
+
+  /** Shows the bag; resolves to an item id, or '' when closed. */
+  async bag(ok?: (i: Item) => boolean): Promise<string> {
+    const g = this.g
+    const pockets = [['items', 'Items'], ['balls', 'Catching'], ['key', 'Key items']] as const
+    let pocket = 0
+    let list: Item[] = [], cur = 0
+    const refresh = () => { list = Object.keys(g.s.bag).map((id) => g.p.items[id]).filter((i) => i && (ok ? ok(i) : i.pocket === pockets[pocket][0])) }
+    refresh()
+    const rows = Math.floor((this.H - 72) / LINE)
+    let top = 0
+    const close = g.overlay(() => {
+      this.screen('#c89060')
+      this.title(ok ? 'Choose an item' : pockets[pocket][1], ok ? 'X: Back' : `${pocket + 1}/3`)
+      panel(this.c, 4, 21, this.W - 8, this.H - 67)
+      if (!list.length) drawText(this.c, 'Nothing here yet.', this.W / 2, 50, { align: 'center', color: SOFT })
+      for (let r = 0; r < rows && list[top + r]; r++) {
+        const it = list[top + r]
+        drawText(this.c, it.name, 22, 30 + r * LINE)
+        if (it.pocket !== 'key') drawText(this.c, `×${g.s.bag[it.id]}`, this.W - 16, 30 + r * LINE, { align: 'right', color: SOFT })
+        if (top + r === cur) arrow(this.c, 13, 30 + r * LINE)
+      }
+      panel(this.c, 4, this.H - 44, this.W - 8, 40)
+      const it = list[cur]
+      if (it) {
+        const img = g.images.get(it.icon)
+        if (img) this.c.drawImage(img, 10, this.H - 36, 24, 24)
+        wrapText(it.desc, this.W - 58).slice(0, 2).forEach((l, k) => drawText(this.c, l, 40, this.H - 34 + k * LINE))
+      }
+    })
+    try {
+      for (;;) {
+        await g.frame()
+        const v = g.input.hit('down') ? 1 : g.input.hit('up') ? -1 : 0
+        if (v && list[cur + v]) { cur += v; g.sound.play('move') }
+        const h = !ok && (g.input.hit('right') ? 1 : g.input.hit('left') ? -1 : 0)
+        if (h) { pocket = (pocket + h + 3) % 3; cur = top = 0; refresh(); g.sound.play('move') }
+        top = Math.max(Math.min(top, cur), cur - rows + 1)
+        if (g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return '' }
+        if (g.input.hit('a') && list[cur]) {
+          g.input.swallow(); g.sound.play('select')
+          const it = list[cur]
+          if (ok) return it.id
+          await this.useFromBag(it)
+          refresh()
+          cur = Math.max(0, Math.min(cur, list.length - 1))
+        }
+      }
+    } finally { close() }
+  }
+
+  private async useFromBag(it: Item) {
+    const g = this.g
+    const usable = ['heal', 'cure', 'revive', 'evolve'].includes(it.effect.kind)
+    if (!usable) return this.say(it.effect.kind === 'ball' ? 'Use this when you meet a wild Pokémon.' : it.effect.kind === 'held' ? 'Give this to a Pokémon to hold.' : "It can't be used right now.")
+    if (!g.s.party.length) return this.say("You don't have any Pokémon yet.")
+    const i = await this.party({ title: `Use ${it.name} on…` })
+    if (i < 0) return
+    const m = g.s.party[i]
+    if (it.effect.kind === 'evolve') {
+      const to = evolutionFor(g.p, m, it.id)
+      if (!to) return this.say("It won't have any effect.")
+      addItem(g.s, it.id, -1)
+      await g.evolve(m, to, false)
+      return
+    }
+    const text = applyItem(g.p, it, m)
+    if (text) { addItem(g.s, it.id, -1); g.sound.play('up') }
+    await this.say(text ?? "It won't have any effect.")
+  }
+
+  /* --------------------------------------------------- shop and storage */
+
+  async shop(ids: string[]) {
+    const g = this.g
+    const wallet = g.overlay(() => { const t = `$${g.s.money}`; panel(this.c, 4, 4, Math.max(64, textWidth(t) + 20), 24); drawText(this.c, t, 14, 13) })
+    try {
+      for (;;) {
+        const act = await this.choose(['Buy', 'Sell', 'Leave'], { y: 4 })
+        if (act < 0 || act === 2) return
+        const buying = act === 0
+        for (;;) {
+          const list = buying ? ids.map((i) => g.p.items[i]).filter(Boolean) : Object.keys(g.s.bag).map((i) => g.p.items[i]).filter((i) => i && i.pocket !== 'key' && i.price > 0)
+          if (!list.length) { await this.say(buying ? 'Sorry, everything is sold out.' : "You don't have anything to sell."); break }
+          const cost = (it: Item) => (buying ? it.price : Math.floor(it.price / 2))
+          let desc = ''
+          const info = g.overlay(() => { panel(this.c, 4, this.H - 44, this.W - 8, 40); wrapText(desc, this.W - 34).slice(0, 2).forEach((l, k) => drawText(this.c, l, 16, this.H - 34 + k * LINE)) })
+          const i = await this.choose(list.map((x) => x.name), { rows: 5, w: 146, y: 28, right: list.map((x) => `$${cost(x)}`), onMove: (k) => (desc = list[k].desc) })
+          info()
+          if (i < 0) break
+          const it = list[i]
+          const max = buying ? Math.min(99, Math.floor(g.s.money / Math.max(1, cost(it)))) : g.s.bag[it.id]
+          if (!max) { await this.say("You don't have enough money."); continue }
+          await this.say(buying ? `${it.name}? How many would you like?` : `How many ${it.name} would you like to sell?`, { hold: true })
+          const n = await this.amount(max, cost(it))
+          this.drop()
+          if (!n) continue
+          g.s.money += (buying ? -1 : 1) * n * cost(it)
+          addItem(g.s, it.id, buying ? n : -n)
+          g.sound.play('buy')
+          await this.say(buying ? 'Here you are! Thank you!' : `Sold for $${n * cost(it)}.`)
+        }
+      }
+    } finally { wallet() }
+  }
+
+  async storage() {
+    const g = this.g
+    for (;;) {
+      const act = await this.choose(['Take out', 'Put away', 'Close'], { y: 4 })
+      if (act < 0 || act === 2) return
+      const taking = act === 0
+      const from = taking ? g.s.box : g.s.party, to = taking ? g.s.party : g.s.box
+      if (!from.length) { await this.say('There are no Pokémon in storage.'); continue }
+      if (taking && to.length >= 6) { await this.say('Your party is full.'); continue }
+      const i = await this.choose(from.map((m) => monName(g.p, m)), { rows: 8, w: 130, right: from.map((m) => `Lv${m.level}`) })
+      if (i < 0) continue
+      if (!taking && from.filter((m, k) => k !== i && m.hp > 0).length === 0) { await this.say("That's your last healthy Pokémon!"); continue }
+      const [m] = from.splice(i, 1)
+      to.push(m)
+      await this.say(taking ? `${monName(g.p, m)} joined your party.` : `${monName(g.p, m)} was put in storage.`)
+    }
+  }
+}
+
+/** Sprite sheets with a second animation frame below only show the first. */
+export const frameOf = (img: { width: number; height: number }) => ({ w: img.width, h: img.height === img.width * 2 ? img.width : img.height })
+function clip(s: string, w: number) { while (textWidth(s) > w) s = s.slice(0, -1); return s }

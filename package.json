@@ -12,12 +12,10 @@
     "test:watch": "vitest",
     "audit:signatures": "tsx scripts/audit-signatures.ts",
     "probe:expansion": "tsx scripts/probe-expansion.ts",
-    "audit:formchanges": "tsx scripts/audit-form-changes.ts"
+    "audit:formchanges": "tsx scripts/audit-form-changes.ts",
+    "art": "tsx scripts/starter-art/index.ts"
   },
   "dependencies": {
-    "@fontsource/jersey-10": "^5.3.1",
-    "@fontsource/pixelify-sans": "^5.3.1",
-    "@fontsource/tiny5": "^5.3.2",
     "@pkmn/sim": "^0.11.3",
     "fflate": "^0.8.4",
     "immer": "^11.2.26",

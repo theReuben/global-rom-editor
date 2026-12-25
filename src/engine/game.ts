@@ -1,0 +1,711 @@
+/**
+ * Runs a project. The same class powers "Play" in the editor and the
+ * exported app, so what you test is what you ship.
+ *
+ * Scripts, menus and battles are plain async functions that wait on
+ * `frame()`; drawing is a stack of overlays above the world.
+ */
+import { GameDex } from './battle/dex'
+import { createMon, evolveMon, healMon, monName, type Mon } from './battle/mon'
+import type { Result } from './battle/session'
+import { BattleScene } from './battle/scene'
+import { Sound } from './audio'
+import { drawText, wrapText } from './font'
+import { Images, spriteFrame } from './images'
+import { Input } from './input'
+import { cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type GameMap, type LayerName, type MapObject, type Project } from './project'
+import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
+import { UI, panel, frameOf } from './ui'
+import { entity, neighbours, World, type Entity } from './world'
+
+export interface SaveStore { read(): Promise<GameState | null>; write(s: GameState): Promise<void> }
+export interface PlayOptions {
+  save: SaveStore | null
+  /** Skips the title screen and starts here (used by "Play from here"). */
+  from?: { map: string; x: number; y: number }
+  /** Hands the tester a Pokémon when starting mid-game. */
+  testParty?: boolean
+  onQuit?: () => void
+  onError?: (e: unknown) => void
+  random?: () => number
+}
+
+class Stopped extends Error {}
+const WALK = 16, RUN = 8
+
+export class Game {
+  readonly W: number
+  readonly H: number
+  readonly c: CanvasRenderingContext2D
+  readonly input: Input
+  readonly images: Images
+  readonly sound: Sound
+  readonly ui: UI
+  readonly gd: GameDex
+  s: GameState
+  world!: World
+  ticks = 0
+  /** Test hook: ticks per frame. */
+  speed = 1
+  battleSpeed = 1
+
+  private buffer = document.createElement('canvas')
+  private waiters: { go: () => void; stop: (e: Error) => void }[] = []
+  private overlays: (() => void)[] = []
+  private raf = 0
+  private last = 0
+  private debt = 0
+  private dead = false
+  private busy = true
+  private inWorld = false
+  private fade = 0
+  private fadeColor = '0,0,0'
+  private banner = { text: '', t: 0 }
+  private random: () => number
+
+  constructor(readonly p: Project, readonly assets: Assets, private canvas: HTMLCanvasElement, private o: PlayOptions) {
+    const v = VIEWS[p.view]
+    this.W = v.w; this.H = v.h
+    this.buffer.width = v.w; this.buffer.height = v.h
+    this.c = this.buffer.getContext('2d')!
+    this.c.imageSmoothingEnabled = false
+    this.input = new Input(window)
+    this.images = new Images(assets)
+    this.sound = new Sound(p, assets)
+    this.gd = new GameDex(p)
+    this.ui = new UI(this)
+    this.s = newState(p)
+    this.random = o.random ?? Math.random
+    window.addEventListener('keydown', this.unlock)
+    window.addEventListener('pointerdown', this.unlock)
+  }
+  private unlock = () => this.sound.unlock()
+
+  start() {
+    this.last = performance.now()
+    const loop = async (now: number) => {
+      if (this.dead) return
+      this.debt = Math.min(5, this.debt + ((now - this.last) / 1000) * 60)
+      this.last = now
+      let n = Math.floor(this.debt + 0.05)
+      this.debt -= n
+      n *= this.speed
+      while (n-- > 0 && !this.dead) {
+        this.tick()
+        // Let everything waiting on this tick react before the next one.
+        if (n > 0) await new Promise<void>((r) => { const m = new MessageChannel(); m.port1.onmessage = () => { m.port1.close(); r() }; m.port2.postMessage(0) })
+      }
+      if (this.dead) return
+      this.render()
+      this.raf = requestAnimationFrame(loop)
+    }
+    this.raf = requestAnimationFrame(loop)
+    void this.main().catch((e) => {
+      if (e instanceof Stopped) return
+      console.error(e)
+      this.o.onError?.(e)
+    })
+  }
+  stop() {
+    if (this.dead) return
+    this.dead = true
+    cancelAnimationFrame(this.raf)
+    window.removeEventListener('keydown', this.unlock)
+    window.removeEventListener('pointerdown', this.unlock)
+    this.input.dispose()
+    this.sound.dispose()
+    for (const w of this.waiters.splice(0)) w.stop(new Stopped())
+  }
+
+  frame(): Promise<void> {
+    if (this.dead) return Promise.reject(new Stopped())
+    return new Promise((go, stop) => this.waiters.push({ go, stop }))
+  }
+  async wait(frames: number) { for (let i = 0; i < frames; i++) await this.frame() }
+  overlay(draw: () => void): () => void {
+    this.overlays.push(draw)
+    return () => { const i = this.overlays.lastIndexOf(draw); if (i >= 0) this.overlays.splice(i, 1) }
+  }
+  fill(t: string) {
+    return t.replace(/\{player\}/gi, this.s.name).replace(/\{var:([^}]+)\}/g, (_, id) => String(this.s.vars[id] ?? 0))
+  }
+
+  private tick() {
+    this.ticks++
+    this.s.seconds += 1 / 60
+    this.input.tick()
+    if (this.inWorld) this.moveEntities()
+    if (this.banner.t > 0) this.banner.t--
+    for (const w of this.waiters.splice(0)) w.go()
+  }
+
+  /* ---------------------------------------------------------- main flow */
+
+  private async main() {
+    const { p, o } = this
+    await this.images.all([
+      ...Object.values(p.tilesets).map((t) => t.image), ...Object.values(p.characters).map((x) => x.image), ...Object.values(p.items).map((i) => i.icon),
+    ])
+    if (o.from) {
+      this.s = newState(p, { ...o.from })
+      this.s.rest = { ...o.from, dir: 'down' }
+      if (o.testParty && !this.s.party.length) {
+        const first = Object.values(p.species).find((s) => s.learnset.length)
+        if (first) obtain(this.s, createMon(p, first.id, 15, this.gd.ppOf))
+      }
+      await this.field()
+      return
+    }
+    for (;;) {
+      await this.title()
+      await this.field()
+    }
+  }
+
+  private async title() {
+    const { p, ui } = this
+    this.inWorld = false
+    this.sound.music('chip:town')
+    const saved = await this.o.save?.read().catch(() => null)
+    const mons = Object.values(p.species).slice(0, 12)
+    await this.images.all(mons.map((s) => s.sprites.front))
+    const lines = wrapText(p.title, Math.floor(this.W / 2) - 12)
+    const close = this.overlay(() => {
+      ui.screen('#5c94d0')
+      mons.slice(0, 3).forEach((s, i) => {
+        const img = this.images.get(s.sprites.front)
+        if (!img) return
+        const f = frameOf(img), x = this.W / 2 + (i - 1) * 62
+        this.c.drawImage(img, 0, 0, f.w, f.h, Math.round(x - f.w / 2), Math.round(this.H * 0.68 - this.images.baseline(s.sprites.front) + Math.sin(this.ticks / 30 + i) * 2), f.w, f.h)
+      })
+      lines.slice(0, 2).forEach((l, i) => drawText(this.c, l, this.W / 2, 16 + i * 20 + (lines.length > 1 ? 0 : 8), { align: 'center', scale: 2, color: '#fffdf4', shadow: '#28406c' }))
+      if (p.author) drawText(this.c, `by ${p.author}`, this.W / 2, this.H - 12, { align: 'center', color: '#fff', shadow: '#3c6498' })
+    })
+    try {
+      const press = this.overlay(() => { if (Math.floor(this.ticks / 28) % 2) drawText(this.c, 'Press Z or Enter', this.W / 2, this.H - 32, { align: 'center', color: '#fff', shadow: '#28406c' }) })
+      while (!this.input.hit('a') && !this.input.hit('start')) await this.frame()
+      press()
+      this.input.swallow()
+      this.sound.play('select')
+      const items = [...(saved ? ['Continue'] : []), 'New game', ...(this.o.onQuit ? ['Quit'] : [])]
+      for (;;) {
+        const i = await ui.choose(items, { x: this.W / 2 - 50, y: this.H / 2 - 24, w: 100, cancel: false })
+        if (items[i] === 'Quit') { this.o.onQuit!(); continue }
+        if (items[i] === 'Continue') { this.s = adoptState(p, saved!); break }
+        if (saved && !(await ui.ask('Start over? Saving will replace your old game.'))) continue
+        const name = await ui.typeName('What is your name?', p.start.name)
+        this.s = newState(p, { name })
+        break
+      }
+      this.sound.setVolume(this.s.options)
+      await this.fadeTo(1)
+    } finally { close() }
+  }
+
+  private async field() {
+    this.overlays = []
+    const pl = entity('player', this.s.x, this.s.y, this.s.dir)
+    this.world = new World(this.p, this.s, pl)
+    this.inWorld = true
+    this.busy = false
+    this.quit = false
+    this.arrive()
+    void this.fadeTo(0)
+    let turning = 0
+    while (!this.quit) {
+      await this.frame()
+      const { input, world } = this
+      const me = world.player
+      if (me.mv) continue
+      if (input.hit('start')) { input.swallow(); await this.scene(() => this.menu()); continue }
+      if (input.hit('a')) { input.swallow(); await this.interact(); continue }
+      const dir = input.dir
+      if (!dir) { turning = 0; continue }
+      // A quick tap turns on the spot; holding walks.
+      if (me.dir !== dir && !this.walked) { me.dir = dir; turning = 5; this.walked = false; continue }
+      if (turning > 0) { turning--; continue }
+      await this.step(dir)
+    }
+    this.sound.music('')
+  }
+  private quit = false
+  private walked = false
+
+  private async step(dir: Dir) {
+    const { world, input } = this
+    const me = world.player
+    me.dir = dir
+    const mat = world.objectAt(me.x, me.y, 'door')
+    if (mat?.kind === 'door' && mat.exit === dir && mat.to) return this.scene(() => this.useDoor(mat))
+    const r = world.tryStep(me, dir)
+    if (r.kind === 'blocked') {
+      this.sound.play('bump')
+      me.foot = me.foot ? 0 : 1
+      await this.wait(14)
+      return
+    }
+    const frames = this.p.rules.running && input.held('run') ? RUN : WALK
+    if (r.kind === 'hop') { this.sound.play('hop'); world.begin(me, dir, 26, true) }
+    else if (r.kind === 'cross') {
+      world.begin(me, dir, frames)
+      me.x = r.x; me.y = r.y
+      world.enter(r.map.id)
+      this.arrive()
+    } else world.begin(me, dir, frames)
+    this.sync()
+    await this.settle(me)
+    // Keep going smoothly while a direction is held.
+    this.walked = input.dir !== null
+    await this.landed()
+  }
+  private sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir }) }
+  private async settle(e: Entity) { while (e.mv) await this.frame() }
+
+  /** Everything that can happen on arriving at a new tile. */
+  private async landed() {
+    const { world } = this
+    const me = world.player
+    const door = world.objectAt(me.x, me.y, 'door')
+    if (door?.kind === 'door' && !door.exit && door.to) return this.scene(() => this.useDoor(door))
+    const t = world.objectAt(me.x, me.y, 'trigger')
+    if (t?.kind === 'trigger' && t.script.length && !this.s.done[world.key(t)]) {
+      if (t.once) this.s.done[world.key(t)] = true
+      return this.scene(() => this.run(t.script, null))
+    }
+    if (this.s.party.some((m) => m.hp > 0)) {
+      const seen = world.spotted()[0]
+      if (seen) return this.scene(() => this.challenge(seen.e, seen.steps))
+      const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random)
+      if (wild) return this.scene(async () => { await this.wild(wild.species, wild.level) })
+    }
+  }
+
+  /** Freezes the world while something plays out. */
+  private async scene(f: () => Promise<unknown>) {
+    this.busy = true
+    this.walked = false
+    try { await f() } finally { this.busy = false; if (!this.quit) this.sync() }
+  }
+
+  private arrive() {
+    const m = this.world.map
+    this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
+    this.sound.music(m.music)
+  }
+
+  private async interact() {
+    const { world } = this
+    const me = world.player
+    const [dx, dy] = DELTA[me.dir]
+    let x = me.x + dx, y = me.y + dy
+    if (kindAt(this.p, world.map, x, y) === 'counter' && !world.entityAt(x, y)) { x += dx; y += dy }
+    const e = world.entityAt(x, y)
+    if (e?.obj && !e.mv) return this.scene(() => this.touch(e))
+    const o = world.objectAt(x, y, 'sign') ?? world.objectAt(me.x + dx, me.y + dy, 'sign')
+    if (o?.kind === 'sign' && o.script.length) return this.scene(() => this.run(o.script, null))
+    const hidden = world.objectAt(me.x + dx, me.y + dy, 'item')
+    if (hidden?.kind === 'item' && !this.s.done[world.key(hidden)]) return this.scene(() => this.pickUp(hidden))
+  }
+
+  private async touch(e: Entity) {
+    const o = e.obj!
+    if (o.kind === 'item') return this.pickUp(o)
+    if (o.kind !== 'character') return
+    e.dir = OPPOSITE[this.world.player.dir]
+    if (o.trainer && this.p.trainers[o.trainer.id]) {
+      if (this.s.beaten[o.trainer.id]) { await this.ui.say(this.p.trainers[o.trainer.id].after || '…', { name: o.name }); return }
+      if (this.s.party.some((m) => m.hp > 0)) return this.challenge(e, 0)
+    }
+    if (o.script.length) { await this.run(o.script, e); if (o.movement === 'still' && !this.world.player.mv) e.dir = o.dir }
+  }
+
+  private async pickUp(o: MapObject & { kind: 'item' }) {
+    const it = this.p.items[o.item]
+    if (!it) return
+    this.s.done[this.world.key(o)] = true
+    await this.gain(o.item, o.qty, 'found')
+  }
+  private async gain(id: string, n: number, verb = 'received') {
+    const it = this.p.items[id]
+    if (!it) return
+    addItem(this.s, id, n)
+    this.sound.play('item')
+    await this.ui.say(`{player} ${verb} ${n > 1 ? `${n} × ` : ''}${it.name}!`)
+  }
+
+  /* --------------------------------------------------------- travelling */
+
+  async fadeTo(v: number, frames = 14, color = '0,0,0') {
+    this.fadeColor = color
+    const from = this.fade
+    for (let i = 1; i <= frames; i++) { this.fade = from + ((v - from) * i) / frames; await this.frame() }
+  }
+  private async useDoor(o: MapObject & { kind: 'door' }) {
+    if (!o.to || !this.p.maps[o.to.map]) return
+    this.sound.play('door')
+    await this.warp(o.to)
+  }
+  async warp(to: { map: string; x: number; y: number; dir: Dir }) {
+    if (!this.p.maps[to.map]) return
+    await this.fadeTo(1)
+    const me = this.world.player
+    Object.assign(me, { x: to.x, y: to.y, dir: to.dir, mv: null, hidden: false })
+    this.world.enter(to.map, true)
+    this.arrive()
+    this.sync()
+    // Coming out of a doorway, take a step so you aren't standing in it.
+    const door = this.world.objectAt(me.x, me.y, 'door')
+    const steps = door?.kind === 'door' && !door.exit && this.world.tryStep(me, to.dir).kind === 'ok'
+    const fade = this.fadeTo(0)
+    if (steps) { this.world.begin(me, to.dir, WALK); await this.settle(me) }
+    await fade
+  }
+
+  /* ------------------------------------------------------------ battles */
+
+  private async intro() {
+    this.sound.play('encounter')
+    for (let i = 0; i < 3; i++) { await this.fadeTo(0.8, 4, '255,255,255'); await this.fadeTo(0, 4, '255,255,255') }
+    let k = 0
+    const bars = this.overlay(() => {
+      this.c.fillStyle = '#101018'
+      for (let y = 0; y < this.H; y += 8) this.c.fillRect((y / 8) % 2 ? 0 : this.W * (1 - k), y, this.W * k, 8)
+    })
+    for (let i = 1; i <= 22; i++) { k = i / 22; await this.frame() }
+    this.fade = 1; this.fadeColor = '16,16,24'
+    bars()
+  }
+
+  private async fight(foes: Mon[], trainer: Project['trainers'][string] | null, music: string): Promise<Result> {
+    this.sound.music(music)
+    await this.intro()
+    const scene = new BattleScene(this)
+    void this.fadeTo(0, 12, '16,16,24')
+    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random })
+    await this.fadeTo(1, 12)
+    if (result !== 'lose') for (const e of scene.evolutions()) await this.evolve(this.s.party[e.index], e.to, true)
+    this.sound.music(this.world.map.music)
+    if (result === 'lose') await this.blackout()
+    void this.fadeTo(0)
+    return result
+  }
+
+  async wild(species: string, level: number): Promise<Result> {
+    if (!this.s.party.some((m) => m.hp > 0)) return 'run'
+    return this.fight([createMon(this.p, species, level, this.gd.ppOf, { random: this.random })], null, 'chip:battle')
+  }
+
+  async trainerBattle(id: string): Promise<Result> {
+    const t = this.p.trainers[id]
+    if (!t?.party.length || !this.s.party.some((m) => m.hp > 0)) return 'run'
+    const foes = t.party.map((m) => createMon({ ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }, m.species, m.level, this.gd.ppOf, { moves: m.moves, item: m.item, perfect: t.skill === 'smart', random: this.random }))
+    const r = await this.fight(foes, t, t.music || 'chip:trainer')
+    if (r === 'win') this.s.beaten[id] = true
+    return r
+  }
+
+  private async challenge(e: Entity, steps: number) {
+    const o = e.obj as MapObject & { kind: 'character' }
+    const id = o.trainer!.id, t = this.p.trainers[id]
+    if (steps > 0 || e.dir !== OPPOSITE[this.world.player.dir]) {
+      e.emote = '!'
+      this.sound.play('alert')
+      await this.wait(34)
+      e.emote = ''
+      for (let i = 0; i < steps; i++) { this.world.begin(e, e.dir, WALK); await this.settle(e) }
+    }
+    this.world.player.dir = OPPOSITE[e.dir]
+    if (t.before) await this.ui.say(t.before, { name: o.name })
+    const r = await this.trainerBattle(id)
+    if (r === 'win' && o.script.length) await this.run(o.script, e)
+  }
+
+  private async blackout() {
+    const s = this.s
+    const lost = Math.floor((s.money * this.p.rules.blackoutLoss) / 100)
+    s.money -= lost
+    for (const m of s.party) healMon(this.p, m, this.gd.ppOf)
+    Object.assign(this.world.player, { x: s.rest.x, y: s.rest.y, dir: s.rest.dir, mv: null })
+    this.world.enter(s.rest.map, true)
+    this.sync()
+    const dark = this.overlay(() => { this.c.fillStyle = '#000'; this.c.fillRect(0, 0, this.W, this.H) })
+    this.fade = 0
+    await this.ui.say(`{player} has no Pokémon left to battle…${lost ? ` You lost $${lost} in the panic.` : ''}`)
+    this.fade = 1; this.fadeColor = '0,0,0'
+    dark()
+    this.arrive()
+    // Stop whatever event was running; the player is somewhere else now.
+    this.ended = true
+  }
+  private ended = false
+
+  async evolve(m: Mon, to: string, canStop: boolean) {
+    const from = this.p.species[m.species], next = this.p.species[to], name = monName(this.p, m)
+    await this.images.all([from.sprites.front, next.sprites.front])
+    let k = 0, done = false
+    const close = this.overlay(() => {
+      this.ui.screen('#404878')
+      const s = !done && Math.sin(k * k * 90) > 1 - k * 1.6 ? next : done ? next : from
+      const img = this.images.get(s.sprites.front)
+      if (img) {
+        const f = frameOf(img)
+        this.c.save()
+        if (!done && k > 0.05) this.c.filter = 'brightness(0) invert(1)'
+        this.c.drawImage(img, 0, 0, f.w, f.h, this.W / 2 - f.w / 2, this.H / 2 - 24 - f.h / 2, f.w, f.h)
+        this.c.restore()
+      }
+    })
+    const fade = this.fade
+    this.fade = 0
+    try {
+      await this.ui.say(`What? ${name} is evolving!`, { auto: 40 })
+      for (let i = 0; i < 180; i++) {
+        k = i / 180
+        await this.frame()
+        if (canStop && this.input.hit('b')) { k = 0; this.input.swallow(); await this.ui.say(`${name} stopped evolving.`); return }
+      }
+      done = true
+      this.sound.play('caught')
+      evolveMon(this.p, m, to)
+      this.s.seen[to] = this.s.owned[to] = true
+      await this.ui.say(`Congratulations! ${name} evolved into ${next.name}!`)
+      for (const l of next.learnset)
+        if (l.level === m.level && !m.moves.some((x) => x.id === l.move) && m.moves.length < 4) {
+          m.moves.push({ id: l.move, pp: this.gd.ppOf(l.move) })
+          await this.ui.say(`${monName(this.p, m)} learned ${this.gd.move(l.move).name}!`)
+        }
+    } finally { close(); this.fade = fade }
+  }
+
+  /* ------------------------------------------------------------- events */
+
+  private who(id: string, self: Entity | null): Entity | null {
+    if (id === 'player') return this.world.player
+    if (id === 'self' || !id) return self
+    return this.world.entities.find((e) => e.id === id) ?? null
+  }
+
+  async run(blocks: Block[], self: Entity | null) {
+    this.ended = false
+    await this.exec(blocks, self)
+    this.ended = false
+  }
+  private async exec(blocks: Block[], self: Entity | null): Promise<void> {
+    const s = this.s
+    for (const b of blocks) {
+      if (this.ended) return
+      switch (b.t) {
+        case 'say': await this.ui.say(b.text, { name: b.name }); break
+        case 'ask': await this.exec((await this.ui.ask(b.text)) ? b.yes : b.no, self); break
+        case 'if': await this.exec(holds(s, b.cond) ? b.then : b.else, self); break
+        case 'switch': s.switches[b.id] = b.on; break
+        case 'var': s.vars[b.id] = b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; break
+        case 'giveItem': await this.gain(b.item, b.qty); break
+        case 'takeItem': addItem(s, b.item, -b.qty); break
+        case 'money': s.money = Math.max(0, s.money + b.amount); break
+        case 'givePokemon': {
+          if (!this.p.species[b.species]) break
+          const m = createMon(this.p, b.species, b.level, this.gd.ppOf, { random: this.random })
+          const where = obtain(s, m)
+          this.sound.play('caught')
+          await this.ui.say(`{player} received ${monName(this.p, m)}!${where === 'box' ? ' It was sent to storage.' : ''}`)
+          break
+        }
+        case 'trainerBattle': await this.trainerBattle(b.trainer); break
+        case 'wildBattle': if (this.p.species[b.species]) await this.wild(b.species, b.level); break
+        case 'heal':
+          for (const m of s.party) healMon(this.p, m, this.gd.ppOf)
+          s.rest = { map: s.map, x: this.world.player.x, y: this.world.player.y, dir: this.world.player.dir }
+          this.sound.play('heal')
+          await this.wait(56)
+          break
+        case 'shop': await this.ui.shop(b.items); break
+        case 'storage': await this.ui.storage(); break
+        case 'warp': await this.warp(b); break
+        case 'move': {
+          const e = this.who(b.who, self)
+          if (!e) break
+          for (const d of b.steps) {
+            e.dir = d
+            const r = this.world.tryStep(e, d)
+            if (r.kind === 'ok') { this.world.begin(e, d, WALK); await this.settle(e) } else await this.wait(8)
+          }
+          this.sync()
+          break
+        }
+        case 'face': {
+          const e = this.who(b.who, self), me = this.world.player
+          if (!e) break
+          if (b.dir !== 'player') e.dir = b.dir
+          else { const dx = me.x - e.x, dy = me.y - e.y; e.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up' }
+          break
+        }
+        case 'wait': await this.wait(Math.round((b.ms / 1000) * 60)); break
+        case 'sound': this.sound.play(b.id); break
+        case 'music': this.sound.music(b.id); break
+        case 'end': this.ended = true; return
+      }
+    }
+  }
+
+  private async menu() {
+    this.sound.play('select')
+    let at = 0
+    for (;;) {
+      const items = [...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
+      at = await this.ui.choose(items, { initial: at, y: 4 })
+      const pick = items[at]
+      if (at < 0 || pick === 'Close') return
+      if (pick === 'Pokémon') await this.ui.party()
+      if (pick === 'Bag') await this.ui.bag()
+      if (pick === 'Save') {
+        this.sync()
+        try { await this.o.save!.write(structuredClone(this.s)); this.sound.play('save'); await this.ui.say('{player} saved the game.') }
+        catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") }
+      }
+      if (pick === 'Options') await this.options()
+      if (pick === 'Stop playing') { this.o.onQuit?.(); return }
+      if (pick === 'Title screen' && (await this.ui.ask('Return to the title screen? Anything not saved is lost.'))) {
+        await this.fadeTo(1)
+        this.quit = true
+        this.fade = 0
+        return
+      }
+    }
+  }
+  private async options() {
+    let at = 0
+    const o = this.s.options
+    const pct = (v: number) => (v ? `${Math.round(v * 100)}%` : 'Off')
+    for (;;) {
+      at = await this.ui.choose(['Text speed', 'Music', 'Sounds', 'Back'], { w: 140, y: 4, initial: at, right: [['Slow', 'Medium', 'Fast'][o.textSpeed - 1], pct(o.music), pct(o.sound), ''] })
+      if (at < 0 || at === 3) return
+      if (at === 0) o.textSpeed = ((o.textSpeed % 3) + 1) as 1 | 2 | 3
+      const next = (v: number) => (v >= 0.95 ? 0 : Math.round((v + 0.2) * 5) / 5)
+      if (at === 1) o.music = next(o.music)
+      if (at === 2) o.sound = next(o.sound)
+      this.sound.setVolume(o)
+    }
+  }
+
+  /* --------------------------------------------------- world simulation */
+
+  private moveEntities() {
+    const { world } = this
+    for (const e of [world.player, ...world.entities]) {
+      if (e.mv) { if (++e.mv.t >= e.mv.total) e.mv = null; continue }
+      const o = e.obj
+      if (this.busy || o?.kind !== 'character' || o.movement === 'still' || !world.present(e) || this.random() > 0.012) continue
+      const dir = (['down', 'up', 'left', 'right'] as Dir[])[Math.floor(this.random() * 4)]
+      e.dir = dir
+      if (o.movement === 'wander') {
+        const [dx, dy] = DELTA[dir]
+        const near = Math.abs(e.x + dx - e.home[0]) <= 2 && Math.abs(e.y + dy - e.home[1]) <= 2
+        const clear = !world.objectAt(e.x + dx, e.y + dy, 'door')
+        if (near && clear && world.tryStep(e, dir).kind === 'ok') world.begin(e, dir, WALK)
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------ drawing */
+
+  private render() {
+    const { c, W, H } = this
+    c.globalAlpha = 1
+    c.fillStyle = '#101018'
+    c.fillRect(0, 0, W, H)
+    if (this.inWorld && this.world) this.drawWorld()
+    if (this.fade > 0 && !this.overlays.length) this.cover()
+    for (const d of this.overlays) d()
+    if (this.fade > 0 && this.overlays.length) this.cover()
+    const out = this.canvas
+    const k = Math.max(1, out.width / W)
+    const o = out.getContext('2d')!
+    o.imageSmoothingEnabled = false
+    o.drawImage(this.buffer, 0, 0, W * k, H * k)
+  }
+  private cover() { this.c.fillStyle = `rgba(${this.fadeColor},${this.fade})`; this.c.fillRect(0, 0, this.W, this.H) }
+
+  private shift(e: Entity): [number, number] {
+    if (!e.mv) return [0, 0]
+    const k = 1 - e.mv.t / e.mv.total
+    return [Math.round(-e.mv.dx * TILE * k), Math.round(-e.mv.dy * TILE * k)]
+  }
+
+  private drawWorld() {
+    const { c, W, H, world } = this
+    const me = world.player, [ox, oy] = this.shift(me)
+    const camX = me.x * TILE + ox + 8 - W / 2, camY = me.y * TILE + oy + 8 - H / 2
+    const parts = [{ map: world.map, dx: 0, dy: 0 }, ...neighbours(this.p, world.map)]
+    this.drawBorder(world.map, camX, camY)
+    for (const layer of ['ground', 'detail'] as LayerName[]) for (const q of parts) this.drawLayer(q.map, layer, q.dx * TILE - camX, q.dy * TILE - camY)
+    const people = parts.flatMap((q) => world.entitiesOf(q.map.id).filter((e) => world.present(e, q.map) && !(e.obj?.kind === 'item' && e.obj.hidden)).map((e) => ({ e, q })))
+    if (!me.hidden) people.push({ e: me, q: parts[0] })
+    const footY = ({ e, q }: (typeof people)[0]) => (e.y + q.dy) * TILE + this.shift(e)[1]
+    people.sort((a, b) => footY(a) - footY(b))
+    for (const { e, q } of people) {
+      const [sx, sy] = this.shift(e)
+      const x = (e.x + q.dx) * TILE + sx - camX, y = (e.y + q.dy) * TILE + sy - camY
+      if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
+    }
+    for (const q of parts) this.drawLayer(q.map, 'over', q.dx * TILE - camX, q.dy * TILE - camY)
+    for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x, y - 32, 16, 18, '#e8e4f0'); drawText(c, e.emote, x + 7, y - 27, { color: '#e04848', shadow: null }) }
+    if (this.banner.t > 0) {
+      const t = this.banner.t, y = t > 118 ? -((t - 118) * 2) : t < 12 ? -((12 - t) * 2) : 0
+      const w = Math.max(80, this.banner.text.length * 6 + 26)
+      panel(c, 4, y + 3, w, 22, '#c89858')
+      drawText(c, this.banner.text, 4 + w / 2, y + 11, { align: 'center' })
+    }
+  }
+
+  private drawTile(map: GameMap, v: number, x: number, y: number, rows = TILE) {
+    if (!v) return
+    const t = this.p.tilesets[map.tilesets[cellSlot(v)]]
+    const img = t && this.images.get(t.image)
+    if (!img) return
+    const i = cellTile(v), sy = Math.floor(i / t.columns) * TILE
+    this.c.drawImage(img, (i % t.columns) * TILE, sy + TILE - rows, TILE, rows, x, y + TILE - rows, TILE, rows)
+  }
+  private drawLayer(m: GameMap, layer: LayerName, ox: number, oy: number) {
+    ox = Math.round(ox); oy = Math.round(oy)
+    const x0 = Math.max(0, Math.floor(-ox / TILE)), y0 = Math.max(0, Math.floor(-oy / TILE))
+    const x1 = Math.min(m.w, Math.ceil((this.W - ox) / TILE)), y1 = Math.min(m.h, Math.ceil((this.H - oy) / TILE))
+    const cells = m.layers[layer]
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) this.drawTile(m, cells[y * m.w + x], ox + x * TILE, oy + y * TILE)
+  }
+  private drawBorder(m: GameMap, camX: number, camY: number) {
+    if (!m.border) return
+    const ox = -(((Math.round(camX) % TILE) + TILE) % TILE), oy = -(((Math.round(camY) % TILE) + TILE) % TILE)
+    // Borders may be see-through art such as trees, so lay ground down first.
+    const under = m.layers.ground.find((v) => v && v !== m.border) ?? 0
+    for (let y = oy; y < this.H; y += TILE) for (let x = ox; x < this.W; x += TILE) { this.drawTile(m, under, x, y); this.drawTile(m, m.border, x, y) }
+  }
+
+  private drawEntity(e: Entity, map: GameMap, x: number, y: number) {
+    const { c } = this
+    const o = e.obj
+    if (o?.kind === 'item') {
+      const img = this.images.get(this.p.items[o.item]?.icon)
+      if (img) c.drawImage(img, x - 1, y - 3, 18, 18)
+      return
+    }
+    const s = this.p.characters[o?.kind === 'character' ? o.sprite : this.s.sprite]
+    const img = s && this.images.get(s.image)
+    let lift = 0
+    if (e.mv?.hop) {
+      lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
+      c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
+    }
+    if (!img) { c.fillStyle = '#e06058'; c.fillRect(x + 2, y - 6, 12, 20); return }
+    const half = e.mv && e.mv.t / e.mv.total < 0.6
+    const f = spriteFrame(s, e.dir, half ? ((e.foot + 1) as 1 | 2) : 0)
+    const px = x + TILE / 2 - s.frameW / 2, py = y + TILE - s.frameH - lift
+    if (f.flip) { c.save(); c.translate(px + s.frameW, py); c.scale(-1, 1); c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, 0, 0, s.frameW, s.frameH); c.restore() }
+    else c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, px, py, s.frameW, s.frameH)
+    // Tall grass hides your feet.
+    if (!e.mv?.hop && kindAt(this.p, map, e.x, e.y) === 'grass') {
+      const i = e.y * map.w + e.x
+      for (const l of LAYERS.slice(0, 2)) if (this.p.tilesets[map.tilesets[cellSlot(map.layers[l][i])]]?.kinds[cellTile(map.layers[l][i])] === 'grass') this.drawTile(map, map.layers[l][i], x, y, 7)
+    }
+  }
+}
