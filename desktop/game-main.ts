@@ -30,7 +30,7 @@ if (!app.requestSingleInstanceLock()) app.quit()
 else void app.whenReady().then(() => {
   serve(join(__dirname, 'web'))
   quiet()
-  const win = new BrowserWindow({ width: 960, height: 640, minWidth: 240, minHeight: 160, useContentSize: true, title: info.productName, backgroundColor: '#101018', webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false } })
+  const win = new BrowserWindow({ width: 960, height: 640, minWidth: 240, minHeight: 160, useContentSize: true, title: info.productName, backgroundColor: '#101018', webPreferences: { preload: join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false, autoplayPolicy: 'no-user-gesture-required' } })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
   ipcMain.on('fullscreen', () => win.setFullScreen(!win.isFullScreen()))

@@ -85,6 +85,12 @@ const toneReg = (key: number) => { const k = key < 36 * 256 ? 0 : Math.min(130 *
 /** From gNoiseTable: keys 21 to 80 step down through the shift and divider. */
 const noiseReg = (key: number) => { const k = key <= 20 ? 0 : Math.min(59, key - 21); return k > 55 ? 59 - k : ((13 - (k >> 2)) << 4) | (7 - (k & 3)) }
 const WAVE_VOL = [0, 0, 0.25, 0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 0.5, 0.75, 0.75, 0.75, 0.75, 1, 1]
+/** How fast a song starts out, in beats a minute: 24 ticks to a beat, 150 of the clock's steps to a tick. */
+export function tempoOf(s: Song): number {
+  let best = 150, first = Infinity
+  for (const { e } of s.tracks) for (let at = 0, t = 0; at < e.length; at += 2 + SIZES[e[at + 1]]) { t += e[at]; if (t >= first) break; if (e[at + 1] === OP.tempo) { best = e[at + 2]; first = t; break } }
+  return Math.round(((best * FPS * 60) / 150 / 24) * 10) / 10
+}
 /** One built-in sound maker at its loudest, next to a full-scale recording. */
 export const CHIP = 0.25
 

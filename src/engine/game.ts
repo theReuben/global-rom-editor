@@ -14,6 +14,7 @@ import { Sound } from './audio'
 import { Events } from './events'
 import { wear } from './art'
 import { drawText, wrapText } from './font'
+import { drawShot, openingFiles, openingLength, shotAt } from './opening'
 import { Images, spriteFrame } from './images'
 import { Input, type Button } from './input'
 import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
@@ -35,6 +36,8 @@ export interface PlayOptions {
   from?: { map: string; x: number; y: number }
   /** Hands the tester a Pokémon when starting mid-game. */
   testParty?: boolean
+  /** Sound may start before a key is pressed. */
+  loud?: boolean
   onQuit?: () => void
   onError?: (e: unknown) => void
   random?: () => number
@@ -179,10 +182,35 @@ export class Game {
       await this.field()
       return
     }
+    if (p.opening?.shots.length) await this.opening()
     for (;;) {
       const fresh = await this.title()
       await this.field(fresh)
     }
+  }
+
+  /** Plays once when the game starts. Any button goes straight to the title. */
+  private async opening() {
+    const { p } = this, o = p.opening!, all = openingLength(o)
+    this.inWorld = false
+    await this.images.all(openingFiles(p, o))
+    if (this.o.loud) this.sound.unlock()
+    // The game's own clock, set right by the music's when that can be heard.
+    let t = 0, on = -1
+    this.sound.music(o.music)
+    const since = this.sound.clock, close = this.overlay(() => { const s = shotAt(o, t); if (s) drawShot(this.c, this.W, this.H, p, this.images, s.shot, s.at); else { this.c.fillStyle = '#000'; this.c.fillRect(0, 0, this.W, this.H) } })
+    try {
+      while (t < all) {
+        await this.frame()
+        t += 1 / 60
+        const now = this.sound.clock
+        if (since !== null && now !== null && this.speed === 1 && Math.abs(now - since - t) > 0.08) t = now - since
+        const s = shotAt(o, t)
+        if (s && s.index !== on) { on = s.index; if (s.shot.sound) this.sound.play(s.shot.sound) }
+        if (['a', 'b', 'start'].some((k) => this.input.hit(k as 'a'))) break
+      }
+      this.input.swallow()
+    } finally { close() }
   }
 
   private async title() {

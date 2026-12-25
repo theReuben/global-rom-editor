@@ -21,7 +21,7 @@ function Player({ from }: { from?: { map: string; x: number; y: number } }) {
     const key = `test:${project.id}`
     const undoFit = fitCanvas(canvas.current!, box.current!, VIEWS[project.view])
     const game = new Game(project, assets, canvas.current!, {
-      from, testParty: !!from, testing: help.current,
+      from, testParty: !!from, testing: help.current, loud: true,
       save: { read: async () => JSON.parse(sessionStorage.getItem(key) ?? 'null') as unknown, write: async (s) => sessionStorage.setItem(key, JSON.stringify(s)) },
       onQuit: stopPlaying,
       onError: (e) => { stopPlaying(); toast(`The game stopped: ${e instanceof Error ? e.message : e}`, { tone: 'error' }) },

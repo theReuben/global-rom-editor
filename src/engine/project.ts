@@ -554,10 +554,49 @@ export interface Project {
   matchups?: Record<string, Record<string, number>>
   look?: Look
   art?: Record<string, Art>
+  opening?: Opening
   credits: Credit[]
   packs?: Record<string, PackUse>
 }
 
+/** Where a picture is: its middle in hundredths of the screen, then size and how solid it is, in percent. */
+export interface OpeningPose { x: number; y: number; size: number; show: number }
+export interface OpeningLayer {
+  id: string
+  /** Artwork, or a Pokémon. */
+  image?: string
+  species?: string
+  back?: boolean
+  from: OpeningPose
+  to: OpeningPose
+  /** Seconds before it starts moving, and how long that takes; without, until the shot ends. */
+  wait?: number
+  takes?: number
+  smooth?: boolean
+  flip?: boolean
+  /** Side by side across the screen, for clouds or grass going by. */
+  repeat?: boolean
+  /** 100% covers the screen. */
+  fill?: boolean
+}
+export interface OpeningShot {
+  id: string
+  seconds: number
+  color: string
+  layers: OpeningLayer[]
+  text?: string
+  textAt?: 'top' | 'middle' | 'bottom'
+  big?: boolean
+  start: 'cut' | 'black' | 'white'
+  end: 'cut' | 'black' | 'white'
+  sound?: string
+}
+export interface Opening {
+  music: string
+  /** Beats a minute, to line shots up with. */
+  bpm?: number
+  shots: OpeningShot[]
+}
 /** Artwork for the game's own screens. */
 export interface Art {
   id: string
@@ -772,6 +811,7 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       if (bad) out.push({ severity: 'error', text: `The event on ${at.name} uses ${bad} that isn't in the game.`.replace('on the shared', 'in the shared'), map: at.map, object: at.object })
     }
   for (const [what, id] of [['frame', p.look?.box], ['font', p.look?.font]]) if (id && !p.art?.[id]) out.push({ severity: 'warning', text: `The ${what} for text boxes no longer exists. Choose another in Settings.` })
+  for (const [i, s] of (p.opening?.shots ?? []).entries()) if (s.layers.some((l) => (l.species ? !p.species[l.species] : !l.image || (!p.art?.[l.image] && !l.image.includes('/'))))) out.push({ severity: 'warning', text: `Shot ${i + 1} of the opening is missing a picture.` })
   if (p.start.intro && !p.events?.[p.start.intro]) out.push({ severity: 'warning', text: 'The opening event no longer exists. Choose another in Settings.' })
   for (const t of Object.values(p.trainers))
     for (const mon of t.party)

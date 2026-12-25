@@ -1,6 +1,7 @@
 /** Everything the story keeps track of: shared events, badges, switches, numbers and words. */
 import { useMemo, useState } from 'react'
 import { freshId } from '../engine/project'
+import { OpeningPage, OpeningSection } from './Opening'
 import { usesOf, type Notes, type Use } from './uses'
 import { ImageSlot } from './database/Database'
 import { ScriptEditor } from './maps/Blocks'
@@ -25,6 +26,7 @@ export function StoryTab() {
     toast(n ? `${name} deleted. It was used in ${n} ${n === 1 ? 'place' : 'places'}.` : `${name} deleted.`, { undo: true })
   }
   const people = useMemo(() => [], [])
+  if (focus === 'opening:' && p.opening) return <OpeningPage />
   if (cur) return <main className="page story">
     <button type="button" className="back" onClick={() => setFocus('story', '')}><Icon name="left" size={15} />Story</button>
     <header className="entryhead"><h1>{cur.name}</h1><span className="spring" /><Button small icon="search" onClick={() => setUses({ name: cur.name, list: usesOf(p, 'events', cur.id) })}>Where it's used</Button><Button small look="danger" icon="trash" onClick={() => { remove('events', cur.id, cur.name); setFocus('story', '') }}>Delete</Button></header>
@@ -34,6 +36,7 @@ export function StoryTab() {
   </main>
   return <main className="page story">
     <h1>Story</h1>
+    <OpeningSection />
     <section><h2>Shared events</h2><p className="hint">Write something once, then use it from any person, sign or trigger. One of them can open the game.</p>
       {events.length ? <ul className="notes">{events.map((e) => <li key={e.id}><button type="button" className="link" onClick={() => setFocus('story', e.id)}>{e.name}</button><small>{e.script.length} {e.script.length === 1 ? 'step' : 'steps'}{p.start.intro === e.id ? ' · opens the game' : ''}</small></li>)}</ul> : null}
       <Button small icon="plus" onClick={add}>New shared event</Button></section>

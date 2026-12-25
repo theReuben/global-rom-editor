@@ -75,6 +75,8 @@ const SOUNDS: Record<string, Beep[]> = {
   heal: ['E5', 'E5', 'E5', 'G5', 'C6'].map((n, i): Beep => ['triangle', hz(n), hz(n), i === 4 ? 0.5 : 0.14, 0.5, i * 0.18]),
   caught: ['C5', 'C5', 'E5', 'G5', 'E5', 'G5', 'C6'].map((n, i): Beep => ['square', hz(n), hz(n), i === 6 ? 0.5 : 0.1, 0.25, i * 0.11]),
 }
+/** Beats a minute of a built-in tune, or 0. */
+export const builtinTempo = (id: string) => TUNES[id.replace(/^chip:/, '')]?.bpm ?? 0
 export const BUILTIN_SOUNDS = Object.keys(SOUNDS)
 
 function hz(n: string): number {
@@ -112,6 +114,8 @@ export class Sound {
     }
     if (this.ctx.state === 'suspended') void this.ctx.resume()
   }
+  /** Seconds of sound so far, or null while there is none. */
+  get clock(): number | null { return this.ctx?.state === 'running' ? this.ctx.currentTime : null }
   setVolume(v = this.volume) {
     this.volume = v
     if (this.ctx) { this.musicOut.gain.value = v.music * 0.5; this.soundOut.gain.value = v.sound * 0.6 }
