@@ -196,14 +196,15 @@ export class Events {
         s.roaming = (s.roaming ?? []).filter((r) => r.mon.species !== b.species)
         if (b.on && p.species[b.species]) { s.roaming.push({ mon: g.make(b.species, b.level), map: '' }); g.wander(true) }
         return
-      case 'series': return this.exec((await g.series(b)) ? b.then : b.else, self)
+      // A maze takes over from here; what comes of it is up to its own lists.
+      case 'series': if (b.shape === 'maze') { if (await g.series(b)) this.ended = true; else await this.exec(b.else, self); return } return this.exec((await g.series(b)) ? b.then : b.else, self)
       case 'fame': return g.honour()
       case 'heal':
         for (const m of s.party) healMon(p, m, g.gd.ppOf)
         if (!b.stay) s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }
         sound.play('heal')
         return g.wait(56)
-      case 'shop': return ui.shop(b.items)
+      case 'shop': return ui.shop(b.items, b.points)
       case 'storage': return ui.storage()
       case 'nursery': return g.nursery()
       case 'every': {

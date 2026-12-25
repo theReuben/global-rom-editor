@@ -82,6 +82,8 @@ export interface BattleSetup {
   friend?: { seat: 0 | 1 }
   /** Key items in the bag that let someone Terastallize or Dynamax. */
   powers?: string[]
+  /** Wild Pokémon can't be caught. */
+  sealed?: boolean
   /** Winning teaches nothing. */
   noExp?: boolean
   seed?: [number, number, number, number]

@@ -4,7 +4,7 @@ import { CONTESTS, mapNested, DIRS, EMOTES, freshId, MAP_MUSIC, WEATHERS, type B
 import { edit, go, studio, useProject } from '../store'
 import { MapPoint } from './MapPoint'
 import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, toast } from '../ui'
-import { characterChoices, itemChoices, moveChoices, musicChoices, soundChoices, speciesChoices, trainerChoices } from '../lists'
+import { characterChoices, itemChoices, mapChoices, moveChoices, musicChoices, soundChoices, speciesChoices, trainerChoices } from '../lists'
 
 export const DIR_NAMES: { id: Dir; name: string }[] = [{ id: 'down', name: 'Down' }, { id: 'up', name: 'Up' }, { id: 'left', name: 'Left' }, { id: 'right', name: 'Right' }]
 const first = (o: Record<string, unknown>) => Object.keys(o)[0] ?? ''
@@ -173,12 +173,27 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
       {b.balls > 0 && <><div className="row">{num('Balls', 'balls', 1, 99)}<span>balls and</span>{num('Steps', 'steps', 10, 9999)}<span>steps. Wild Pokémon are met with balls, bait and rocks instead of a battle.</span></div><h5>When it's over</h5><List path={nest('then')} label="When it's over" /></>}</>; break
     case 'roam': body = <><div className="row">{pick('Pokémon', 'species', () => speciesChoices(p))}<Select label="What to do" value={b.on ? 'on' : 'off'} options={[{ id: 'on', name: 'starts roaming' }, { id: 'off', name: 'stops roaming' }]} onChange={(v) => set((d) => { d.on = v === 'on' })} />{b.on && <><span>at level</span>{num('Level', 'level', 1, 100)}</>}</div>{b.on && <p className="hint">It moves between outdoor maps with wild Pokémon, flees after one turn, and stays hurt between meetings.</p>}</>; break
     case 'fame': body = <p className="hint">Shows the party one by one and remembers it. Players can look back from their trainer card.</p>; break
-    case 'series': body = <><div className="row">{num('Battles', 'battles', 1, 100)}<span>battles with</span>{num('Pokémon', 'team', 1, 6)}<span>Pokémon each</span></div>
+    case 'series': body = <><Select label="How it goes" value={b.shape ?? ''} options={[{ id: '', name: 'One battle after another' }, { id: 'bracket', name: 'A knockout tournament' }, { id: 'doors', name: 'Rooms with three doors each' }, { id: 'maze', name: 'Floors of a dark maze' }]} onChange={(v) => set((d) => {
+        delete d.shape; delete d.bring; delete d.pieces
+        if (v) d.shape = v
+        if (v === 'bracket') { d.battles = 3; d.team = 2; d.bring = 3 }
+        if (v === 'doors') d.battles = 14
+        if (v === 'maze') { d.battles = 5; d.pieces = [] }
+        if (v) { delete d.borrow; delete d.rule }
+      })} />
+      <p className="hint">{b.shape === 'bracket' ? 'Players can look at each opponent first. The other matches play out by themselves.' : b.shape === 'doors' ? 'Behind each door is a trainer, a wild Pokémon, a rest, a trap or nothing. Nobody is healed on the way.' : b.shape === 'maze' ? 'Each floor is put together from your maps, with trainers and items to find. Players start with an empty bag. Steps after this one are skipped, so put what comes next in the lists below.' : 'The party is healed before each battle.'}</p>
+      {b.shape === 'maze' && <><h5>Maps to build floors from</h5><p className="hint">Use maps of the same size and tiles, open on the same sides.</p>{(b.pieces ?? []).map((m, i) => <div className="row" key={i}><Picker label={`Piece ${i + 1}`} value={m} choices={() => mapChoices(p)} onChange={(v) => set((d) => { d.pieces![i] = v })} /><IconButton icon="trash" label={`Remove piece ${i + 1}`} onClick={() => set((d) => { d.pieces!.splice(i, 1) })} /></div>)}
+        <Picker label="Add a map" value="" empty="Add a map…" choices={() => mapChoices(p)} onChange={(v) => set((d) => { (d.pieces ??= []).push(v) })} /></>}
+      {b.shape === 'bracket' && <div className="row"><span>Players enter</span><NumberInput label="Pokémon to enter" value={b.bring ?? b.team} min={b.team} max={6} onChange={(v) => set((d) => { d.bring = v })} /><span>Pokémon and pick from them each time</span></div>}
+      <div className="row">{num(b.shape === 'maze' ? 'Floors' : b.shape === 'doors' ? 'Rooms' : b.shape === 'bracket' ? 'Rounds' : 'Battles', 'battles', b.shape === 'bracket' ? 2 : 1, b.shape === 'bracket' ? 4 : 100)}<span>{b.shape === 'maze' ? 'floors' : b.shape === 'doors' ? 'rooms' : b.shape === 'bracket' ? 'rounds' : 'battles'} with</span>{num('Pokémon', 'team', 1, 6)}<span>Pokémon each</span></div>
       <Check label="Everyone at the same level" checked={b.level > 0} onChange={(v) => set((d) => { d.level = v ? 50 : 0 })} />{b.level > 0 && <div className="row"><span>Level</span>{num('Level', 'level', 1, 100)}</div>}
       <h5>Opponents, in any order</h5>{b.trainers.map((t, i) => <div className="row" key={i}><Picker label={`Opponent ${i + 1}`} value={t} choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.trainers[i] = v })} /><IconButton icon="trash" label={`Remove opponent ${i + 1}`} onClick={() => set((d) => { d.trainers.splice(i, 1) })} /></div>)}
-      <Button small icon="plus" onClick={() => set((d) => { d.trainers.push(first(p.trainers)) })}>Add an opponent</Button><p className="hint">The party is healed before each battle, earns no experience, and gets back what it had afterwards.</p>
-      <Check label="Everyone borrows Pokémon" hint="Chosen from the opponents' teams, and swapped after each win" checked={!!b.borrow} onChange={(v) => set((d) => { if (v) d.borrow = true; else delete d.borrow })} />
-      <Select label="Special rule" value={b.rule ?? ''} options={[{ id: '', name: 'Ordinary battles' }, { id: 'judged', name: 'Judged after three turns' }, { id: 'instinct', name: 'Pokémon choose their own moves' }]} onChange={(v) => set((d) => { if (v) d.rule = v; else delete d.rule })} />
+      <Button small icon="plus" onClick={() => set((d) => { d.trainers.push(first(p.trainers)) })}>Add an opponent</Button><p className="hint">The party earns no experience, and gets back what it had afterwards.</p>
+      <Check label="Opponents get harder as wins add up" hint="List them from weakest to strongest, and count wins below" checked={!!b.climb} onChange={(v) => set((d) => { if (v) d.climb = true; else delete d.climb })} />
+      {(b.bosses ?? []).map((x, i) => <div className="row" key={`b${i}`}><Picker label={`Special opponent ${i + 1}`} value={x.trainer} choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.bosses![i].trainer = v })} /><span>waits at win number</span><NumberInput label="Win number" value={x.at} min={1} max={9999} onChange={(v) => set((d) => { d.bosses![i].at = v })} /><IconButton icon="trash" label={`Remove special opponent ${i + 1}`} onClick={() => set((d) => { d.bosses!.splice(i, 1); if (!d.bosses!.length) delete d.bosses })} /></div>)}
+      <Button small icon="plus" onClick={() => set((d) => { (d.bosses ??= []).push({ trainer: first(p.trainers), at: 21 }) })}>Add a special opponent</Button>
+      {!b.shape && <><Check label="Everyone borrows Pokémon" hint="Chosen from the opponents' teams, and swapped after each win" checked={!!b.borrow} onChange={(v) => set((d) => { if (v) d.borrow = true; else delete d.borrow })} />
+      <Select label="Special rule" value={b.rule ?? ''} options={[{ id: '', name: 'Ordinary battles' }, { id: 'judged', name: 'Judged after three turns' }, { id: 'instinct', name: 'Pokémon choose their own moves' }]} onChange={(v) => set((d) => { if (v) d.rule = v; else delete d.rule })} /></>}
       <div className="row"><span>Count wins in</span><SwitchPicker variables value={b.wins ?? ''} onChange={(v) => set((d) => { d.wins = v })} /></div>
       <h5>If every battle is won</h5><List path={nest('then')} label="If every battle is won" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
     case 'random': body = <><div className="row">{num('Chance', 'percent', 1, 99)}<span>times in 100</span></div><h5>Then</h5><List path={nest('then')} label="Then" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
@@ -213,7 +228,10 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
       <Picker label="Second opponent" value={b.second ?? ''} none="No second opponent" choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.second = v || undefined })} />
       <Picker label="Partner" value={b.partner ?? ''} none="No partner at your side" choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.partner = v || undefined })} />
       {(b.second || b.partner) && <p className="hint">A double battle. A partner picks their own moves.</p>}{loseBox(!!b.canLose, set)}</>; break
-    case 'shop': body = <ItemSet value={b.items} onChange={(v) => set((d) => { d.items = v })} />; break
+    case 'shop': body = <><ItemSet value={b.items} onChange={(v) => set((d) => { d.items = v })} />
+      <Check label="Takes points instead of money" checked={!!b.points} onChange={(v) => set((d) => { if (v) d.points = { id: '', cost: {} }; else delete d.points })} />
+      {b.points && <><div className="row"><span>Points are kept in</span><SwitchPicker variables value={b.points.id} onChange={(v) => set((d) => { d.points!.id = v })} /></div>
+        {b.items.filter((i) => p.items[i]).map((i) => <div className="row" key={i}><NumberInput label={`Points for ${p.items[i].name}`} value={b.points!.cost[i] ?? p.items[i].price} min={1} max={9999} onChange={(v) => set((d) => { d.points!.cost[i] = v })} /><span>points for {p.items[i].name}</span></div>)}</>}</>; break
     case 'heal': body = <Check label="The player wakes up here after losing" checked={!b.stay} onChange={(v) => set((d) => { d.stay = v ? undefined : true })} />; break
     case 'rest': case 'warp': body = <><div className="row"><span>{p.maps[b.map]?.name ?? 'Nowhere'}, {b.x}, {b.y}</span><Button small onClick={() => setSpot(true)}>Choose the spot…</Button>{facing}</div>
       {spot && <MapPoint plain title={b.t === 'rest' ? 'Where does the player wake up?' : 'Where does the player go?'} value={b} onClose={() => setSpot(false)} onPick={(to) => { set((d) => { Object.assign(d, to) }); setSpot(false) }} />}</>; break

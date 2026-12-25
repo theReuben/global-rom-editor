@@ -1,5 +1,6 @@
 /** Everything a save file remembers. */
 import { emptyMap, type Block, type Condition, type Dir, type Project } from './project'
+import type { MazeState } from './series'
 import type { Nursery } from './nursery'
 import type { Mon } from './battle/mon'
 import { timeOfDay } from './evolution'
@@ -35,6 +36,8 @@ export interface GameState {
   timers?: Record<string, number>
   nursery?: Nursery
   /** Visiting a safari: what's left, and what happens when it's over. */
+  /** Climbing through a maze. */
+  maze?: MazeState
   safari?: { balls: number; steps: number; then: Block[] }
   roaming?: { mon: Mon; map: string }[]
   /** Every party that made it. */

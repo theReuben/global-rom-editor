@@ -33,7 +33,7 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
     }
   }
   const inBlock = (b: Block) =>
-    (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'moves' && b.cost === id) || (b.t === 'shop' && b.items.includes(id)))) || (kind === 'trainers' && b.t === 'series' && b.trainers.includes(id)) ||
+    (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'moves' && b.cost === id) || (b.t === 'shop' && b.items.includes(id)))) || (kind === 'trainers' && b.t === 'series' && (b.trainers.includes(id) || !!b.bosses?.some((x) => x.trainer === id))) ||
     (kind === 'trainers' && 'trainer' in b && (b.trainer === id || (b.t === 'trainerBattle' && (b.second === id || b.partner === id)))) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
   for (const s of allScripts(p)) if ([...walkBlocks(s.script)].some(inBlock)) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })

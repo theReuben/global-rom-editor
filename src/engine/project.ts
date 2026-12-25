@@ -330,13 +330,15 @@ export type Block =
   /** A Pokémon that wanders the map, keeping its wounds, until it's caught or beaten. */
   | { t: 'roam'; species: string; level: number; on: boolean }
   /** One battle after another with borrowed strength: the real party is untouched. Level 0 keeps everyone's own. */
-  | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[]; /** Everyone borrows Pokémon instead of bringing their own. */ borrow?: boolean; /** Judged after three turns, or fought by the Pokémon's own choices. */ rule?: 'judged' | 'instinct'; /** A number that keeps count of the battles won. */ wins?: string }
+  | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[]; /** Everyone borrows Pokémon instead of bringing their own. */ borrow?: boolean; /** Judged after three turns, or fought by the Pokémon's own choices. */ rule?: 'judged' | 'instinct'; /** A number that keeps count of the battles won. */ wins?: string;
+      /** A knockout tournament of 2 to 4 rounds, rooms with three doors each, or floors of a dark maze; left out, simply in a row. */ shape?: 'bracket' | 'doors' | 'maze'; /** In a tournament: how many to enter with, to pick `team` from before each battle. */ bring?: number;
+      /** Maps of one size that floors are put together from. */ pieces?: string[]; /** Opponents are listed from weakest to strongest, and get harder as wins add up. */ climb?: boolean; /** Someone who waits at this number of wins. */ bosses?: { trainer: string; at: number }[] }
   /** Honours the party, and remembers it. */
   | { t: 'fame' }
   | { t: 'heal'; /** Leaves where the player wakes up after losing as it was. */ stay?: boolean }
   /** Where the player wakes up after losing, and goes on after the end of the story. */
   | { t: 'rest'; map: string; x: number; y: number; dir: Dir }
-  | { t: 'shop'; items: string[] }
+  | { t: 'shop'; items: string[]; /** Paid for with points kept in a number, at these prices. */ points?: { id: string; cost: Record<string, number> } }
   | { t: 'storage' }
   /** Looks after Pokémon, and hands over eggs. */
   | { t: 'nursery' }
@@ -636,6 +638,8 @@ export interface Trainer {
   skill: 'easy' | 'normal' | 'smart'
   /** Sends out two at a time, if you can too. */
   double?: boolean
+  /** The character they walk around as, in places that are made up as you go. */
+  walk?: string
   /** Can be challenged again after losing. */
   rematch?: boolean
   /** Medicine they use when a Pokémon is in trouble, once each. */
@@ -1054,7 +1058,7 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
       case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'
       case 'roam': return !p.species[b.species] && 'a Pokémon'
-      case 'series': return (!b.trainers.length || b.trainers.some((x) => !p.trainers[x]?.party.length)) && 'a trainer'
+      case 'series': return (!b.trainers.length || b.trainers.some((x) => !p.trainers[x]?.party.length) || !!b.bosses?.some((x) => !p.trainers[x.trainer]?.party.length)) ? 'a trainer' : b.shape === 'maze' && !b.pieces?.some((x) => p.maps[x]) && 'a map to build floors from'
       case 'trainerBattle': return [b.trainer, b.second, b.partner].some((x, i) => (x || !i) && !p.trainers[x!]?.party.length) && 'a trainer'
       case 'shared': return !p.events?.[b.id] && 'a shared event'
       case 'moves': return !!b.cost && !p.items[b.cost] && 'an item'

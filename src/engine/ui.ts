@@ -224,13 +224,13 @@ export class UI {
     } finally { close() }
   }
 
-  async amount(max: number, price: number): Promise<number> {
+  async amount(max: number, price: number, show = (n: number) => `$${n}`): Promise<number> {
     const g = this.g
     let n = 1
     const close = g.overlay(() => {
       panel(this.c, this.W - 104, this.H - 82, 98, 34)
       drawText(this.c, `×${n}`, this.W - 92, this.H - 70)
-      drawText(this.c, `$${n * price}`, this.W - 16, this.H - 70, { align: 'right' })
+      drawText(this.c, show(n * price), this.W - 16, this.H - 70, { align: 'right' })
     })
     try {
       for (;;) {
@@ -584,31 +584,32 @@ export class UI {
 
   /* --------------------------------------------------- shop and storage */
 
-  async shop(ids: string[]) {
-    const g = this.g
-    const wallet = g.overlay(() => { const t = `$${g.s.money}`; panel(this.c, 4, 4, Math.max(64, textWidth(t) + 20), 24); drawText(this.c, t, 14, 13) })
+  async shop(ids: string[], points?: { id: string; cost: Record<string, number> }) {
+    const g = this.g, { s } = g, price = (n: number) => (points ? `${n} pt${n === 1 ? '' : 's'}` : `$${n}`), has = () => (points ? (s.vars[points.id] ?? 0) : s.money)
+    const wallet = g.overlay(() => { const t = price(has()); panel(this.c, 4, 4, Math.max(64, textWidth(t) + 20), 24); drawText(this.c, t, 14, 13) })
     try {
       for (;;) {
-        const act = await this.choose(['Buy', 'Sell', 'Leave'], { y: 4 })
-        if (act < 0 || act === 2) return
+        const act = await this.choose(points ? ['Swap points', 'Leave'] : ['Buy', 'Sell', 'Leave'], { y: 4 })
+        if (act < 0 || act === (points ? 1 : 2)) return
         const buying = act === 0
         for (;;) {
           const list = buying ? ids.map((i) => g.p.items[i]).filter(Boolean) : Object.keys(g.s.bag).map((i) => g.p.items[i]).filter((i) => i && i.pocket !== 'key' && i.price > 0)
           if (!list.length) { await this.say(buying ? 'Sorry, everything is sold out.' : "You don't have anything to sell."); break }
-          const cost = (it: Item) => (buying ? it.price : Math.floor(it.price / 2))
+          const cost = (it: Item) => (points ? points.cost[it.id] ?? it.price : buying ? it.price : Math.floor(it.price / 2))
           let desc = ''
           const info = g.overlay(() => { panel(this.c, 4, this.H - 44, this.W - 8, 40); wrapText(desc, this.W - 34).slice(0, 2).forEach((l, k) => drawText(this.c, l, 16, this.H - 34 + k * LINE)) })
-          const i = await this.choose(list.map((x) => x.name), { rows: 5, w: 146, y: 28, right: list.map((x) => `$${cost(x)}`), onMove: (k) => (desc = list[k].desc) })
+          const i = await this.choose(list.map((x) => x.name), { rows: 5, w: 146, y: 28, right: list.map((x) => price(cost(x))), onMove: (k) => (desc = list[k].desc) })
           info()
           if (i < 0) break
           const it = list[i]
-          const max = buying ? Math.min(99, Math.floor(g.s.money / Math.max(1, cost(it)))) : g.s.bag[it.id]
-          if (!max) { await this.say("You don't have enough money."); continue }
+          const max = buying ? Math.min(99, Math.floor(has() / Math.max(1, cost(it)))) : g.s.bag[it.id]
+          if (!max) { await this.say(`You don't have enough ${points ? 'points' : 'money'}.`); continue }
           await this.say(buying ? `${it.name}? How many would you like?` : `How many ${it.name} would you like to sell?`, { hold: true })
-          const n = await this.amount(max, cost(it))
+          const n = await this.amount(max, cost(it), price)
           this.drop()
           if (!n) continue
-          g.s.money += (buying ? -1 : 1) * n * cost(it)
+          if (points) s.vars[points.id] = has() - n * cost(it)
+          else s.money += (buying ? -1 : 1) * n * cost(it)
           addItem(g.s, it.id, buying ? n : -n)
           g.sound.play('buy')
           await this.say(buying ? 'Here you are! Thank you!' : `Sold for $${n * cost(it)}.`)

@@ -182,7 +182,7 @@ export class BattleScene {
         ask()
       } else if (i === 1 && s.setup.friend) { await this.say("You can't use items when battling a friend."); ask()
       } else if (i === 1) {
-        const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', 'ball', 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
+        const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', ...(s.setup.sealed ? [] : ['ball']), 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
         if (!id) continue
         const kind = g.p.items[id].effect.kind
         const at = kind === 'ball' || kind === 'boost' || kind === 'flee' ? s.activeIndex('you', slot) : await g.ui.party({ title: `Use ${g.p.items[id].name} on…` })

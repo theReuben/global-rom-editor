@@ -6,7 +6,7 @@
  * `frame()`; drawing is a stack of overlays above the world.
  */
 import { GameDex } from './battle/dex'
-import { createMon, evolveMon, healMon, monName, monStats, setLevel, type Mon } from './battle/mon'
+import { createMon, evolveMon, healMon, monName, monStats, type Mon } from './battle/mon'
 import { companions, type Around } from './evolution'
 import type { BattleSetup, Result } from './battle/session'
 import { BattleScene } from './battle/scene'
@@ -25,9 +25,9 @@ import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
-import { expForLevel } from './battle/formulas'
 import { playTogether } from './friends'
 import type { Door } from './link'
+import { enterMaze, leaveMaze, nextFloor, series, atLevel, type SeriesBlock } from './series'
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, World, type Entity } from './world'
 
@@ -85,7 +85,10 @@ export class Game {
 
   private saves: SaveFile = openSaves(null)
   private slot = 0
-  constructor(readonly p: Project, readonly assets: Assets, private canvas: HTMLCanvasElement, private o: PlayOptions) {
+  readonly p: Project
+  constructor(project: Project, readonly assets: Assets, private canvas: HTMLCanvasElement, private o: PlayOptions) {
+    // Mazes come and go as maps of their own.
+    const p = (this.p = { ...project, maps: { ...project.maps } })
     const v = VIEWS[p.view]
     this.W = v.w; this.H = v.h
     this.buffer.width = v.w; this.buffer.height = v.h
@@ -439,6 +442,8 @@ export class Game {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null, world.key(t)))
     }
+    const z = this.s.maze
+    if (z && me.x === z.exit.x && me.y === z.exit.y) return this.scene(() => nextFloor(this))
     if (this.s.safari && --this.s.safari.steps <= 0) return this.scene(() => this.leaveSafari())
     if (await this.giveWay()) return
     if ((this.pull = world.pull())) return
@@ -479,7 +484,7 @@ export class Game {
   private async scene(f: () => Promise<unknown>) {
     this.busy = true
     this.walked = false
-    try { await f() } finally { this.busy = false; this.arrived = true; if (!this.quit) this.sync() }
+    try { await f(); if (this.s.maze?.over) await leaveMaze(this, false) } finally { this.busy = false; this.arrived = true; if (!this.quit) this.sync() }
   }
 
   arrive() {
@@ -601,7 +606,7 @@ export class Game {
     }
     if (e.kind === 'escape') {
       const out = s.out
-      if (!out || s.safari || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
+      if (!out || s.safari || s.maze || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
       this.next = async () => { addItem(s, it.id, -1); await this.ui.say(`{player} used the ${it.name}!`, { auto: 30 }); await this.spin(); await this.warp(out) }
       return null
     }
@@ -625,7 +630,7 @@ export class Game {
     const { world, s, p } = this, map = world.map, name = FIELD_MOVES.find((f) => f.id === move)!.name
     if (!world.allowed(move)) { const b = p.badges?.find((x) => x.id === p.rules.fieldBadges?.[move]); return `You need the ${b?.name} to use ${name} out here.` }
     const used = () => this.ui.say(by ? `${monName(p, by)} used ${name}!` : `{player} used the ${tool}!`, { auto: 30 })
-    const outside = !map.indoor && map.backdrop !== 'cave' && !s.safari
+    const outside = !map.indoor && map.backdrop !== 'cave' && !s.safari && !s.maze
     if (move === 'fly') {
       if (!outside) return "You can't fly from here."
       this.next = async () => {
@@ -911,18 +916,20 @@ export class Game {
     bars()
   }
 
-  private async fight(foes: Mon[], trainer: Trainer | null, music: string, canLose = false, more: Partial<BattleSetup> = {}): Promise<Result> {
+  async fight(foes: Mon[], trainer: Trainer | null, music: string, canLose = false, more: Partial<BattleSetup> = {}): Promise<Result> {
     this.sound.music(music)
     await this.intro()
     const scene = new BattleScene(this)
     void this.fadeTo(0, 12, '16,16,24').catch(() => {})
+    if (this.s.maze) more = { noExp: true, sealed: true, ...more }
     const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather], powers: [this.p.rules.tera?.item, this.p.rules.dynamax?.item].filter((x): x is string => !!x && (this.s.bag[x] ?? 0) > 0), ...more })
     await this.fadeTo(1, 12)
     const party = [...this.s.party]
     if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)
     this.sound.music(this.world.map.music)
     this.s.last = result
-    if (result === 'lose') {
+    if (result === 'lose' && this.s.maze) this.s.maze.over = true
+    else if (result === 'lose') {
       if (canLose) for (const m of this.s.party) healMon(this.p, m, this.gd.ppOf)
       else await this.blackout()
     }
@@ -975,55 +982,7 @@ export class Game {
     }
   }
   /** Battle after battle; true when every one is won. */
-  async series(b: { battles: number; team: number; level: number; trainers: string[]; borrow?: boolean; rule?: 'judged' | 'instinct'; wins?: string }): Promise<boolean> {
-    const { s, ui, p } = this, mine = s.party, picks: number[] = [], pool = b.trainers.filter((t) => p.trainers[t]?.party.length)
-    const size = Math.min(6, b.team)
-    if (!pool.length) return false
-    // Loans come from the teams of whoever takes part.
-    let loans: Mon[] = []
-    if (b.borrow) {
-      const all = pool.flatMap((t) => p.trainers[t].party.filter((m) => p.species[m.species])), kinds = new Set<string>()
-      for (let n = 0; n < 200 && loans.length < 6; n++) { const t = all[Math.floor(this.random() * all.length)]; if (kinds.has(t.species) && n < 120) continue; kinds.add(t.species); loans.push(createMon(p, t.species, b.level || t.level, this.gd.ppOf, { moves: t.moves, item: t.item, random: this.random })) }
-      await ui.say('Choose who you would like to borrow.')
-    }
-    const from = b.borrow ? loans : mine, able = from.filter((m) => m.egg === undefined).length
-    if (able < size) { await ui.say(`You need ${size} Pokémon to take part.`); return false }
-    s.party = from
-    try { while (picks.length < size) {
-      const i = await ui.party({ title: `Choose ${size - picks.length} more`, ok: (m, k) => m.egg === undefined && !picks.includes(k) })
-      if (i >= 0) picks.push(i)
-      else if (picks.length) picks.pop()
-      else return false
-    } } finally { s.party = mine }
-    let won = 0, left: string[] = [], beaten: Mon[] = []
-    const at = (m: Mon) => { setLevel(p, m, b.level); m.exp = expForLevel(p.species[m.species].growth, b.level) }
-    const last = s.last
-    try {
-      s.party = picks.map((i) => { const m = structuredClone(from[i]); if (b.level) at(m); return m })
-      for (; won < b.battles; won++) {
-        for (const m of s.party) healMon(p, m, this.gd.ppOf)
-        if (won && b.borrow && beaten.length && (await ui.ask('Swap one of yours for one of theirs?'))) {
-          const own = await ui.party({ title: 'Give back which one?' }), team = s.party
-          if (own >= 0) {
-            s.party = beaten
-            let take = -1
-            try { take = await ui.party({ title: 'And take which one?' }) } finally { s.party = team }
-            if (take >= 0) { team[own] = beaten[take]; healMon(p, team[own], this.gd.ppOf) }
-          }
-        }
-        if (won && !(await ui.ask(`You've won ${won} of ${b.battles}. Ready for the next battle?`))) return false
-        // Nobody twice until everyone has had a turn.
-        if (!left.length) left = [...pool]
-        const t = p.trainers[left.splice(Math.floor(this.random() * left.length), 1)[0]], mons = this.team(t)
-        if (b.level) for (const m of mons) { at(m); healMon(p, m, this.gd.ppOf) }
-        if (t.before) await ui.say(t.before, { name: t.name })
-        if ((await this.fight(mons, { ...t, money: 0 }, t.music || musicFor(p, 'trainer'), true, { noExp: true, double: t.double, rule: b.rule })) !== 'win') return false
-        beaten = mons
-        if (b.wins) s.vars[b.wins] = (s.vars[b.wins] ?? 0) + 1
-      }
-      return true
-    } finally { s.party = mine; s.last = won >= b.battles ? 'win' : (s.last ?? last) }
-  }
+  series(b: SeriesBlock) { return b.shape === 'maze' ? enterMaze(this, b) : series(this, b) }
   async honour() {
     const { s, p } = this, party = s.party.filter((m) => m.egg === undefined)
     if (!party.length) return
@@ -1044,16 +1003,16 @@ export class Game {
   }
   cry(species: string, rate = 1) { const s = this.p.species[species]; if (s) this.sound.cry(s, rate) }
 
-  private team(t: Trainer): Mon[] {
+  team(t: Trainer): Mon[] {
     const p = { ...this.p, rules: { ...this.p.rules, shinyOdds: 0 } }
-    return t.party.map((m) => createMon(p, m.species, m.level, this.gd.ppOf, { ...m, perfect: t.skill === 'smart', random: this.random }))
+    return t.party.filter((m) => p.species[m.species]).map((m) => createMon(p, m.species, m.level, this.gd.ppOf, { ...m, perfect: t.skill === 'smart', random: this.random }))
   }
   async trainerBattle(id: string, o: { canLose?: boolean; second?: string; partner?: string } = {}): Promise<Result> {
-    const get = (x?: string) => { const t = x ? this.p.trainers[x] : undefined; return t?.party.length ? { trainer: t, mons: this.team(t) } : null }
+    const get = (x?: string) => { const t = x ? this.p.trainers[x] : undefined; const z = this.s.maze; return t?.party.length ? { trainer: z ? { ...t, money: 0 } : t, mons: z ? this.team(t).slice(0, z.b.team).map((m) => atLevel(this, m, z.b.level)) : this.team(t) } : null }
     const a = get(id), second = get(o.second), partner = get(o.partner)
     if (!a || !this.s.party.some((m) => m.hp > 0)) return 'run'
     const r = await this.fight(a.mons, a.trainer, a.trainer.music || musicFor(this.p, 'trainer'), o.canLose, { double: a.trainer.double, second, partner })
-    if (r === 'win') for (const x of [id, o.second]) if (x) this.s.beaten[x] = true
+    if (r === 'win') for (const x of [id, o.second]) if (x) { this.s.beaten[x] = true; this.s.maze?.met.push(x) }
     return r
   }
 
@@ -1177,7 +1136,7 @@ export class Game {
     let at = 0
     for (;;) {
       const { rules } = this.p, me = this.s.name.trim() || 'You'
-      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.door && !rules.noFriends && this.s.party.length ? ['Friends'] : []), ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
+      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.door && !rules.noFriends && !this.s.maze && this.s.party.length ? ['Friends'] : []), ...(this.o.save && !this.s.maze ? ['Save'] : []), ...(this.s.maze ? ['Give up'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
       at = await this.ui.choose(items, { initial: at, y: 2, rows: 11 })
       const pick = items[at]
       if (at < 0 || pick === 'Close') return
@@ -1190,6 +1149,7 @@ export class Game {
         if (await this.follow()) return
       }
       if (pick === 'Friends') await this.friends()
+      if (pick === 'Give up' && (await this.ui.ask('Give up and go back?'))) return leaveMaze(this, false)
       if (pick === 'Save') await this.save()
       if (pick === 'Options') await this.options()
       if (pick === 'Stop playing') { this.o.onQuit?.(); return }
@@ -1412,6 +1372,7 @@ export class Game {
       const back = g.t < 1 ? (1 - g.t) * (g.way === 'cw' ? -1 : 1) : 0
       drawGate(c, g.o, g.turn + back, Math.round(g.o.x * TILE - camX), Math.round(g.o.y * TILE - camY))
     }
+    if (this.s.maze) { const z = this.s.maze.exit, x = Math.round(z.x * TILE - camX), y = Math.round(z.y * TILE - camY), a = 0.5 + 0.3 * Math.sin(this.ticks / 12); c.fillStyle = `rgba(120,220,255,${a})`; c.fillRect(x + 1, y + 1, 14, 14); c.fillStyle = '#ffffff'; for (let i = 0; i < 4; i++) c.fillRect(x + 4 + i, y + 9 - i, 8 - i * 2, 1) }
     draw(false)
     // Bridges cover those below, whichever layer they're painted on.
     for (const q of parts) if (q.map.solid.some((v) => v >= 3)) q.map.solid.forEach((v, i) => { if (v >= 3 && !q.map.layers.over[i]) this.drawTile(q.map, q.map.layers.detail[i], Math.round((q.dx + (i % q.map.w)) * TILE - camX), Math.round((q.dy + Math.floor(i / q.map.w)) * TILE - camY)) })
@@ -1442,7 +1403,7 @@ export class Game {
   private drawDark(x: number, y: number) {
     const { c, W, H } = this
     // A saved game remembers the light but not how far it had spread.
-    const k = this.s.lit ? this.glow || 1 : 0
+    const k = this.s.maze ? 0.12 : this.s.lit ? this.glow || 1 : 0
     if (k >= 1) return
     const rad = 30 + k * Math.max(W, H)
     c.fillStyle = '#080810'
