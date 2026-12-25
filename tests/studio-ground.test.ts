@@ -3,7 +3,7 @@ import { emptyMap, kindAt, LAYERS, type Dir, type TileKind } from '../src/engine
 import { connect, resizeMap } from '../src/engine/build'
 import { World, entity } from '../src/engine/world'
 import { newState } from '../src/engine/state'
-import { gatesOf, groundRoutine } from '../src/import/puzzles'
+import { gatesOf, groundRoutine, puzzlesOf } from '../src/import/puzzles'
 import { layGround } from '../src/import/ground'
 import { starterProject } from '../src/starter'
 import { Player } from './studio-player'
@@ -158,10 +158,11 @@ static const struct RotatingGatePuzzle sRotatingGate_FortreePuzzleConfig[] = {
     { .x = 6, .y = 7, .shape = GATE_SHAPE_T1, .orientation = GATE_ORIENTATION_90, },
 };`
     expect(gatesOf(src, 'Nowhere')).toEqual([])
-    const code = 'const struct UCoords8 sMauvilleGymSwitchCoords[] = {\n {0 + MAP_OFFSET, 15 + MAP_OFFSET},\n {4 + MAP_OFFSET, 12 + MAP_OFFSET},\n};'
+    const code = 'const struct UCoords8 sMauvilleGymSwitchCoords[] = {\n {0 + MAP_OFFSET, 15 + MAP_OFFSET},\n {4 + MAP_OFFSET, 12 + MAP_OFFSET},\n};\nvoid MauvilleGymSetDefaultBarriers(void)\n{\n    for (y = 5 + MAP_OFFSET; y < 17 + MAP_OFFSET; y++)\n for (x = 0 + MAP_OFFSET; x < 9 + MAP_OFFSET; x++)\n case METATILE_MauvilleGym_On:\n MapGridSetMetatileIdAt(x, y, METATILE_MauvilleGym_Off);\n}'
     const ids: Record<string, number> = { METATILE_MauvilleGym_PressedSwitch: 7, METATILE_MauvilleGym_RaisedSwitch: 8 }
-    const place = { map: 'M', w: 1, h: 1, at: () => ({ id: 0, solid: false }), number: (n: string) => ids[n] ?? null, tile: (id: number) => [id, 0, 0, 0] as never }
-    expect(groundRoutine(code, 'MauvilleGymPressSwitch', 1, place)).toEqual([{ t: 'tile', x: 0, y: 15, cells: [8, 0, 0, 0] }, { t: 'tile', x: 4, y: 12, cells: [7, 0, 0, 0] }])
-    expect(groundRoutine(code, 'SomethingElse', 1, place)).toBeNull()
+    const puzzles = puzzlesOf(code, '', (n) => ids[n] ?? null), place = { map: 'M', w: 9, h: 20, at: () => ({ id: 8, solid: false }), tile: (id: number) => [id, 0, 0, 0] as never }
+    expect(groundRoutine(puzzles, 'MauvilleGymPressSwitch', 1, place)).toEqual([{ t: 'tile', x: 0, y: 15, cells: [8, 0, 0, 0] }, { t: 'tile', x: 4, y: 12, cells: [7, 0, 0, 0] }])
+    expect(groundRoutine(puzzles, 'MauvilleGymPressSwitch', 1, { ...place, at: () => ({ id: 3, solid: false }) })).toBeNull()
+    expect(groundRoutine(puzzles, 'SomethingElse', 1, place)).toBeNull()
   })
 })

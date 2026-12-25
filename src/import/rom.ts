@@ -13,15 +13,19 @@ import { findOverworldSprites } from '../core/gba/overworld-sprites'
 import { GEN3_EVO_CONDITIONS } from '../core/games/gen3-evo-conditions'
 import { Rom } from '../core/rom'
 import { readPalette, decodeTile4bpp } from '../core/tiles'
-import { cell, emptyMap, joins, joinUp, wildLists, walkBlocks, type CharacterSprite, type CustomMove, type Dir, type Edge, type Encounter, type Evolution, type EvolutionNeed as EvoNeed, type GameMap, type Growth, type Item, type ItemEffect, type MapObject, type Species, type Trainer } from '../engine/project'
+import { type Block, cell, emptyMap, joins, joinUp, wildLists, walkBlocks, type CharacterSprite, type CustomMove, type Dir, type Edge, type Encounter, type Evolution, type EvolutionNeed as EvoNeed, type GameMap, type Growth, type Item, type ItemEffect, type MapObject, type Species, type Trainer } from '../engine/project'
 import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
 import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, tilesToPic, trainerPics, expansionExtras, u16, u32, unpack, type Pic } from './rom-bytes'
 import { RomScripts, type Told } from './rom-scripts'
-import { skyOf } from './maps'
+import { Cpp } from './cpp'
+import { formsOf, skyOf, storyteller, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
+import { findBases, findLayouts, findMenus, findStarters, findTrades, RomLines, weather } from './rom-story'
+import { unstick } from './story'
 import { mapSong, romMusic } from './music'
+import { CLEARING, GATE_MAPS, PUZZLES, TRIPS } from './rom-puzzles'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
 import { romMoves } from './tile-anims'
 import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
@@ -286,14 +290,14 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
   /* ------------------------------------------------ people and places */
   const characters: Record<string, CharacterSprite> = {}
   const switches: Record<string, string> = {}
-  let maps: Record<string, GameMap> = {}, tilesets: Pack['tilesets'] = {}
+  let maps: Record<string, GameMap> = {}, tilesets: Pack['tilesets'] = {}, story: StoryPack | undefined
   if (!family) note('Not found in this ROM', 'maps (it doesn’t say which game it is based on)')
   else {
     await say('Reading characters', 0.66)
     const cast = readCast()
     await say('Reading maps', 0.7)
     const r = await readPlaces(cast)
-    if (r) ({ maps, tilesets } = r)
+    if (r) ({ maps, tilesets, story } = r)
   }
 
   function readCast(): Map<number, string> {
@@ -308,7 +312,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       if (info === null) return
       if (seen.has(info)) { cast.set(n, seen.get(info)!); return }
       const w = u16(bytes, info + 8), h = u16(bytes, info + 10), list = ptr(bytes, info + 0x1c), pal = o.paletteFor(u16(bytes, info + 2)), size = (w * h) / 2, known = family!.looks[n] ?? '-'
-      if (list === null || pal === undefined || w > 64 || h > 64 || (/(BIKE|FISH|FISHING|SURF|SURFING|UNDERWATER|FIELD_MOVE|DECORATING|WATERING|VS_SEEKER)$/.test(known))) return
+      if (list === null || pal === undefined || w > 128 || h > 64 || (/(BIKE|FISH|FISHING|SURF|SURFING|UNDERWATER|FIELD_MOVE|DECORATING|WATERING|VS_SEEKER)$/.test(known))) return
       const end = starts.find((s) => s > list) ?? list + 72, packed = wide && (bytes[info + 13] >> 6) !== 0, frames: Uint8Array[] = []
       for (let f = list; f + 8 <= end && frames.length < 9; f += 8) {
         const p = ptr(bytes, f)
@@ -333,7 +337,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     return cast
   }
 
-  async function readPlaces(cast: Map<number, string>): Promise<{ maps: Record<string, GameMap>; tilesets: NonNullable<Pack['tilesets']> } | null> {
+  async function readPlaces(cast: Map<number, string>): Promise<{ maps: Record<string, GameMap>; tilesets: NonNullable<Pack['tilesets']>; story?: StoryPack } | null> {
     const index = g!.mapModule && discoverMaps(bytes)
     if (!index) { note('Not found in this ROM', 'maps'); return null }
     const F = family!, frlg = familyName === 'firered', behaviours = new Map(F.behaviours.map((b, i) => [i, b === '-' ? '' : b])), sheets = new TileSheets(behaviours)
@@ -386,14 +390,44 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     const places = new Map(raws.flatMap((r) => { const p = pair(r); if (!p) note('Maps that couldn’t be read', r.area || r.key); return p ? [[r.key, { ...r, p }] as const] : [] }))
     type Place = Raw & { p: Pair }
     const does = (r: Place, x: number, y: number) => (x < 0 || y < 0 || x >= r.w || y >= r.h ? '' : (r.p.look(r.grid[y * r.w + x] & 0x3ff)?.does ?? ''))
-    const events = (r: Place, kind: 0 | 1 | 3) => { const e = ptr(bytes, r.header + 4), at = e === null ? null : ptr(bytes, e + 4 + kind * 4), size = kind === 0 ? 24 : kind === 1 ? 8 : 12; return e === null || at === null ? [] : Array.from({ length: bytes[e + kind] }, (_, i) => at + i * size).filter((o) => o + size <= bytes.length) }
+    const events = (r: Place, kind: 0 | 1 | 2 | 3) => { const e = ptr(bytes, r.header + 4), at = e === null ? null : ptr(bytes, e + 4 + kind * 4), size = [24, 8, 16, 12][kind]; return e === null || at === null ? [] : Array.from({ length: bytes[e + kind] }, (_, i) => at + i * size).filter((o) => o + size <= bytes.length) }
 
     // Do doors stand where this game's doors should? If not, its tile numbers mean something else.
     let doors = 0, right = 0
     for (const r of places.values()) for (const o of events(r, 1)) { doors++; const b = does(r, u16(bytes, o), u16(bytes, o + 2)); if (exitOf(b) || opens(b)) right++ }
     if (doors > 20 && right / doors < 0.5) { note('Not found in this ROM', 'maps (its tiles don’t work the way the original game’s do)'); return null }
 
-    for (const r of places.values()) for (const v of r.grid) sheets.vote(r.p, v & 0x3ff, (v & 0xc00) !== 0)
+    /* What happens there, by each script it begins with */
+    const evil = code.startsWith('AXP') ? ['AQUA', 'MAGMA', 'ARCHIE', 'MAXIE', 'KYOGRE', 'GROUDON'] : ['MAGMA', 'AQUA', 'MAXIE', 'ARCHIE', 'GROUDON', 'KYOGRE']
+    const lines = new RomLines(bytes, F, wide, familyName === 'emerald' || wide ? ['EMERALD', 'AQUA', 'MAGMA', 'ARCHIE', 'MAXIE', 'KYOGRE', 'GROUDON'] : [title.toUpperCase(), ...evil])
+    const heads = new Map<string, { kind: number; at: number; rows?: [number, number, number][] }[]>(), starts = new Map<string, number[]>()
+    for (const r of places.values()) {
+      const list: { kind: number; at: number; rows?: [number, number, number][] }[] = [], from: number[] = [], own = ptr(bytes, r.header + 8)
+      for (let o = own ?? 0, n = 0; own !== null && n < 8 && bytes[o]; o += 5, n++) {
+        const kind = bytes[o], v = u32(bytes, o + 1), at = v >= 0x08000000 && v < 0x08000000 + bytes.length ? v - 0x08000000 : null
+        if (kind > 7 || at === null) break
+        if (kind !== 2 && kind !== 4) { list.push({ kind, at }); from.push(at); continue }
+        const rows: [number, number, number][] = []
+        for (let p = at; u16(bytes, p) && rows.length < 40; p += 8) { const s = u32(bytes, p + 4) - 0x08000000; if (s < 0 || s >= bytes.length) break; rows.push([u16(bytes, p), u16(bytes, p + 2), s]); from.push(s) }
+        list.push({ kind, at, rows })
+      }
+      for (const [k, at] of [[0, 16], [2, 12], [3, 8]] as const) for (const o of events(r, k)) { if (k === 3 && bytes[o + 5] > 4) continue; const s = ptr(bytes, o + at); if (s !== null) from.push(s) }
+      heads.set(r.key, list); starts.set(r.key, from)
+    }
+    if (wide) lines.learn(new Set([...starts.values()].flat()))
+    const planOf = findLayouts(bytes, raws.map((r) => ({ id: u16(bytes, r.header + 0x12), at: r.layout }))), forms = new Map<string, StoryRaw['forms']>()
+    const calls = new Map([...starts].map(([k, from]) => [k, [...new Set(from)].flatMap((s) => [...lines.all(s)])]))
+    for (const r of places.values()) {
+      const list: StoryRaw['forms'] = [], usual = u16(bytes, r.header + 0x12)
+      for (const n of new Set(calls.get(r.key)!.flatMap((c) => (c.name === 'setmaplayoutindex' && c.args[0] !== usual ? c.args : [])))) {
+        const at = planOf?.(n) ?? null, grid = at === null ? null : ptr(bytes, at + 12)
+        if (at === null || grid === null || u32(bytes, at) !== r.w || u32(bytes, at + 4) !== r.h || ptr(bytes, at + 16) !== r.one || ptr(bytes, at + 20) !== r.two) { note('Other looks of maps that couldn’t be read', r.area || r.key); continue }
+        list.push({ key: String(n), id: `look-${n}`, name: `Look ${list.length + 2}`, grid: Uint16Array.from({ length: r.w * r.h }, (_, i) => u16(bytes, grid + i * 2)) })
+      }
+      forms.set(r.key, list)
+    }
+
+    for (const r of places.values()) for (const g of [r.grid, ...forms.get(r.key)!.map((f) => f.grid)]) for (const v of g) sheets.vote(r.p, v & 0x3ff, (v & 0xc00) !== 0)
     sheets.settle()
     const out: Record<string, GameMap> = {}, flags = newGameFlags(bytes), told = new RomScripts(bytes, F.commands, flags, itemId, frlg ? 9 : -1), idOf = (key: string) => `${P}-map${key.replace('.', '-')}`
     if (!flags.size) note('Not found in this ROM', 'who is hidden at the start of the story, so everyone is shown')
@@ -401,21 +435,36 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     let done = 0
     for (const r of places.values()) {
       if (++done % 20 === 0) await say('Reading maps', 0.72 + (done / places.size) * 0.22)
-      const kind = bytes[r.header + 0x17], indoor = kind === 8 || kind === 9, id = idOf(r.key), base = r.area || `Map ${r.key}`, nth = (used.get(base) ?? 0) + 1
+      const kind = bytes[r.header + (moved ? 0x16 : 0x17)], indoor = kind === 8 || kind === 9, id = idOf(r.key), base = r.area || `Map ${r.key}`, nth = (used.get(base) ?? 0) + 1
       used.set(base, nth)
       const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', music: heard.id(mapSong(bytes, r.header, family)), ...skyAt(r.header), objects: [], connections: {} }
       layGround(m, r.p, r.grid, sheets)
+      const looks = forms.get(r.key)!
+      if (looks.length) m.forms = formsOf(m, r.p, looks, sheets)
+      const opening = new Map<string, number[]>()
+      if (calls.get(r.key)!.some((c) => c.name === 'special' && /^RotatingGate_Init/.test(F.specials[c.args[0]] ?? ''))) for (const [name, key] of Object.entries(GATE_MAPS)) if (key === r.key) m.objects.push(...structuredClone(PUZZLES.gates[name] ?? []).filter((g) => g.x < r.w && g.y < r.h))
+      for (const c of calls.get(r.key)!) {
+        if (c.name === 'setmetatile') { const k = `${c.args[0]},${c.args[1]}`; opening.set(k, [...(opening.get(k) ?? []), c.args[2]]) }
+        const to = /^set(dive|hole)warp$|^warphole$/.test(c.name) ? places.get(`${c.args[0]}.${c.args[1]}`) : undefined
+        if (!to) continue
+        const slot = c.name === 'setdivewarp' ? (kind === 5 ? 'surface' : 'dive') : 'hole', at = c.args.length === 5 && c.args[2] === 255 && c.args[3] < to.w && c.args[4] < to.h ? { at: { x: c.args[3], y: c.args[4] } } : {}
+        m[slot] ??= { map: idOf(to.key), ...at }
+      }
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0
       // Some places keep people waiting beyond the edge for a scene.
       const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => { if (o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h) m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject) }
 
       events(r, 1).forEach((o, k) => {
-        const x = s16(bytes, o), y = s16(bytes, o + 2), b = does(r, x, y), exit = exitOf(b)
+        const x = s16(bytes, o), y = s16(bytes, o + 2), usual = does(r, x, y), good = (d: string) => opens(d) || !!exitOf(d), inThere = x >= 0 && y >= 0 && x < r.w && y < r.h
+        const later = good(usual) || !inThere ? undefined : looks.find((f) => good(r.p.look(f.grid[y * r.w + x] & 0x3ff)?.does ?? ''))
+        // A scene may open the way in; until then it's a wall.
+        const opened = later || good(usual) ? '' : (opening.get(`${x},${y}`) ?? []).map((n) => r.p.look(n & 0x3ff)?.does ?? '').find(good)
+        const b = later ? r.p.look(later.grid[y * r.w + x] & 0x3ff)!.does : opened || usual, exit = exitOf(b)
         if (!exit && !opens(b)) return // only somewhere to arrive
         const to = places.get(`${bytes[o + 7]}.${bytes[o + 6]}`), at = to && events(to, 1)[bytes[o + 5]], inside = to && at !== undefined && s16(bytes, at) >= 0 && s16(bytes, at + 2) >= 0 && s16(bytes, at) < to.w && s16(bytes, at + 2) < to.h
         const there = to && at !== undefined ? exitOf(does(to, s16(bytes, at), s16(bytes, at + 2))) : null
-        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: inside ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.key === r.key ? { keep: true } : {}) }, k)
+        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: inside ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(opened ? { shut: true } : {}), ...(later ? { showIf: { kind: 'form', id: later.id } } : {}), ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.key === r.key ? { keep: true } : {}) }, k)
       })
       events(r, 0).forEach((o, k) => {
         const look = bytes[o + 1], x = s16(bytes, o + 4), y = s16(bytes, o + 6), script = ptr(bytes, o + 16), flag = u16(bytes, o + 20)
@@ -445,9 +494,12 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         if (blocks.length) put({ kind: 'sign', name: 'Sign', x, y, script: blocks }, k)
       })
       for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
+      for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'SECRET_BASE_PC') put({ kind: 'sign', name: 'Decorating computer', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'decorate' }] }, 700 + i)
       const sides = ptr(bytes, r.header + 12), list = sides === null ? null : ptr(bytes, sides + 4)
       if (sides !== null && list !== null) for (let i = 0; i < Math.min(8, u32(bytes, sides)); i++) {
         const c = list + i * 12, side = ([null, 'south', 'north', 'west', 'east'] as (Edge | null)[])[bytes[c]], to = places.get(`${bytes[c + 8]}.${bytes[c + 9]}`)
+        if (bytes[c] === 5 && to) m.dive = { map: idOf(to.key) }
+        if (bytes[c] === 6 && to) m.surface = { map: idOf(to.key) }
         if (side && to) m.connections = joinUp([...joins(m), { edge: side, map: idOf(to.key), offset: u32(bytes, c + 4) | 0 }])
       }
       // How likely each slot is, from wild_encounter.c.
@@ -465,10 +517,102 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       if (fish.length) m.fishing = fish
       out[id] = m
     }
+    await say('Reading the story', 0.94)
+    const story = await readStory()
     const sets = sheets.finish(files, (id) => `rom/tilesets/${id.slice(P.length + 1)}.png`)
     for (const m of Object.values(out)) if (m.tilesets.some((x) => !sets[x])) { note('Maps that couldn’t be read', m.name); delete out[m.id] }
     for (const m of Object.values(out)) { for (const o of m.objects) if (o.kind === 'door' && o.to && !out[o.to.map]) o.to = null; m.connections = joinUp(joins(m).filter((j) => out[j.map])) }
-    return { maps: out, tilesets: sets }
+    if (story) for (const k of Object.keys(story.objects)) if (!out[k]) delete story.objects[k]
+    return { maps: out, tilesets: sets, story }
+
+    async function readStory(): Promise<StoryPack | undefined> {
+      const looksLike = (n: number) => F.looks[n] ?? '', person = (...names: string[]) => { for (const n of names) { const c = cast.get(F.looks.indexOf(n)); if (c) return c } return '' }
+      const boy = person('BRENDAN_NORMAL', 'RED_NORMAL'), girl = person('MAY_NORMAL', 'GREEN_NORMAL', 'LEAF_NORMAL')
+      // Scripts are read by command number, so an odd table of them gives nonsense; most should end properly.
+      const from = [...new Set([...starts.values()].flat())], fine = from.filter((s) => { for (let o = s, n = 0; n < 500; n++) { const c = lines.read(o); if (!c) return false; if (/^(end|return|goto|gotostd|returnram|endram|killscript)$/.test(c.name)) return true; o = c.next } return false }).length
+      if (!from.length || fine < from.length * 0.9 || !flags.size) { note('Not found in this ROM', 'the story (its scripts don’t work the way the original game’s do)'); return undefined }
+      const values = new Map<string, number>([['MALE', 0], ['FEMALE', 1], ['TRUE', 1], ['FALSE', 0], ['PARTY_SIZE', 6], ['MON_GIVEN_TO_PARTY', 0]])
+      for (let n = 1; n < 0x20; n++) values.set(lines.flag(n), n)
+      for (let n = 0; n < 0x10; n++) values.set(lines.variable(0x4000 + n), 0x4000 + n)
+      for (const n of cast.keys()) values.set(`OBJ_EVENT_GFX_${n}`, n)
+      const num = (c: string) => Number(/(\d+)$/.exec(c)?.[1] ?? 0), spelled = (c: string) => toID(c.replace(/^[A-Z]+_/, ''))
+      const name = (n: number) => species[monIds.get(n) ?? '']?.name ?? '', titles = new Map<string, string>(), many = new Map<string, number>()
+      const trades = new Map(findTrades(bytes, (n) => monIds.has(n)).map((t, i) => [String(i), { want: monIds.get(t.want)!, species: monIds.get(t.species)!, nickname: calm(t.nickname), words: [name(t.want), name(t.species)] as [string, string] }]))
+      const first = familyName === 'firered' ? [] : (findStarters(bytes) ?? []).filter((n) => monIds.has(n)), begins = places.get(`${F.begin.group}.${F.begin.map}`), at = F.begin
+      if (familyName !== 'firered' && !first.length) note('Not found in this ROM', 'the choice of a first Pokémon')
+      const starting = begins && begins.w === at.w && begins.h === at.h ? { map: `MAP_${begins.key.replace('.', '_')}`, x: at.x < 0 ? at.w >> 1 : at.x, y: at.y < 0 ? at.h >> 1 : at.y } : null
+      if (!starting || !boy || !girl) note('Not found in this ROM', 'where a new game begins')
+      const foe = first.length ? [...monIds.values()].find((k) => species[k]?.name === (familyName === 'ruby' ? 'Poochyena' : 'Zigzagoon')) : undefined
+      /* People whose job is a screen of its own, told by the routines they use. */
+      const jobs: [RegExp, () => Block[]][] = [
+        [/^(TeachMoveRelearnerMove|DisplayMoveTutorMenu|ChooseMonForMoveRelearner)$/, () => offer('I can help Pokémon remember moves they have forgotten. Shall I?', { t: 'moves', how: 'remember' })],
+        [/^(MoveDeleterForgetMove|DeleteMonMove)$/, () => offer('I can make a Pokémon forget a move. Shall I?', { t: 'moves', how: 'forget' })],
+        [/^(IsMonOTNameNotPlayers|MonOTNameNotPlayer|TV_CheckMonOTIDEqualsPlayerID|IsMonOTIDNotPlayers)$/, () => offer('I know all about names. Would you like to change a nickname?', { t: 'moves', how: 'rename' })],
+        [/^(StoreSelectedPokemonInDaycare|ChooseSendDaycareMon|TakePokemonFromDaycare|GiveEggFromDaycare)$/, () => [{ t: 'nursery' }]],
+        [/^StartContest$/, () => [{ t: 'choose', text: 'Welcome to the Pokémon contests! Which rank would you like to enter?', options: [...['Normal', 'Super', 'Hyper', 'Master'].map((n, k) => ({ label: n, then: [{ t: 'contest', kind: '', rank: (k + 1) as 1, then: [{ t: 'say', text: 'Congratulations! What a wonderful show.' }], else: [{ t: 'say', text: 'We hope to see you again!' }] } as Block] })), { label: 'Not now', then: [] }] }]],
+        [/^DoBerryBlending$/, () => offer('Shall we blend a berry? Pokémon that like what we make do better in contests.', { t: 'blend' })],
+      ]
+      const byId = new Map([...places.values()].map((r) => [idOf(r.key), r])), inside = (r: Place) => [8, 9].includes(bytes[r.header + (moved ? 0x16 : 0x17)])
+      const rooms = [...places.values()].filter((r) => bytes[r.header + (moved ? 0x16 : 0x17)] === 9), bank = rooms[0]?.key.split('.')[0], bases = frlg ? [] : findBases(bytes, new Map(rooms.filter((r) => r.key.startsWith(`${bank}.`)).map((r) => [Number(r.key.split('.')[1]), r])))
+      if (!frlg && !bases.length) note('Not found in this ROM', 'secret bases')
+      const helped = new Map<string, Block[] | null>()
+      const given: Given = {
+        values, menus: findMenus(bytes), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
+        trainer: (c) => (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
+        label: (l, map) => { if (l.startsWith('Sky_')) return 'Weather change'; if (!titles.has(l)) { const n = (many.get(map) ?? 0) + 1; many.set(map, n); titles.set(l, `${map || 'Scene'}: scene ${n}`) } return titles.get(l)! },
+        called: (op, n) => { const v = Number(n); return /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
+        helper: (l) => {
+          if (!helped.has(l)) { const m = /^S_([0-9A-F]+)/.exec(l), uses = m ? new Set([...lines.all(parseInt(m[1], 16))].flatMap((c) => (c.name === 'startcontest' || c.name === 'choosecontestmon' ? ['StartContest'] : c.name === 'special' ? [F.specials[c.args[0]]] : c.name === 'specialvar' ? [F.specials[c.args[1]]] : []))) : new Set<string>(); helped.set(l, jobs.find(([re]) => [...uses].some((u) => re.test(u ?? '')))?.[1]() ?? null) }
+          return structuredClone(helped.get(l) ?? null)
+        },
+        // Challenges and contests are run from code; people there keep to what they say first.
+        skip: (id) => { const r = byId.get(id)!; return bytes[r.header + (moved ? 0x16 : 0x17)] === 9 || (inside(r) && calls.get(r.key)!.some((c) => c.name === 'startcontest' || c.name === 'showcontestresults' || ((c.name === 'special' || c.name === 'specialvar') && /^(Call(Battle\w*|Frontier\w*|TrainerHill\w*|TrainerTower\w*|\w*Tent\w*)Func\w*|SetBattleTower\w*|StartSpecialBattle|ChooseBattleTower\w*|sub_8135\w*)$/.test(F.specials[c.args[c.name === 'special' ? 0 : 1]] ?? '')))) },
+        puzzles: { ...PUZZLES, gates: {} }, clearing: ((c) => c && { map: `MAP_${c.map.replace('.', '_')}`, steps: c.steps })(CLEARING[wide ? 'emerald' : familyName!]), trips: Object.fromEntries(Object.entries(TRIPS[wide ? 'emerald' : familyName!] ?? {}).map(([k, l]) => [k, l.map(([m, x, y]) => [`MAP_${m.replace('.', '_')}`, String(x), String(y)])])), safari: { balls: 30, steps: frlg ? 600 : 500 },
+        start: starting && boy && girl ? starting : null,
+      }
+      if (!given.menus.size) note('Not found in this ROM', 'the menus people offer')
+      const t: MapTools = {
+        cpp: new Cpp(), have: new Set(), files, bytes: async () => null, read: async () => '', note, trainers, tree: () => '', tick: async (d) => say('Reading the story', 0.94 + d * 0.02),
+        species: (c) => (/\d$/.test(c) && !/^SPECIES_[A-Z]/.test(c) ? (monIds.get(num(c)) ?? '') : ([...monIds.values()].find((k) => toID(species[k]?.name ?? '') === spelled(c)) ?? '')),
+        character: (c) => cast.get(/^OBJ_EVENT_GFX_\d+$/.test(c) ? num(c) : -1) ?? '',
+        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? '' : itemId(num(c))),
+        song: (c) => heard.id(/^\d+$/.test(c) ? Number(c) : F.songs.indexOf(c)),
+      }
+      const pack: StoryPack = { objects: {}, events: {}, switches: {}, variables: {}, on: [], badges: [] }
+      for (const r of places.values()) for (const o of events(r, 0)) {
+        const s = ptr(bytes, o + 16)
+        if (s === null || !F.pictures.nurse.includes(bytes[o + 1])) continue
+        for (const c of lines.all(s)) if (c.name === 'call') { const to = c.args[0] - 0x08000000; if ([...lines.all(to)].some((x) => x.name === 'yesnobox' || (x.name === 'callstd' && x.args[0] === 5))) lines.nurse.add(to); break }
+      }
+      const raw = new Map<string, StoryRaw>(), code2 = (b: number, n: number) => (b === 127 && n === 127 ? 'MAP_DYNAMIC' : `MAP_${b}_${n}`)
+      for (const r of places.values()) {
+        const key = `MAP_${r.key.replace('.', '_')}`, title = out[idOf(r.key)].name
+        const j = {
+          puzzle: calls.get(r.key)!.some((c) => c.name === 'initrotatingtilepuzzle' && c.args[0] === 1) ? 'TrickHouse' : '', id: key, title, layout: String(u16(bytes, r.header + 0x12)), connections: joins(out[idOf(r.key)]),
+          object_events: events(r, 0).map((o) => {
+            const look = bytes[o + 1], x = s16(bytes, o + 4), y = s16(bytes, o + 6), flag = u16(bytes, o + 20), known = looksLike(look)
+            const varies = !wide && look >= 240 ? look - 240 : /^VAR_(\w)$/.test(known) ? parseInt(known.slice(4), 16) : -1
+            return {
+              type: bytes[o + 2] === 255 ? 'clone' : 'object', local_id: String(bytes[o]), graphics_id: varies >= 0 ? `OBJ_EVENT_GFX_VAR_${varies.toString(16).toUpperCase()}` : `OBJ_EVENT_GFX_${look}`, title: characters[cast.get(look) ?? '']?.name ?? 'Person', x, y,
+              movement_type: `MOVEMENT_TYPE_${F.movements[bytes[o + 9]] ?? ''}`, trainer_type: u16(bytes, o + 12) ? 'TRAINER_TYPE_NORMAL' : 'TRAINER_TYPE_NONE', trainer_sight_or_berry_tree_id: String(u16(bytes, o + 14)), script: lines.script(ptr(bytes, o + 16)), flag: flag ? lines.flag(flag) : '0',
+            }
+          }),
+          warp_events: events(r, 1).map((o) => ({ x: s16(bytes, o), y: s16(bytes, o + 2), dest_warp_id: String(bytes[o + 5]), dest_map: code2(bytes[o + 7], bytes[o + 6]) })),
+          coord_events: events(r, 2).flatMap((o) => { const s = ptr(bytes, o + 12), v = u16(bytes, o + 6); if (s === null && v && v < 22) { lines.put(`Sky_${v}`, [`setweather ${weather([0, 1, 2, 3, 4, 5, 6, 9, 7, 8, 11, 12][v] ?? (v === 20 ? 3 : 2))}`, 'doweather', 'end']); return [{ type: 'trigger', x: u16(bytes, o), y: u16(bytes, o + 2), var: '', var_value: '0', script: `Sky_${v}` }] } return s === null || (v && v < 0x4000) ? [] : [{ type: 'trigger', x: u16(bytes, o), y: u16(bytes, o + 2), var: v ? lines.variable(v) : '', var_value: String(u16(bytes, o + 8)), script: lines.script(s) }] }),
+          bg_events: events(r, 3).map((o) => ({ ...(bytes[o + 5] === 8 ? { type: 'secret_base', secret_base_id: String(u32(bytes, o + 8)), ...((b) => (b ? { base: { map: `MAP_${bank}_${b.map}`, x: b.x, y: b.y } } : {}))(bases[Math.floor(u32(bytes, o + 8) / 10)]) } : { type: bytes[o + 5] <= 4 ? 'sign' : 'other' }), x: u16(bytes, o), y: u16(bytes, o + 2), script: lines.script(bytes[o + 5] <= 4 ? ptr(bytes, o + 8) : null) })),
+        }
+        raw.set(key, { j, name: key, id: idOf(r.key), p: r.p, grid: r.grid, w: r.w, h: r.h, forms: forms.get(r.key)! })
+        const KINDS = ['', 'ON_LOAD', 'ON_FRAME_TABLE', 'ON_TRANSITION', 'ON_WARP_INTO_MAP_TABLE', 'ON_RESUME', 'ON_DIVE_WARP', 'ON_RETURN_TO_FIELD']
+        lines.put(`${key}_MapScripts`, heads.get(r.key)!.map((h) => { const l = h.rows ? `${key}_${KINDS[h.kind]}` : lines.script(h.at); if (h.rows) lines.put(l, [...h.rows.map(([v, n, s]) => `map_script_2 ${lines.variable(v)}, ${n}, ${lines.script(s)}`), '.2byte 0']); return `map_script MAP_SCRIPT_${KINDS[h.kind]}, ${l}` }))
+      }
+      const teller = await storyteller({ t, story: pack, shared: lines, raw, sheets, hidden: new Set([...flags].map((n) => lines.flag(n))), given })
+      let n = 0
+      for (const r of raw.values()) { if (++n % 20 === 0) await t.tick(n / raw.size); teller.map(r, out[r.id], lines.at(starts.get(r.id.slice(P.length + 4).replace('-', '.'))!)) }
+      await teller.finish()
+      unstick(pack.events)
+      // Everything from this ROM goes by the ROM's own name, so two of them can share a game.
+      return JSON.parse(JSON.stringify(pack).replace(/(?<!\\)"ex-(?=[a-z0-9])/g, `"${P}-`).replace(/\{(var|text):ex-/g, `{$1:${P}-`)) as StoryPack
+    }
   }
 
   for (const m of Object.values(maps)) for (const l of wildLists(m)) for (let i = l.length; i--;) if (!species[l[i].species]) l.splice(i, 1)
@@ -477,11 +621,12 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
 
   await say('Finishing', 0.96)
   const pack: Pack = {
-    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('2')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, audio: heard.audio, music: heard.music,
+    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('3')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, ...(story ? { story } : {}), audio: heard.audio, music: heard.music,
     credits: [{ what: `Pokémon, characters, maps and music from the ROM “${title}”`, who: 'Its original creators' }, { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' }],
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   await say('Done', 1)
   return { pack, files }
 }
+const offer = (text: string, ...yes: Block[]): Block[] => [{ t: 'ask', text, yes, no: [{ t: 'say', text: 'Come back any time!' }] }]
 export type { GameAdapter }

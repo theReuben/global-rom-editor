@@ -45,6 +45,10 @@ export interface StoryPlace {
   move(c: string): string
   /** What the original's own code does to the place, when it can be told. */
   routine(name: string, arg: number | null): Block[] | null
+  /** Read from a ROM: things are known by number, not by name. */
+  bare?: boolean
+  called?(op: string, n: string): string
+  label?(script: string): string
   /** Used more than once, or by itself: becomes a shared event. */
   events: Record<string, SharedEvent>
   switches: Record<string, string>
@@ -57,8 +61,8 @@ interface Out { list: Block[]; env: Env | null }
 
 const RESULT = 'VAR_RESULT'
 const OPS: Record<string, string> = { eq: '=', ne: '!', lt: '<', le: '<=', gt: '>', ge: '>=' }
-const FACING: Record<string, Dir> = { DIR_SOUTH: 'down', DIR_NORTH: 'up', DIR_WEST: 'left', DIR_EAST: 'right' }
-const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 'lose', B_OUTCOME_DREW: 'lose', B_OUTCOME_RAN: 'run', B_OUTCOME_CAUGHT: 'caught' }
+const FACING: Record<string, Dir> = { DIR_SOUTH: 'down', DIR_NORTH: 'up', DIR_WEST: 'left', DIR_EAST: 'right', 1: 'down', 2: 'up', 3: 'left', 4: 'right' }
+const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 'lose', B_OUTCOME_DREW: 'lose', B_OUTCOME_RAN: 'run', B_OUTCOME_CAUGHT: 'caught', 1: 'win', 2: 'lose', 3: 'lose', 4: 'run', 7: 'caught' }
 /** Things that only matter to the original's own workings. */
 const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor braillemsgbox incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
   'initrotatingtilepuzzle turnrotatingtileobjects freerotatingtilepuzzle ' +
@@ -131,13 +135,14 @@ export class Story {
   private share(label: string): string {
     const k = `ex-${label.toLowerCase().replace(/_/g, '-')}`
     if (!this.t.events[k]) {
-      this.t.events[k] = { id: k, name: label.replace(/_EventScript_|_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim(), script: [] }
+      this.t.events[k] = { id: k, name: this.t.label?.(label) ?? label.replace(/_EventScript_|_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim(), script: [] }
       const own = new Story(this.t)
       this.t.events[k].script = own.event(label)
     }
     return k
   }
 
+  private isItem(x: string) { return /^ITEM_[A-Z]/.test(x) || (!!this.t.bare && /^[1-9]\d*$/.test(x)) }
   private raw(env: Env, x: string): string { const v = env.get(x); return v && 'c' in v ? v.c : x }
   /** The number something stands for, if it's settled. */
   private num(env: Env, x: string): number | null {
@@ -148,6 +153,7 @@ export class Story {
 
   /** A comparison as a condition, or already settled. `flip` swaps the two sides. */
   private compare(env: Env, name: string, how: string, value: string): { when: Condition; flip?: boolean } | boolean {
+    if (this.raw(env, name) === 'VAR_FACING') name = 'VAR_FACING'
     const v = env.get(name), n = this.num(env, value), op = OPS[how] ?? '='
     const settled = (a: number, b: number) => ({ '=': a === b, '!': a !== b, '<': a < b, '<=': a <= b, '>': a > b, '>=': a >= b })[op]!
     const amount = (c: Condition) => (n === null ? false : op === '!' ? { when: { ...c, op: '=' as const, value: n }, flip: true } : { when: { ...c, op: (op === '<' ? '<=' : op === '>' ? '>=' : op) as '=', value: op === '<' ? n - 1 : op === '>' ? n + 1 : n } })
@@ -269,7 +275,7 @@ export class Story {
           continue
         case 'copyvar': {
           const v = env.get(a[1]) ?? null
-          set(a[0], v ?? (this.kept(a[1]) ? { amount: { kind: 'var', id: this.number(a[1]) } } : a[1] === 'VAR_FACING' ? null : null))
+          set(a[0], v ?? (this.kept(a[1]) ? { amount: { kind: 'var', id: this.number(a[1]) } } : a[1] === 'VAR_FACING' ? { c: 'VAR_FACING' } : null))
           if (this.kept(a[0])) { const n = this.num(env, a[1]); if (n !== null) push({ t: 'var', id: this.number(a[0]), op: 'set', value: n }); else this.t.left('copying a number') }
           continue
         }
@@ -282,13 +288,13 @@ export class Story {
         case 'checkplayergender': set(RESULT, { yes: this.t.number('MALE') ?? 0, no: this.t.number('FEMALE') ?? 1, when: { kind: 'look', id: this.t.boy, value: true } }); continue
         case 'giveitem': case 'additem': case 'giveitem_msg': case 'finditem': {
           const k = op === 'giveitem_msg' ? 1 : 0, it = this.raw(env, a[k])
-          if (/^ITEM_[A-Z]/.test(it) && it !== 'ITEM_NONE') push({ t: 'giveItem', item: this.t.item(it), qty: this.num(env, a[k + 1] ?? '1') || 1 })
+          if (this.isItem(it) && it !== 'ITEM_NONE') push({ t: 'giveItem', item: this.t.item(it), qty: this.num(env, a[k + 1] ?? '1') || 1 })
           else this.t.left('presents chosen by code')
           set(RESULT, { c: '1' })
           continue
         }
-        case 'removeitem': { const it = this.raw(env, a[0]); if (/^ITEM_[A-Z]/.test(it)) push({ t: 'takeItem', item: this.t.item(it), qty: this.num(env, a[1] ?? '1') || 1 }); set(RESULT, { c: '1' }); continue }
-        case 'checkitem': { const it = this.raw(env, a[0]); set(RESULT, /^ITEM_[A-Z]/.test(it) ? { yes: 1, no: 0, when: { kind: 'item', id: this.t.item(it), value: true } } : { c: '0' }); continue }
+        case 'removeitem': { const it = this.raw(env, a[0]); if (this.isItem(it)) push({ t: 'takeItem', item: this.t.item(it), qty: this.num(env, a[1] ?? '1') || 1 }); set(RESULT, { c: '1' }); continue }
+        case 'checkitem': { const it = this.raw(env, a[0]); set(RESULT, this.isItem(it) ? { yes: 1, no: 0, when: { kind: 'item', id: this.t.item(it), value: true } } : { c: '0' }); continue }
         case 'checkitemspace': case 'checkpcitem': case 'checkdecorspace': set(RESULT, { c: op === 'checkpcitem' ? '0' : '1' }); continue
         case 'addmoney': case 'removemoney': { const n = this.num(env, a[0]); if (n) push({ t: 'money', amount: op === 'addmoney' ? n : -n }); continue }
         case 'checkmoney': { const n = this.num(env, a[0]); set(RESULT, { yes: 1, no: 0, when: { kind: 'money', id: '', op: '>=', value: n ?? 0 } }); continue }
@@ -365,7 +371,7 @@ export class Story {
         case 'bufferitemname': case 'bufferspeciesname': case 'bufferstdstring': case 'bufferstring': case 'buffernumberstring': case 'buffermovename': case 'bufferleadmonspeciesname': case 'bufferpartymonnick': case 'bufferitemnameplural': case 'buffertrainername': case 'buffertrainerclassname': {
           const k = /^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(/\d/.exec(a[0])?.[0] ?? 0) + 1}`, v = this.raw(env, a[1] ?? '')
           const w = op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
-            : /^(ITEM|SPECIES|MOVE)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
+            : this.t.called && /^\d+$/.test(v) ? this.t.called(op, v) : /^(ITEM|SPECIES|MOVE)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
           set(k, w ? { c: w } : null)
           continue
         }
@@ -440,7 +446,7 @@ export class Story {
     return { when: b ? { kind: 'badge', id: b, value: on } : { kind: 'switch', id: this.flag(name), value: on } }
   }
   private setFlag(name: string, on: boolean): Block[] {
-    if (!/^FLAG_/.test(name) || /^FLAG_(HIDE_MAP_NAME_POPUP|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_)/.test(name)) return []
+    if (!/^FLAG_/.test(name) || /^FLAG_(HIDE_MAP_NAME_POPUP|0x4|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_)/.test(name)) return []
     const b = this.t.badge(name)
     return [b ? { t: 'badge', id: b, on, quiet: true } : { t: 'switch', id: this.flag(name), on }]
   }
@@ -515,7 +521,9 @@ export class Story {
       }
       case 'DoInGameTradeScene': return
       case 'ChooseMonForMoveTutor': { const m = this.t.move(this.raw(env, 'VAR_0x8005')); if (m) push({ t: 'teach', move: m }); set(into, { c: '1' }); return }
-      case 'HealPlayerParty': push({ t: 'heal' }); return
+      case 'EnterSafariMode': { const z = this.t.safari(''); if (z) push({ t: 'safari', balls: z.balls, steps: z.steps, then: z.exit ? [{ t: 'say', text: "Time's up! Your safari game is over." }, { t: 'warp', ...z.exit }] : [] }); return }
+      case 'ExitSafariMode': push({ t: 'safari', balls: 0, steps: 0, then: [] }); return
+      case 'HealPlayerParty': case 'ScrSpecial_HealPlayerParty': push({ t: 'heal' }); return
       case 'ShowPokemonStorageSystemPC': push({ t: 'storage' }); return
       case 'BattleSetup_StartLegendaryBattle': case 'StartGroudonKyogreBattle': case 'StartRegiBattle': case 'BattleSetup_StartLatiBattle': case 'StartSpecialBattle': this.fightWild(push, set); return
       case 'ChooseStarter': push(...this.t.events['ex-choose-starter'] ? [{ t: 'shared', id: 'ex-choose-starter' } as Block] : []); return

@@ -51,7 +51,7 @@ export function unpackRuns(b: Uint8Array, at: number, size: number): Uint8Array 
 /** How many bytes follow each control code, from GetExtCtrlCodeLength in string_util.c. */
 const CONTROL = [0, 1, 1, 1, 3, 1, 1, 0, 1, 0, 0, 2, 1, 1, 1, 0, 2, 1, 1, 1, 1, 0, 0, 0, 0]
 /** Reads spoken words; null when it isn't text, '' when part of it is filled in by code. */
-export function words(b: Uint8Array, at: number, sign = false): string | null {
+export function words(b: Uint8Array, at: number, sign = false, fill?: (slot: number) => string | null): string | null {
   let out = '', holes = false
   const run: number[] = [], flush = () => { out += gen3Codec.decode(Uint8Array.from(run)); run.length = 0 }
   for (let o = at; o < at + 2000 && o < b.length; o++) {
@@ -61,7 +61,7 @@ export function words(b: Uint8Array, at: number, sign = false): string | null {
     flush()
     if (c === 0xfe || c === 0xfa) out += sign ? '\n' : ' '
     else if (c === 0xfb) out += '\n'
-    else if (c === 0xfd) { const v = b[++o]; if (v === 1) out += '{player}'; else if (v === 6) out += 'your rival'; else holes = true }
+    else if (c === 0xfd) { const v = b[++o], w = v === 1 ? null : fill?.(v); if (v === 1) out += '{player}'; else if (v === 5) continue; else if (typeof w === 'string') out += w; else if (v === 6) out += 'your rival'; else holes = true }
     else if (c === 0xfc) o += CONTROL[b[o + 1]] === undefined ? 1 : 1 + CONTROL[b[o + 1]]
     else o++ // arrows and button pictures
   }
