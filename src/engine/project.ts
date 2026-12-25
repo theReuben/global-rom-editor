@@ -114,7 +114,8 @@ interface ObjectBase {
   showIf?: Condition | null
 }
 /** Moves that do something outside battle. A tool item can stand in for each. */
-export const FIELD_MOVES = [{ id: 'surf', name: 'Surf' }, { id: 'waterfall', name: 'Waterfall' }, { id: 'cut', name: 'Cut' }, { id: 'rocksmash', name: 'Rock Smash' }, { id: 'strength', name: 'Strength' }] as const
+export const FIELD_MOVES = [{ id: 'surf', name: 'Surf' }, { id: 'waterfall', name: 'Waterfall' }, { id: 'cut', name: 'Cut' }, { id: 'rocksmash', name: 'Rock Smash' }, { id: 'strength', name: 'Strength' },
+  { id: 'fly', name: 'Fly' }, { id: 'flash', name: 'Flash' }, { id: 'dig', name: 'Dig' }, { id: 'teleport', name: 'Teleport' }, { id: 'sweetscent', name: 'Sweet Scent' }] as const
 export type FieldMove = (typeof FIELD_MOVES)[number]['id']
 export type Obstacle = 'cut' | 'rocksmash' | 'strength'
 
@@ -197,6 +198,12 @@ export interface GameMap {
   music: string
   backdrop: 'field' | 'cave' | 'indoor'
   indoor: boolean
+  /** Pitch black until lit with Flash. */
+  dark?: boolean
+  /** Where players flying here land; left out, outside a place that heals; null, nowhere. */
+  landing?: { x: number; y: number } | null
+  /** Replaces the wild Pokémon on land after dark. */
+  night?: { rate: number; list: Encounter[] }
 }
 
 /* --------------------------------------------------------------- events */
@@ -429,6 +436,13 @@ export interface Rules {
   sharedExp: boolean
   shinyOdds: number
   running: boolean
+  /** Story switch that must be on first; left out, from the start. */
+  dexAfter?: string
+  runAfter?: string
+  /** Leaves the Pokédex out altogether. */
+  noDex?: boolean
+  /** Badge needed before a move works outside battle. */
+  fieldBadges?: Partial<Record<FieldMove, string>>
   /** Offers to name Pokémon you catch or are given; on unless turned off. */
   nicknames?: boolean
   /** Money lost on a blackout, percent. */
@@ -543,7 +557,7 @@ export function emptyMap(id: string, name: string, w: number, h: number, tileset
 export const isWater = (k: TileKind) => k === 'water' || k === 'waterfall'
 
 /** Every list of wild Pokémon a map has. */
-export const wildLists = (m: GameMap): Encounter[][] => [m.encounters.list, m.water?.list ?? [], m.fishing ?? []]
+export const wildLists = (m: GameMap): Encounter[][] => [m.encounters.list, m.night?.list ?? [], m.water?.list ?? [], m.fishing ?? []]
 
 /** Behaviour of a cell: the topmost tile with an opinion wins; `solid` overrides. */
 export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {

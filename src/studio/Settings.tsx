@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { musicFor, type Moment, type Project, type Rules } from '../engine/project'
+import { FIELD_MOVES, musicFor, type Moment, type Project, type Rules } from '../engine/project'
 import { edit, studio, useProject } from './store'
 import { Button, Check, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField } from './ui'
 import { characterChoices, itemChoices, musicChoices } from './lists'
+import { SwitchPicker } from './maps/Blocks'
 import { MapPoint } from './maps/MapPoint'
 
 const PRESETS: { name: string; note: string; rules: Partial<Rules> }[] = [
@@ -40,11 +41,20 @@ export function SettingsTab() {
       <SelectField label="Battle mechanics" value={String(r.mechanics)} options={[3, 4, 5, 6, 7, 8, 9].map((g) => ({ id: String(g), name: `Generation ${g}` }))} onChange={(v) => set('Change mechanics', (d) => { d.rules.mechanics = Number(v) as Rules['mechanics'] })} />
       <Check label="The whole party gains experience" checked={r.sharedExp} onChange={(v) => set('Change rules', (d) => { d.rules.sharedExp = v })} /><Check label="Hold Shift to run" checked={r.running} onChange={(v) => set('Change rules', (d) => { d.rules.running = v })} />
       <Check label="Offer to nickname new Pokémon" checked={r.nicknames !== false} onChange={(v) => set('Change rules', (d) => { d.rules.nicknames = v })} />
+      <Check label="Has a Pokédex" checked={!r.noDex} onChange={(v) => set('Change rules', (d) => { d.rules.noDex = !v || undefined })} />
+      {!r.noDex && <AfterSwitch label="The Pokédex comes after a story switch" value={r.dexAfter} onChange={(v) => set('Change rules', (d) => { d.rules.dexAfter = v })} />}
+      {r.running && <AfterSwitch label="Running comes after a story switch" value={r.runAfter} onChange={(v) => set('Change rules', (d) => { d.rules.runAfter = v })} />}
       <div className="cols"><NumberField label="Shiny odds: 1 in" hint="0 turns shinies off" value={r.shinyOdds} max={65536} onChange={(v) => set('Change shiny odds', (d) => { d.rules.shinyOdds = v }, 'shiny')} /><NumberField label="Money lost when beaten (%)" value={r.blackoutLoss} max={100} onChange={(v) => set('Change rules', (d) => { d.rules.blackoutLoss = v }, 'loss')} /></div></section>
+    {!!p.badges?.length && <section><h2>Moves outside battle</h2><p className="hint">Which badge players need before each one works.</p>
+      <div className="cols three">{FIELD_MOVES.map((m) => <Field key={m.id} label={m.name}>{(id) => <Picker id={id} label={m.name} value={r.fieldBadges?.[m.id] ?? ''} none="No badge" choices={p.badges!.map((b) => ({ id: b.id, name: b.name }))} onChange={(v) => set('Change rules', (d) => { d.rules.fieldBadges = { ...d.rules.fieldBadges, [m.id]: v || undefined } })} />}</Field>)}</div></section>}
     <section><h2>Credits</h2><p className="hint">Shown in the finished game. Please keep credit for art and music made by other people.{p.credits.some((c) => c.from) && ' Credits for library assets stay with the game.'}</p>
       {p.credits.slice(0, 40).map((c, i) => c.from ? <div className="fixedcredit" key={i}><strong>{c.what}</strong><small>{c.who}</small></div> : <div className="row credit" key={i}><input type="text" aria-label="What" value={c.what} onChange={(e) => set('Change credits', (d) => { d.credits[i].what = e.target.value }, 'credits')} /><input type="text" aria-label="Who" value={c.who} onChange={(e) => set('Change credits', (d) => { d.credits[i].who = e.target.value }, 'credits')} /><IconButton icon="x" label={`Remove credit for ${c.what}`} onClick={() => set('Remove credit', (d) => { d.credits.splice(i, 1) })} /></div>)}
       {p.credits.length > 40 && <p className="hint">And {p.credits.length - 40} more.</p>}
       <Button small icon="plus" onClick={() => set('Add credit', (d) => { d.credits.unshift({ what: '', who: '' }) })}>Add a credit</Button></section>
     {spot && <MapPoint plain title="Where does the game start?" value={studio().project.start} onClose={() => setSpot(false)} onPick={(at) => { set('Move the starting point', (d) => { Object.assign(d.start, at) }); setSpot(false) }} />}
   </main>
+}
+
+function AfterSwitch({ label, value, onChange }: { label: string; value: string | undefined; onChange: (v: string | undefined) => void }) {
+  return <><Check label={label} checked={value !== undefined} onChange={(v) => onChange(v ? '' : undefined)} />{value !== undefined && <SwitchPicker value={value} onChange={onChange} />}</>
 }

@@ -22,6 +22,8 @@ export interface Mon {
   friendship: number
   /** Walked at the front of the party. */
   steps?: number
+  /** Where and at what level it joined the player. */
+  met?: { map: string; level: number }
 }
 
 const stats = (f: () => number) => Object.fromEntries(STATS.map((s) => [s, f()])) as Stats

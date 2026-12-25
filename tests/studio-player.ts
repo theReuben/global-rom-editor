@@ -60,7 +60,7 @@ export class Player {
   }
   async walk(dir: 'Up' | 'Down' | 'Left' | 'Right', ticks = 24) { this.key('keydown', `Arrow${dir}`); await this.run(ticks); this.key('keyup', `Arrow${dir}`); await this.run(18) }
   /** Starts a script and lets the test drive it. */
-  async script(blocks: Block[]) { await this.run(20); const t = { done: false }; void this.game.run(blocks, null).then(() => { t.done = true }, (e) => { this.error ??= e }); return t }
+  async script(blocks: Block[]) { await this.run(20); const t = { done: false }; this.game.next = () => this.game.run(blocks, null).then(() => { t.done = true }); await this.run(3); return t }
   /** Runs a script to its end, always pressing A. */
   async play(blocks: Block[], most = 6000) { const t = await this.script(blocks); await this.until(() => t.done, most) }
   stop() { this.game.stop() }

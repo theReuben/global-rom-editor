@@ -1,13 +1,14 @@
 /** Windows, menus and text boxes. Everything here is drawn at game size. */
 import type { Item, Species } from './project'
 import { applyItem } from './battle/session'
-import type { FieldMove } from './project'
+import { FIELD_MOVES, type FieldMove } from './project'
 import { evolutionFor } from './evolution'
 import { maxPp, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
 import { drawText, LINE, textWidth, wrapText } from './font'
 import type { Game } from './game'
 import { spriteFrame } from './images'
+import { storage } from './screens'
 import { addItem } from './state'
 
 type Ctx = CanvasRenderingContext2D
@@ -52,6 +53,7 @@ const FIELD_HINT: Record<FieldMove, string> = {
   cut: 'Stand facing something you could cut down to use this.',
   rocksmash: 'Stand facing something you could break to use this.',
   strength: 'With this you can push heavy things out of the way.',
+  fly: '', flash: '', dig: '', teleport: '', sweetscent: '',
 }
 
 export class UI {
@@ -233,7 +235,7 @@ export class UI {
     this.c.fillStyle = 'rgba(255,255,255,.08)'
     for (let y = 0; y < this.H; y += 16) for (let x = (y / 16) % 2 ? 0 : 16; x < this.W; x += 32) this.c.fillRect(x, y, 16, 16)
   }
-  private title(t: string, right = '') {
+  title(t: string, right = '') {
     this.c.fillStyle = '#383450'; this.c.fillRect(0, 0, this.W, 17)
     drawText(this.c, t, 8, 5, { color: '#fff', shadow: '#6c6890' })
     if (right) drawText(this.c, right, this.W - 8, 5, { color: '#fff', shadow: '#6c6890', align: 'right' })
@@ -282,11 +284,18 @@ export class UI {
           continue
         }
         const m = list[i]
-        const act = await this.choose(['Summary', 'Switch', m.item ? 'Take item' : 'Give item', 'Rename', 'Cancel'], { above: this.H - 2 })
-        if (act === 0) await this.summary(list, i)
-        if (act === 1) moving = i
-        if (act === 3) await g.rename(m)
-        if (act === 2) {
+        const out = FIELD_MOVES.filter((f) => !FIELD_HINT[f.id] && m.moves.some((x) => x.id === f.id || g.p.moves[x.id]?.basedOn === f.id))
+        const acts = [...out.map((f) => f.name), 'Summary', 'Switch', m.item ? 'Take item' : 'Give item', 'Rename', 'Cancel']
+        const act = await this.choose(acts, { above: this.H - 2, rows: 9 })
+        if (act >= 0 && act < out.length) {
+          const no = m.hp > 0 ? g.fieldMove(out[act].id, m) : `${monName(g.p, m)} is too tired.`
+          if (!no) return -1
+          await this.say(no)
+        }
+        if (acts[act] === 'Summary') await this.summary(list, i)
+        if (acts[act] === 'Switch') moving = i
+        if (acts[act] === 'Rename') await g.rename(m)
+        if (acts[act] === 'Take item' || acts[act] === 'Give item') {
           if (m.item) { await this.say(`Took the ${g.p.items[m.item]?.name ?? 'item'} from ${monName(g.p, m)}.`); addItem(g.s, m.item, 1); m.item = '' }
           else {
             const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'mega' || it.effect.kind === 'heal' || it.effect.kind === 'evolve')
@@ -305,7 +314,7 @@ export class UI {
 
   async summary(list: Mon[], at: number) {
     const g = this.g
-    let i = at, page = 0
+    let i = at, page = 0, row2 = -1, held = -1
     const close = g.overlay(() => {
       const m = list[i], s: Species = g.p.species[m.species]
       this.screen('#7888c8')
@@ -324,6 +333,9 @@ export class UI {
         row(0, 'Species', s.name); row(1, 'Nature', nat); row(2, 'Ability', g.gd.abilityName(m.ability)); row(3, 'Item', g.p.items[m.item]?.name ?? 'None')
         row(4, 'EXP.', String(m.exp)); row(5, 'Next level', m.level >= MAX_LEVEL ? '-' : String(expForLevel(s.growth, m.level + 1) - m.exp))
         this.c.fillStyle = '#d8d8e0'; this.c.fillRect(x + 10, 111, w - 20, 3); this.c.fillStyle = '#48a0e8'; this.c.fillRect(x + 10, 111, Math.round((w - 20) * expProgress(s.growth, m.exp)), 3)
+        const met = m.met && g.p.maps[m.met.map]
+        wrapText(g.gd.abilityDesc(m.ability), w - 20).slice(0, 2).forEach((l, k) => drawText(this.c, l, x + 10, 119 + k * 11, { color: SOFT }))
+        if (met) drawText(this.c, clip(`Met at Lv${m.met!.level}, ${met.name}`, w - 20), x + 10, 143, { color: BLUE })
       } else if (page === 1) {
         const st = monStats(g.p, m)
         row(0, 'HP', `${m.hp}/${st.hp}`)
@@ -334,15 +346,33 @@ export class UI {
         drawText(this.c, d.name, x + 51, y + 2)
         drawText(this.c, `PP ${mv.pp}/${maxPp(g.gd.ppOf, mv)}`, x + w - 10, y + 15, { align: 'right', color: SOFT })
         drawText(this.c, d.category === 'Status' ? 'Status' : `Pow ${d.power || '-'}`, x + 51, y + 15, { color: SOFT })
+        if (row2 === r) { this.c.strokeStyle = held === r ? '#e8a848' : '#f07058'; this.c.strokeRect(x + 6.5, y - 3.5, w - 13, 27) }
+        if (held === r && row2 !== r) { this.c.strokeStyle = '#e8a848'; this.c.strokeRect(x + 6.5, y - 3.5, w - 13, 27) }
       })
+      if (page === 2 && row2 >= 0) {
+        const d = g.gd.move(m.moves[row2].id)
+        panel(this.c, 4, 21, 84, this.H - 25)
+        drawText(this.c, d.category, 46, 30, { align: 'center', color: BLUE })
+        drawText(this.c, `Power ${d.power || '-'}`, 14, 44); drawText(this.c, `Acc. ${d.accuracy || '-'}`, 14, 56)
+        wrapText(d.desc, 68).slice(0, 7).forEach((l, k) => drawText(this.c, l, 12, 71 + k * 11, { color: SOFT }))
+      }
     })
     try {
       for (;;) {
         await g.frame()
+        if (row2 >= 0) {
+          const v = g.input.hit('down') ? 1 : g.input.hit('up') ? -1 : 0, moves = list[i].moves
+          if (v) { row2 = (row2 + v + moves.length) % moves.length; g.sound.play('move') }
+          if (g.input.hit('a')) { g.sound.play('select'); if (held < 0) held = row2; else { [moves[held], moves[row2]] = [moves[row2], moves[held]]; held = -1 } }
+          if (g.input.hit('b')) { if (held >= 0) held = -1; else row2 = -1; g.sound.play('cancel') }
+          g.input.swallow()
+          continue
+        }
+        if (page === 2 && g.input.hit('a') && list[i].moves.length) { row2 = 0; g.input.swallow(); g.sound.play('select'); continue }
         const n = g.input.hit('right') || g.input.hit('a') ? 1 : g.input.hit('left') ? -1 : 0
         if (n) { page = (page + n + 3) % 3; g.sound.play('move') }
         const v = g.input.hit('down') ? 1 : g.input.hit('up') ? -1 : 0
-        if (v && list[i + v]) { i += v; g.sound.play('move') }
+        if (v && list[i + v]) { i += v; g.cry(list[i].species) }
         if (g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return }
       }
     } finally { close() }
@@ -404,7 +434,7 @@ export class UI {
   private async useFromBag(it: Item) {
     const g = this.g
     const e = it.effect
-    if (e.kind === 'tool') return this.say(FIELD_HINT[e.move])
+    if (e.kind === 'tool') { const no = FIELD_HINT[e.move] || g.fieldMove(e.move, null, it.name); return no ? this.say(no) : undefined }
     if (['repel', 'escape', 'rod'].includes(e.kind)) {
       const no = g.fieldItem(it)
       return no ? this.say(no) : undefined
@@ -507,23 +537,7 @@ export class UI {
     } finally { wallet() }
   }
 
-  async storage() {
-    const g = this.g
-    for (;;) {
-      const act = await this.choose(['Take out', 'Put away', 'Close'], { y: 4 })
-      if (act < 0 || act === 2) return
-      const taking = act === 0
-      const from = taking ? g.s.box : g.s.party, to = taking ? g.s.party : g.s.box
-      if (!from.length) { await this.say('There are no Pokémon in storage.'); continue }
-      if (taking && to.length >= 6) { await this.say('Your party is full.'); continue }
-      const i = await this.choose(from.map((m) => monName(g.p, m)), { rows: 8, w: 130, right: from.map((m) => `Lv${m.level}`) })
-      if (i < 0) continue
-      if (!taking && from.filter((m, k) => k !== i && m.hp > 0).length === 0) { await this.say("That's your last healthy Pokémon!"); continue }
-      const [m] = from.splice(i, 1)
-      to.push(m)
-      await this.say(taking ? `${monName(g.p, m)} joined your party.` : `${monName(g.p, m)} was put in storage.`)
-    }
-  }
+  storage() { return storage(this.g) }
 }
 
 /** Sprite sheets with a second animation frame below only show the first. */

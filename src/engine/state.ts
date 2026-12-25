@@ -35,6 +35,12 @@ export interface GameState {
   gone: Record<string, true>
   /** Words the player typed in. */
   texts: Record<string, string>
+  /** Outdoor maps the player has set foot on. */
+  visited: Record<string, true>
+  /** The last of them, for knowing where a building stands. */
+  outside: string
+  /** The dark map that has been lit. */
+  lit?: string
   /** How the last battle ended. */
   last?: 'win' | 'lose' | 'run' | 'caught'
   options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
@@ -45,7 +51,7 @@ export function newState(p: Project, over: Partial<GameState> = {}): GameState {
   return {
     version: 1, name, sprite, map, x, y, dir, rest: { map, x, y, dir }, party: [], box: [],
     bag: Object.fromEntries(p.startItems.filter((i) => p.items[i.item]).map((i) => [i.item, i.qty])),
-    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, seconds: 0,
+    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, visited: {}, outside: '', seconds: 0,
     options: { textSpeed: 2, music: 0.6, sound: 0.7 }, ...over,
   }
 }
@@ -104,6 +110,7 @@ export function addItem(s: GameState, id: string, n: number) {
 /** Adds to the party, or to storage when the party is full. */
 export function obtain(s: GameState, m: Mon): 'party' | 'box' {
   s.seen[m.species] = s.owned[m.species] = true
+  m.met ??= { map: s.map, level: m.level }
   if (s.party.length < 6) { s.party.push(m); return 'party' }
   s.box.push(m)
   return 'box'

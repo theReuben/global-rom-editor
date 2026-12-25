@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
 import { freshId, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
+import { landingOf } from '../../engine/region'
 import { edit, editMap, go, openMap, useProject } from '../store'
 import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField, toast } from '../ui'
 import { characterChoices, itemChoices, mapChoices, musicChoices, speciesChoices, trainerChoices } from '../lists'
@@ -102,21 +103,21 @@ function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
   </>
 }
 
-type Where = 'land' | 'water' | 1 | 2 | 3
+type Where = 'land' | 'night' | 'water' | 1 | 2 | 3
 const WHERE: { id: Where; name: string; hint: string }[] = [
-  { id: 'land', name: 'Grass and caves', hint: 'Found in tall grass and on cave floors.' }, { id: 'water', name: 'Surfing', hint: 'Found while surfing on water tiles.' },
+  { id: 'land', name: 'Grass and caves', hint: 'Found in tall grass and on cave floors.' }, { id: 'night', name: 'At night', hint: 'If there are any, these replace the ones in grass and caves after dark.' }, { id: 'water', name: 'Surfing', hint: 'Found while surfing on water tiles.' },
   { id: 1, name: 'Old rod', hint: 'Caught with a basic fishing rod.' }, { id: 2, name: 'Good rod', hint: 'Caught with a better fishing rod.' }, { id: 3, name: 'Super rod', hint: 'Caught with the best fishing rod.' },
 ]
 function WildPokemon({ map }: { map: GameMap }) {
   const p = useProject()
-  const count = (w: Where) => (w === 'land' ? map.encounters.list : w === 'water' ? (map.water?.list ?? []) : (map.fishing ?? []).filter((e) => e.rod === w)).length
+  const count = (w: Where) => (w === 'land' ? map.encounters.list : w === 'night' ? (map.night?.list ?? []) : w === 'water' ? (map.water?.list ?? []) : (map.fishing ?? []).filter((e) => e.rod === w)).length
   const [where, setWhere] = useState<Where>(() => WHERE.find((w) => count(w.id))?.id ?? 'land')
   /** The live list this choice edits; fishing keeps all rods in one. */
-  const listOf = (m: GameMap): Encounter[] => (where === 'land' ? m.encounters.list : where === 'water' ? (m.water ??= { rate: 5, list: [] }).list : (m.fishing ??= []))
-  const all: Encounter[] = where === 'land' ? map.encounters.list : where === 'water' ? (map.water?.list ?? []) : (map.fishing ?? [])
+  const listOf = (m: GameMap): Encounter[] => (where === 'land' ? m.encounters.list : where === 'night' ? (m.night ??= { rate: m.encounters.rate, list: [] }).list : where === 'water' ? (m.water ??= { rate: 5, list: [] }).list : (m.fishing ??= []))
+  const all: Encounter[] = where === 'land' ? map.encounters.list : where === 'night' ? (map.night?.list ?? []) : where === 'water' ? (map.water?.list ?? []) : (map.fishing ?? [])
   const shown = all.map((e, i) => ({ e, i })).filter(({ e }) => typeof where !== 'number' || (e as { rod?: number }).rod === where)
   const total = shown.reduce((n, { e }) => n + e.weight, 0)
-  const rate = where === 'water' ? map.water?.rate : where === 'land' ? map.encounters.rate : undefined
+  const rate = where === 'water' ? map.water?.rate : where === 'night' ? map.night?.rate : where === 'land' ? map.encounters.rate : undefined
   const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
   return <section><h3>Wild Pokémon</h3>
     <SelectField label="Where" value={String(where)} options={WHERE.map((w) => ({ id: String(w.id), name: count(w.id) ? `${w.name} (${count(w.id)})` : w.name }))} onChange={(v) => setWhere(WHERE.find((w) => String(w.id) === v)!.id)} />
@@ -128,7 +129,7 @@ function WildPokemon({ map }: { map: GameMap }) {
       <div className="row"><input type="range" aria-label="How common" min={1} max={100} value={e.weight} onChange={(ev) => set('Change how common', (m) => { listOf(m)[i].weight = Number(ev.target.value) }, 'enc')} /><output>{Math.round((e.weight / total) * 100)}%</output></div>
     </div>)}
     <Picker label="Add a wild Pokémon" value="" empty="Add a Pokémon…" choices={() => speciesChoices(p)} onChange={(v) => set('Add wild Pokémon', (m) => { listOf(m).push({ species: v, min: 3, max: 5, weight: 30, ...(typeof where === 'number' ? { rod: where } : {}) } as Encounter) })} />
-    {rate !== undefined && shown.length > 0 && <Field label="How often">{(id) => <input id={id} type="range" min={1} max={40} value={rate} onChange={(e) => set('Change how often', (m) => { const t = where === 'water' ? m.water : m.encounters; if (t) t.rate = Number(e.target.value) }, 'rate')} />}</Field>}
+    {rate !== undefined && shown.length > 0 && <Field label="How often">{(id) => <input id={id} type="range" min={1} max={40} value={rate} onChange={(e) => set('Change how often', (m) => { const t = where === 'water' ? m.water : where === 'night' ? m.night : m.encounters; if (t) t.rate = Number(e.target.value) }, 'rate')} />}</Field>}
   </section>
 }
 
@@ -150,6 +151,8 @@ export function MapSettings({ map }: { map: GameMap }) {
     <Field label="Music">{(id) => <Picker id={id} label="Music" value={map.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (m) => { m.music = v })} />}</Field>
     <SelectField label="Battle background" value={map.backdrop} options={[{ id: 'field', name: 'Field' }, { id: 'cave', name: 'Cave' }, { id: 'indoor', name: 'Indoors' }]} onChange={(v) => set('Change background', (m) => { m.backdrop = v })} />
     <Check label="Indoors" hint="Hides the name banner and joined maps" checked={map.indoor} onChange={(v) => set('Change indoors', (m) => { m.indoor = v })} />
+    <Check label="Dark" hint="Only a small light around the player until someone uses Flash" checked={!!map.dark} onChange={(v) => set('Change light', (m) => { m.dark = v || undefined })} />
+    {!map.indoor && map.backdrop !== 'cave' && <Landing map={map} />}
     <WildPokemon map={map} />
     <section><h3>Joined maps</h3><p className="hint">Walk off one edge and straight onto the next map.</p>
       {EDGES.map(({ id: e, name }) => <div key={e} className="row joined"><span>{name}</span>
@@ -165,6 +168,13 @@ export function MapSettings({ map }: { map: GameMap }) {
       {(size.w < map.w || size.h < map.h) && <p className="hint">Anything outside the new size is removed. You can undo this.</p>}
     </Dialog>}
   </div>
+}
+function Landing({ map }: { map: GameMap }) {
+  const p = useProject(), [spot, setSpot] = useState(false), at = landingOf(p, map)
+  const set = (v: GameMap['landing']) => editMap('Change flying', map.id, (m) => { if (v === undefined) delete m.landing; else m.landing = v })
+  return <><Check label="Can be flown to" hint={map.landing === undefined ? (at ? 'Lands outside the place that heals' : 'Choose a spot, or add a building that heals') : undefined} checked={!!at} onChange={(v) => { if (!v) return set(null); if (landingOf(p, { ...map, landing: undefined })) set(undefined); else setSpot(true) }} />
+    {at && <Button small onClick={() => setSpot(true)}>Choose where to land…</Button>}
+    {spot && <MapPoint plain stay title={`Where do players land in ${map.name}?`} value={{ map: map.id, ...(at ?? { x: Math.floor(map.w / 2), y: Math.floor(map.h / 2) }) }} onClose={() => setSpot(false)} onPick={(to) => { set({ x: to.x, y: to.y }); setSpot(false) }} />}</>
 }
 function groundFill(m: GameMap): number {
   // The commonest ground tile reads as "more of the same".

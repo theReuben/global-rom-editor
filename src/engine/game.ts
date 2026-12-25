@@ -16,6 +16,8 @@ import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
 import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project } from './project'
+import { landingOf } from './region'
+import { playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
@@ -228,7 +230,7 @@ export class Game {
       this.stage.veil = 1
       this.fade = 0
       await this.scene(() => this.run(intro.script, null))
-    } else void this.fadeTo(0)
+    } else void this.fadeTo(0).catch(() => {})
     this.arrive()
     let turning = 0
     while (!this.quit) {
@@ -236,6 +238,7 @@ export class Game {
       const { input, world } = this
       const me = world.player
       if (me.mv) continue
+      if (this.next) { await this.scene(() => this.follow()); continue }
       if (this.arrived) { this.arrived = false; if (await this.welcome()) continue }
       if (input.hit('start')) { input.swallow(); await this.scene(() => this.menu()); continue }
       if (input.hit('a')) { input.swallow(); await this.interact(); continue }
@@ -276,7 +279,7 @@ export class Game {
       await this.wait(14)
       return
     }
-    const frames = this.p.rules.running && input.held('run') ? RUN : WALK
+    const frames = this.p.rules.running && (!this.p.rules.runAfter || this.s.switches[this.p.rules.runAfter]) && input.held('run') ? RUN : WALK
     if (r.kind === 'hop') { this.sound.play('hop'); world.begin(me, dir, 26, true) }
     else if (r.kind === 'push') {
       this.sound.play('bump')
@@ -335,6 +338,8 @@ export class Game {
     const m = this.world.map
     this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
     this.sound.music(m.music)
+    if (!m.indoor && m.backdrop !== 'cave') { this.s.visited[m.id] = true; this.s.outside = m.id }
+    if (!m.dark) { this.s.lit = undefined; this.glow = 0 }
     this.arrived = true
   }
 
@@ -408,7 +413,7 @@ export class Game {
     if (e.kind === 'escape') {
       const out = s.out
       if (!out || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
-      this.next = async () => { addItem(s, it.id, -1); await this.ui.say(`{player} used the ${it.name}!`, { auto: 30 }); await this.warp(out) }
+      this.next = async () => { addItem(s, it.id, -1); await this.ui.say(`{player} used the ${it.name}!`, { auto: 30 }); await this.spin(); await this.warp(out) }
       return null
     }
     if (e.kind === 'rod') {
@@ -424,6 +429,59 @@ export class Game {
       return null
     }
     return "It can't be used right now."
+  }
+
+  /** Starts a move that works anywhere; returns why not, if it can't. */
+  fieldMove(move: FieldMove, by: Mon | null, tool = ''): string | null {
+    const { world, s, p } = this, map = world.map, name = FIELD_MOVES.find((f) => f.id === move)!.name
+    if (!world.allowed(move)) { const b = p.badges?.find((x) => x.id === p.rules.fieldBadges?.[move]); return `You need the ${b?.name} to use ${name} out here.` }
+    const used = () => this.ui.say(by ? `${monName(p, by)} used ${name}!` : `{player} used the ${tool}!`, { auto: 30 })
+    const outside = !map.indoor && map.backdrop !== 'cave'
+    if (move === 'fly') {
+      if (!outside) return "You can't fly from here."
+      this.next = async () => {
+        const id = await regionMap(this, true), at = id && landingOf(p, p.maps[id])
+        if (!id || !at) return
+        await used()
+        const me = world.player
+        this.sound.play('throw')
+        for (let i = 0; i < 40; i++) { this.lift = i * i * 0.09; await this.frame() }
+        me.hidden = true
+        await this.warp({ map: id, ...at, dir: 'down' })
+        for (let i = 40; i >= 0; i--) { this.lift = i * i * 0.09; await this.frame() }
+        this.lift = 0
+      }
+      return null
+    }
+    if (move === 'flash') {
+      if (!map.dark || s.lit) return "It's bright enough already."
+      this.next = async () => { await used(); this.sound.play('up'); this.glow = 0.01; s.lit = map.id; for (let i = 1; i <= 30; i++) { this.glow = i / 30; await this.frame() } }
+      return null
+    }
+    if (move === 'dig' || move === 'teleport') {
+      const out = move === 'dig' ? (map.backdrop === 'cave' ? s.out : null) : outside ? { ...s.rest } : null
+      if (!out || !p.maps[out.map]) return "It can't be used here."
+      this.next = async () => { await used(); await this.spin(); await this.warp(out) }
+      return null
+    }
+    if (move === 'sweetscent') {
+      this.next = async () => {
+        await used()
+        await this.wait(40)
+        const me = world.player, wild = world.rollEncounter(kindAt(p, map, me.x, me.y), this.random, true)
+        if (wild) await this.wild(wild.species, wild.level)
+        else await this.ui.say('Nothing came.')
+      }
+      return null
+    }
+    return "It can't be used right now."
+  }
+  /** How high above the ground the player is, while flying. */
+  private lift = 0
+  private glow = 0
+  private async spin() {
+    const me = this.world.player, turn: Dir[] = ['down', 'left', 'up', 'right']
+    for (let i = 0; i < 24; i++) { me.dir = turn[Math.floor(i / 3) % 4]; await this.frame() }
   }
 
   /** Learns a move outside battle, forgetting another if there's no room. */
@@ -520,7 +578,7 @@ export class Game {
     this.sound.music(music)
     await this.intro()
     const scene = new BattleScene(this)
-    void this.fadeTo(0, 12, '16,16,24')
+    void this.fadeTo(0, 12, '16,16,24').catch(() => {})
     const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random })
     await this.fadeTo(1, 12)
     const party = [...this.s.party]
@@ -531,7 +589,7 @@ export class Game {
       if (canLose) for (const m of this.s.party) healMon(this.p, m, this.gd.ppOf)
       else await this.blackout()
     }
-    void this.fadeTo(0)
+    void this.fadeTo(0).catch(() => {})
     return result
   }
 
@@ -676,16 +734,18 @@ export class Game {
     this.sound.play('select')
     let at = 0
     for (;;) {
-      const items = [...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
-      at = await this.ui.choose(items, { initial: at, y: 4 })
+      const { rules } = this.p, me = this.s.name.trim() || 'You'
+      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
+      at = await this.ui.choose(items, { initial: at, y: 2, rows: 10 })
       const pick = items[at]
       if (at < 0 || pick === 'Close') return
-      if (pick === 'Pokémon') await this.ui.party()
+      if (at === items.indexOf(me)) await playerCard(this)
+      else if (pick === 'Pokédex') await pokedex(this)
+      else if (pick === 'Map') await regionMap(this)
+      if (pick === 'Pokémon') { await this.ui.party(); if (await this.follow()) return }
       if (pick === 'Bag') {
         await this.ui.bag()
-        const go = this.next
-        this.next = null
-        if (go) { await go(); return }
+        if (await this.follow()) return
       }
       if (pick === 'Save') await this.save()
       if (pick === 'Options') await this.options()
@@ -697,6 +757,13 @@ export class Game {
         return
       }
     }
+  }
+  /** Does what a menu asked for, now that it has closed. */
+  private async follow(): Promise<boolean> {
+    const go = this.next
+    this.next = null
+    if (go) await go()
+    return !!go
   }
   /** The end of the story: credits roll, then back to the title. */
   async finale() {
@@ -838,6 +905,7 @@ export class Game {
       if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
     }
     for (const q of parts) this.drawLayer(q.map, 'over', q.dx * TILE - camX, q.dy * TILE - camY)
+    if (world.map.dark) this.drawDark(Math.round(me.x * TILE + ox + 8 - camX), Math.round(me.y * TILE + oy - camY))
     for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x - 1, y - 32, 18, 18, '#e8e4f0'); drawText(c, e.emote, x + 8, y - 27, { color: e.emote === '♪' || e.emote === 'Zz' ? '#4878c8' : e.emote === '…' ? '#605c74' : '#e04848', shadow: null, align: 'center' }) }
     if (this.banner.t > 0) {
       const t = this.banner.t, y = t > 118 ? -((t - 118) * 2) : t < 12 ? -((12 - t) * 2) : 0
@@ -847,6 +915,21 @@ export class Game {
     }
   }
 
+  /** Leaves a pool of light around the player. */
+  private drawDark(x: number, y: number) {
+    const { c, W, H } = this
+    // A saved game remembers the light but not how far it had spread.
+    const k = this.s.lit ? this.glow || 1 : 0
+    if (k >= 1) return
+    const rad = 30 + k * Math.max(W, H)
+    c.fillStyle = '#080810'
+    for (let j = 0; j < H; j++) {
+      const d = j - y, half = Math.abs(d) < rad ? Math.round(Math.sqrt(rad * rad - d * d)) : 0
+      if (!half) { c.fillRect(0, j, W, 1); continue }
+      if (x - half > 0) c.fillRect(0, j, x - half, 1)
+      if (x + half < W) c.fillRect(x + half, j, W - x - half, 1)
+    }
+  }
   private drawTile(map: GameMap, v: number, x: number, y: number, rows = TILE) {
     if (!v) return
     const t = this.p.tilesets[map.tilesets[cellSlot(v)]]
@@ -906,6 +989,7 @@ export class Game {
       lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
     }
+    if (!o) lift += Math.round(this.lift)
     const afloat = !o && isWater(kindAt(this.p, map, e.x, e.y))
     if (afloat) {
       const bob = Math.floor(this.ticks / 24) % 2

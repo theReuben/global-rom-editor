@@ -1,6 +1,7 @@
 /** Where things are and where they may go. No drawing, no input. */
 import { DELTA, isWater, kindAt, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type MapObject, type Project, type TileKind } from './project'
-import { holds, type GameState } from './state'
+import { timeOfDay } from './evolution'
+import { holds, hourOf, type GameState } from './state'
 
 export interface Entity {
   id: string
@@ -97,8 +98,14 @@ export class World {
     }) ?? null
   }
 
+  /** Some games want a badge before a move works out here. */
+  allowed(move: FieldMove): boolean {
+    const id = this.p.rules.fieldBadges?.[move]
+    return !id || !!this.s.badges[id] || !this.p.badges?.some((b) => b.id === id)
+  }
   /** Does someone in the party, or something in the bag, make this possible? */
   can(move: FieldMove): boolean {
+    if (!this.allowed(move)) return false
     return this.s.party.some((m) => m.moves.some((x) => x.id === move || this.p.moves[x.id]?.basedOn === move)) ||
       Object.keys(this.s.bag).some((id) => { const e = this.p.items[id]?.effect; return e?.kind === 'tool' && e.move === move })
   }
@@ -171,9 +178,9 @@ export class World {
   }
 
   /** Something wild appears? `random` returns 0..1. */
-  rollEncounter(tile: TileKind, random: () => number): { species: string; level: number } | null {
-    const { rate, list } = (tile === 'water' ? this.map.water : tile === 'grass' || tile === 'cave' ? this.map.encounters : null) ?? { rate: 0, list: [] }
-    if (!list.length || random() * 100 >= rate) return null
+  rollEncounter(tile: TileKind, random: () => number, sure = false): { species: string; level: number } | null {
+    const { rate, list } = (tile === 'water' ? this.map.water : tile === 'grass' || tile === 'cave' ? (this.map.night?.list.length && timeOfDay(hourOf(this.s)) === 'night' ? this.map.night : this.map.encounters) : null) ?? { rate: 0, list: [] }
+    if (!list.length || (!sure && random() * 100 >= rate)) return null
     const wild = this.pick(list, random)
     // Repellent only holds off those weaker than whoever leads.
     const lead = this.s.party.find((m) => m.hp > 0)

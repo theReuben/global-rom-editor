@@ -153,6 +153,8 @@ export class GameDex {
     return this.dex.abilities.get(id).name || '—'
   }
 
+  abilityDesc(id: string): string { const a = this.dex.abilities.get(id); return a.shortDesc || a.desc || '' }
+
   /** Damage multiplier of an attacking type against a set of types. */
   effectiveness(type: string, against: string[]): number {
     let k = 1

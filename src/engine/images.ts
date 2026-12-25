@@ -34,10 +34,12 @@ export class Images {
     if (known !== undefined) return known
     const img = this.get(path)
     if (!img) return 64
-    const c = new OffscreenCanvas(img.width, img.height).getContext('2d', { willReadFrequently: true })!
+    // Sheets with a second frame underneath are measured by the first.
+    const h = img.height === img.width * 2 ? img.width : img.height
+    const c = new OffscreenCanvas(img.width, h).getContext('2d', { willReadFrequently: true })!
     c.drawImage(img, 0, 0)
-    const d = c.getImageData(0, 0, img.width, img.height).data
-    let y = img.height - 1
+    const d = c.getImageData(0, 0, img.width, h).data
+    let y = h - 1
     for (; y > 0; y--) { let any = false; for (let x = 0; x < img.width; x++) if (d[(y * img.width + x) * 4 + 3] > 20) { any = true; break } if (any) break }
     this.feet.set(path, y + 1)
     return y + 1
