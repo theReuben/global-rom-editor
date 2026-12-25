@@ -24,7 +24,7 @@ export function SettingsTab() {
   return <main className="page settings">
     <h1>Game settings</h1>
     <section><h2>About</h2><div className="cols"><TextField label="Title" required max={40} value={p.title} onChange={(v) => set('Rename game', (d) => { d.title = v }, 'title')} /><TextField label="Made by" value={p.author} onChange={(v) => set('Change author', (d) => { d.author = v }, 'author')} /></div>
-      <SelectField label="Screen" value={p.view} options={[{ id: 'classic', name: 'Classic (3:2, like the Game Boy Advance)' }, { id: 'wide', name: 'Widescreen (16:9)' }]} onChange={(v) => set('Change screen', (d) => { d.view = v })} /></section>
+      <SelectField label="Screen" value={p.view} options={[{ id: 'classic', name: 'Classic (3:2, like the Game Boy Advance)' }, { id: 'ds', name: 'DS (4:3, one screen)' }, { id: 'wide', name: 'Widescreen (16:9)' }]} onChange={(v) => set('Change screen', (d) => { d.view = v })} /></section>
     <section><h2>Starting out</h2>
       <div className="row"><span>Starts in <strong>{p.maps[p.start.map]?.name ?? 'nowhere'}</strong></span><Button small onClick={() => setSpot(true)}>Change…</Button></div>
       <div className="cols three"><Field label="Player looks like">{(id) => <Picker id={id} label="Player looks like" value={p.start.sprite} choices={() => characterChoices(p)} onChange={(v) => set('Change player', (d) => { d.start.sprite = v })} />}</Field>

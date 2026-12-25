@@ -5,7 +5,7 @@ import type { Game } from '../game'
 import { musicFor, type MoveCategory } from '../project'
 import { drawWeather, lightAt, multiply } from '../sky'
 import { addItem, dayTime, obtain, type GameState } from '../state'
-import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
+import { badge, frameOf, hpBar, INK, panel, shade, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
 import type { Talk } from '../friends'
@@ -533,6 +533,7 @@ export class BattleScene {
       if (this.foe[0].shown) this.box(this.foe[0], 6, 8, 104, false)
       if (this.you[0].shown) this.box(this.you[0], W - 114, H - 48 - 43, 110, true)
     }
+    if (this.g.p.look?.style) { c.fillStyle = '#181c24'; c.fillRect(0, H - 48, W, 48) }
     panel(c, 0, H - 48, W, 48, '#5c7cb8')
     this.lines(W - 28).forEach((l, i) => drawText(c, l, 14, H - 36 + i * 16))
     if (this.flash > 0) { c.fillStyle = `rgba(255,255,255,${this.flash})`; c.fillRect(0, 0, W, H) }
@@ -556,25 +557,28 @@ export class BattleScene {
     if (!img) return
     const c = this.g.c, [x, y] = this.spot(w, slot), aimed = this.aimed?.[0] === w && this.aimed[1] === slot
     if (aimed && this.g.ticks % 20 < 8) return
-    const { w: iw, h: ih } = frameOf(img)
+    const { w: iw, h: ih, n, across } = frameOf(img), later = this.g.p.look?.style, now = n > 2 && !fainted(f) ? Math.floor(this.g.ticks / 6) % n : 0, sx = across ? now * iw : 0, sy = across ? 0 : now * ih
     const foot = Math.min(ih, this.g.images.baseline(this.g.images.get(path) ? path : s.front))
     const size = f.scale * f.big, dw = Math.round(iw * size), dh = Math.round(ih * size)
     if (dw < 1) return
+    // Without frames of their own, later games' Pokémon still breathe.
+    const breath = later === 'gen5' && n < 3 && size === 1 && !fainted(f) ? Math.round(1 + Math.sin(this.g.ticks / 16 + (w === 'you' ? 2 : 0))) : 0
     const px = Math.round(x + f.dx - dw / 2), py = Math.round(y + f.dy - foot * size)
+    if (later && f.dy <= 0 && f.alpha > 0.5) shade(c, x + f.dx, y - 1, Math.max(4, Math.round(dw * 0.32)), 4)
     c.save()
     // Keep a falling sprite behind the text box / its platform.
     c.beginPath(); c.rect(0, 0, this.g.W, w === 'you' ? this.g.H - 48 : y + 6); c.clip()
     c.globalAlpha = f.alpha
-    c.drawImage(img, 0, 0, iw, ih, px, py, dw, dh)
+    c.drawImage(img, sx, sy, iw, ih, px, py + breath, dw, dh - breath)
     const tint = f.white > 0 ? { color: '#fff', much: f.white } : f.tint ?? (f.tera ? { color: f.tera, much: 0.22 + 0.1 * Math.sin(this.g.ticks / 14) } : undefined)
     if (tint) {
       const t = this.scratch
       t.width = iw; t.height = ih
       const tc = t.getContext('2d')!
-      tc.drawImage(img, 0, 0, iw, ih, 0, 0, iw, ih)
+      tc.drawImage(img, sx, sy, iw, ih, 0, 0, iw, ih)
       tc.globalCompositeOperation = 'source-in'; tc.fillStyle = tint.color; tc.fillRect(0, 0, iw, ih)
       c.globalAlpha = tint.much * f.alpha
-      c.drawImage(t, px, py, dw, dh)
+      c.drawImage(t, px, py + breath, dw, dh - breath)
     }
     c.restore()
   }
@@ -605,5 +609,7 @@ export class BattleScene {
     }
   }
 }
+/** Those with nothing left hold still. */
+const fainted = (f: Fighter) => f.hp <= 0
 const ease = (k: number) => 1 - (1 - k) ** 3
 const rnd = (n: number) => (Math.random() - 0.5) * n * 2

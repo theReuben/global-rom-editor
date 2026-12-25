@@ -1,6 +1,14 @@
 /** Decodes a project's pictures once and hands them out ready to draw. */
 import type { Assets, CharacterSprite, Dir } from './project'
 
+/** The first frame of a Pokémon's picture. More square frames may follow below it, or three and more beside it; three or more play as a loop. */
+export function frameOf(img: { width: number; height: number }): { w: number; h: number; n: number; across: boolean } {
+  const { width: w, height: h } = img
+  if (h >= w * 2 && h % w === 0) return { w, h: w, n: h / w, across: false }
+  if (w >= h * 3 && w % h === 0) return { w: h, h, n: w / h, across: true }
+  return { w, h, n: 1, across: false }
+}
+
 export class Images {
   private done = new Map<string, ImageBitmap | null>()
   private busy = new Map<string, Promise<ImageBitmap | null>>()
@@ -34,13 +42,13 @@ export class Images {
     if (known !== undefined) return known
     const img = this.get(path)
     if (!img) return 64
-    // Sheets with a second frame underneath are measured by the first.
-    const h = img.height === img.width * 2 ? img.width : img.height
-    const c = new OffscreenCanvas(img.width, h).getContext('2d', { willReadFrequently: true })!
+    // Sheets with more frames are measured by the first.
+    const { w, h } = frameOf(img)
+    const c = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!
     c.drawImage(img, 0, 0)
-    const d = c.getImageData(0, 0, img.width, h).data
+    const d = c.getImageData(0, 0, w, h).data
     let y = h - 1
-    for (; y > 0; y--) { let any = false; for (let x = 0; x < img.width; x++) if (d[(y * img.width + x) * 4 + 3] > 20) { any = true; break } if (any) break }
+    for (; y > 0; y--) { let any = false; for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 20) { any = true; break } if (any) break }
     this.feet.set(path, y + 1)
     return y + 1
   }

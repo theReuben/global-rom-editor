@@ -5,7 +5,7 @@ import { artFile, artOf, wear } from '../engine/art'
 import { baseDex } from '../engine/battle/dex'
 import { drawText } from '../engine/font'
 import { Images } from '../engine/images'
-import { dress, panel, TYPE_COLORS } from '../engine/ui'
+import { dress, DRESS, panel, TYPE_COLORS } from '../engine/ui'
 import { ImageSlot } from './database/Database'
 import { pathFor, sizeOf, titleOf, type Dropped } from './assets/import'
 import { AddFromLibrary } from './library/Library'
@@ -16,7 +16,10 @@ const SCENES: [SceneKind, string][] = [['field', 'Fields'], ['water', 'Water'], 
 const STYLES: { name: string; look: Pick<Look, 'paper' | 'frame' | 'ink'> }[] = [
   { name: 'Classic', look: {} }, { name: 'Night', look: { paper: '#28283c', frame: '#8c7cd8', ink: '#f0f0fa' } }, { name: 'Leaf', look: { paper: '#f8fcf0', frame: '#58a058', ink: '#30482c' } }, { name: 'Parchment', look: { paper: '#f8ecd0', frame: '#a87848', ink: '#503820' } },
 ]
-const COLOURS = [['paper', 'Inside', '#fcfcff'], ['frame', 'Frame', '#5c7cb8'], ['ink', 'Writing', '#403c50']] as const
+const COLOURS = [['paper', 'Inside'], ['frame', 'Frame'], ['ink', 'Writing']] as const
+const TIMES: { style: Look['style']; view: Project['view']; name: string; note: string }[] = [
+  { style: undefined, view: 'classic', name: 'Game Boy Advance', note: 'Like Generation 3: framed boxes on a 3:2 screen.' }, { style: 'gen4', view: 'ds', name: 'DS', note: 'Like Generation 4: round boxes and soft shadows on a 4:3 screen.' }, { style: 'gen5', view: 'ds', name: 'Later DS', note: 'Like Generation 5: dark, see-through boxes, and Pokémon that keep moving in battle.' },
+]
 
 export function Colour({ label, value, onChange }: { label: string; value: string; onChange: (v: string) => void }) {
   return <label className="colour"><input type="color" value={value} onChange={(e) => onChange(e.target.value)} /><span>{label}</span></label>
@@ -94,7 +97,10 @@ function BoxPreview() {
 export function LookSection() {
   const p = useProject(), look = p.look ?? {}, font = artOf(p, look.font)
   const set = (label: string, fn: (l: Look) => void, key = '') => edit(label, (d) => { fn((d.look ??= {})) }, key && `look:${key}`)
+  const base = DRESS[look.style ?? 'gen3']
   return <section><h2>Look</h2>
+    <h3>Style</h3><p className="hint">Changes the screen's shape, the boxes and the way things are drawn. Your maps and pictures stay as they are.</p>
+    <div className="cards">{TIMES.map((t) => { const on = look.style === t.style; return <button key={t.name} type="button" className={`card ${on ? 'on' : ''}`} aria-pressed={on} onClick={() => edit(`Use the ${t.name} style`, (d) => { const l = (d.look ??= {}); if (t.style) l.style = t.style; else delete l.style; d.view = t.view; delete l.paper; delete l.frame; delete l.ink })}><strong>{t.name}</strong><small>{t.note}</small></button> })}</div>
     <h3>Title screen</h3><div className="row"><ImageSlot label="Title picture" path={look.title} target="look/title.png" size={150} onSet={(v) => set('Change title picture', (l) => { l.title = v })} />
       {look.title ? <div><Check label="The picture already has the game's name on it" checked={!!look.titleHasName} onChange={(v) => set('Change title', (l) => { l.titleHasName = v || undefined })} /><Button small onClick={() => set('Remove title picture', (l) => { delete l.title; delete l.titleHasName })}>Use the drawn title screen</Button></div> : <p className="hint">Without one, the first three Pokémon stand under the game's name.</p>}</div>
     <h3>Text boxes and menus</h3><div className="row wrap lookrow"><BoxPreview />
@@ -102,7 +108,7 @@ export function LookSection() {
       <ArtSlot use="font" label="Font" value={look.font} size={48} onSet={(v) => set('Change font', (l) => { l.font = v })} />
       {font?.size !== undefined && <NumberField label="Font size" value={font.size} min={6} max={20} onChange={(v) => edit('Change font size', (d) => { d.art![font.id].size = v }, `font:${font.id}`)} />}</div>
     {look.box && <p className="hint">This frame brings its own inside and border. “Writing” still changes the text.</p>}<div className="row wrap">{STYLES.map((s) => <button key={s.name} type="button" className="boxstyle" aria-pressed={COLOURS.every(([k]) => look[k] === s.look[k])} onClick={() => set('Change text boxes', (l) => { for (const [k] of COLOURS) { if (s.look[k]) l[k] = s.look[k]; else delete l[k] } })} style={{ background: s.look.paper ?? '#fcfcff', borderColor: s.look.frame ?? '#5c7cb8', color: s.look.ink ?? '#403c50' }}>{s.name}</button>)}
-      {COLOURS.map(([k, name, base]) => <Colour key={k} label={name} value={look[k] ?? base} onChange={(v) => set('Change colours', (l) => { l[k] = v }, k)} />)}</div>
+      {COLOURS.map(([k, name]) => <Colour key={k} label={name} value={look[k] ?? base[k]} onChange={(v) => set('Change colours', (l) => { l[k] = v }, k)} />)}</div>
     <h3>Behind battles</h3><p className="hint">A map can also have its own, under Map settings.</p>
     <div className="row wrap">{SCENES.map(([k, name]) => <ArtSlot key={k} use="scene" label={name} value={look.scenes?.[k]} onSet={(v) => set('Change battle picture', (l) => { l.scenes = { ...l.scenes }; if (v) l.scenes[k] = v; else delete l.scenes[k] })} />)}</div>
   </section>

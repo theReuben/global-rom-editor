@@ -10,7 +10,7 @@ stays available as a separate mode (`rom.html`).
 | --- | --- |
 | ROM hacks | A ROM is something to import from. Output is a standalone app. |
 | Art | The app ships only original starter art. Community art arrives through an importer, with credits. |
-| Generation | Gen 3 look first. Gens 4 and 5 are later work, in 2D. |
+| Generation | Gen 3 look first. Gens 4 and 5 are styles in 2D; no 3D maps. |
 | Rules | Pick a generation's battle rules, then mix freely. |
 | Platforms | Windows, macOS and Linux. |
 
@@ -195,6 +195,14 @@ emerald-expansion. The file never leaves the computer and isn't kept.
   has, so both go through the same `story.ts`. Command sizes, menus, trades,
   waking-up places and ferry stops are found by shape, never by address.
 
+- `rom-frontier.ts` finds the Battle Frontier and phone contacts the same way:
+  each list by its shape, then checked against another one. If two places fit
+  equally well, neither is used.
+- People told apart by name in the source (reporters, the quiz lady…) are found
+  by the routines they call. Lines that can't be traced use our own words.
+- Ruby and FireRed call some routines by older names; `NOW` in `rom-story.ts`
+  matches them up.
+
 Not imported: custom code, and names for single buildings (a ROM only has the
 town's name, so rooms are numbered).
 
@@ -214,7 +222,6 @@ one small and makes it repeat without a gap.
 - Checked in two ways: the same songs read from the source and from a ROM built
   from it come out identical, note for note. The sound was compared with
   recordings from the mGBA emulator, one instrument at a time.
-- Not imported: Pokémon cries.
 
 ## Evolutions
 `src/engine/evolution.ts` decides. An evolution can need a time of day (the
@@ -288,6 +295,13 @@ and rebuilt before use (`readMon`).
 `Project.look` holds the title picture, box colours and battle scenes.
 `Project.types` and `Project.matchups` add types and change the chart.
 
+- *Style:* `look.style` is Generation 3's unless set to `gen4` or `gen5`. It
+  changes box shapes and colours (`panel`), adds ground shadows and, for Gen 5,
+  makes Pokémon breathe in battle. Choosing one also sets the DS screen
+  (256 × 192). Maps from DS games can't be imported; they are 3D.
+- *Moving Pokémon:* a picture made of three or more square frames, below or
+  beside each other, plays as a loop in battle (`frameOf`). Any size works.
+
 ## Screens: frames, backgrounds and fonts
 - `project.art` holds artwork by id; the look, maps and scenes name an id (or,
   in older projects, a file). `engine/art.ts` resolves both.
@@ -330,4 +344,4 @@ games never set it.
   parents can pass on.
 
 ## Later
-Looks in the style of Gens 4 and 5 (agreed as later work), custom window icons on Windows, signed builds.
+Custom window icons on Windows, signed builds.

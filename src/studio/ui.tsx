@@ -1,6 +1,7 @@
 /** Shared controls. Every one works with a keyboard and has a visible label or name. */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { frameOf } from '../engine/images'
 import { image, latestStep, onImage, onStudio, undo, useStudio } from './store'
 
 const PATHS: Record<string, string> = {
@@ -168,7 +169,7 @@ export function Pic({ path, sx = 0, sy = 0, sw, sh, size, alt = '', flip }: { pa
       if (!c) return
       if (!img) { c.width = c.height = 1; return }
       // Two-frame sheets only show the first frame.
-      const w = sw ?? img.width, h = sh ?? (img.height === img.width * 2 ? img.width : img.height)
+      const f = /(^|\/)pokemon\//.test(path ?? '') ? frameOf(img) : { w: img.width, h: img.height === img.width * 2 ? img.width : img.height }, w = sw ?? f.w, h = sh ?? f.h
       const k = Math.max(1, Math.floor((size * devicePixelRatio) / Math.max(w, h)))
       c.width = w * k; c.height = h * k
       const g = c.getContext('2d')!

@@ -7,23 +7,32 @@ import { maxPp, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
 import { drawText, LINE, textWidth, wrapText, inkUp } from './font'
 import type { Game } from './game'
-import { spriteFrame } from './images'
+import { frameOf, spriteFrame } from './images'
 import { storage } from './screens'
 import { addItem } from './state'
 
 type Ctx = CanvasRenderingContext2D
 export let INK = '#403c50', SOFT = '#7c7890'
-export const BLUE = '#3868b8'
+/** Headings; lighter on dark boxes. */
+export let BLUE = '#3868b8'
 /** Nine squares: corners, edges and middle. */
 let BOX: ImageBitmap | null = null
-let PAPER = '#fcfcff', FRAME = '#5c7cb8'
+let PAPER = '#fcfcff', FRAME = '#5c7cb8', STYLE: Look['style']
+/** What each time's boxes look like until someone picks their own colours. */
+export const DRESS: Record<'gen3' | 'gen4' | 'gen5', Required<Pick<Look, 'paper' | 'frame' | 'ink'>>> = {
+  gen3: { paper: '#fcfcff', frame: '#5c7cb8', ink: '#403c50' }, gen4: { paper: '#ffffff', frame: '#4898a8', ink: '#484850' }, gen5: { paper: '#2c3038', frame: '#98a0b0', ink: '#f8f8fc' },
+}
 const mix = (a: string, b: string, k: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')
 /** Colours for boxes and writing, from the game's own look. */
 export function dress(look: Look = {}, box: ImageBitmap | null = null) {
   BOX = box && box.width >= 3 && box.height >= 3 ? box : null
-  PAPER = look.paper ?? '#fcfcff'; FRAME = look.frame ?? '#5c7cb8'; INK = look.ink ?? '#403c50'
-  SOFT = look.ink || look.paper ? mix(INK, PAPER, 0.35) : '#7c7890'
-  inkUp(INK, look.ink || look.paper ? mix(PAPER, INK, 0.22) : '#d0ccd8')
+  STYLE = look.style
+  const base = DRESS[look.style ?? 'gen3'], own = look.ink || look.paper || look.style === 'gen5'
+  PAPER = look.paper ?? base.paper; FRAME = look.frame ?? base.frame; INK = look.ink ?? base.ink
+  const light = [1, 3, 5].reduce((n, i, k) => n + parseInt(PAPER.slice(i, i + 2), 16) * [0.3, 0.59, 0.11][k], 0)
+  BLUE = light < 110 ? '#8cc0ff' : '#3868b8'
+  SOFT = own ? mix(INK, PAPER, 0.35) : '#7c7890'
+  inkUp(INK, own ? mix(PAPER, INK, 0.22) : '#d0ccd8')
 }
 
 export const TYPE_COLORS: Record<string, string> = {
@@ -35,9 +44,30 @@ const STATUS: Record<string, [string, string]> = { psn: ['PSN', '#a048a4'], tox:
 export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone?: string) {
   if (BOX && !tone && nine(c, BOX, x - 3, y - 3, w + 6, h + 6)) return
   tone ??= FRAME
+  if (STYLE === 'gen4') {
+    round(c, x, y, w, h, 6, '#384048'); round(c, x + 1, y + 1, w - 2, h - 2, 5, tone); round(c, x + 2, y + 2, w - 4, h - 4, 4, mix(tone, '#ffffff', 0.55)); round(c, x + 3, y + 3, w - 6, h - 6, 3, PAPER)
+    return
+  }
+  if (STYLE === 'gen5') {
+    c.save(); c.globalAlpha *= 0.9; round(c, x, y, w, h, 3, PAPER); c.restore()
+    c.fillStyle = tone; c.fillRect(x + 3, y, w - 6, 1); c.fillRect(x + 3, y + h - 1, w - 6, 1)
+    return
+  }
   c.fillStyle = '#383450'; c.fillRect(x + 2, y, w - 4, h); c.fillRect(x, y + 2, w, h - 4); c.fillRect(x + 1, y + 1, w - 2, h - 2)
   c.fillStyle = tone; c.fillRect(x + 2, y + 1, w - 4, h - 2); c.fillRect(x + 1, y + 2, w - 2, h - 4)
   c.fillStyle = PAPER; c.fillRect(x + 4, y + 3, w - 8, h - 6); c.fillRect(x + 3, y + 4, w - 6, h - 8)
+}
+/** A box with round corners, row by row so its edges stay crisp. */
+function round(c: Ctx, x: number, y: number, w: number, h: number, r: number, fill: string) {
+  c.fillStyle = fill
+  r = Math.max(0, Math.min(r, Math.floor(w / 2), Math.floor(h / 2)))
+  c.fillRect(x, y + r, w, h - r * 2)
+  for (let i = 0; i < r; i++) { const d = r - Math.round(Math.sqrt(r * r - (r - i - 0.5) ** 2)); c.fillRect(x + d, y + i, w - d * 2, 1); c.fillRect(x + d, y + h - 1 - i, w - d * 2, 1) }
+}
+/** The soft shadow things cast on the ground in later games. */
+export function shade(c: Ctx, x: number, y: number, rx: number, ry: number) {
+  c.fillStyle = 'rgba(16,24,40,.26)'
+  for (let j = -ry; j <= ry; j++) { const half = Math.round(rx * Math.sqrt(Math.max(0, 1 - (j / (ry + 0.5)) ** 2))); if (half) c.fillRect(Math.round(x) - half, Math.round(y) + j, half * 2, 1) }
 }
 /** Draws a frame round a space, repeating its edges. */
 export function nine(c: Ctx, img: ImageBitmap, x: number, y: number, w: number, h: number): boolean {
@@ -623,5 +653,5 @@ export class UI {
 }
 
 /** Sprite sheets with a second animation frame below only show the first. */
-export const frameOf = (img: { width: number; height: number }) => ({ w: img.width, h: img.height === img.width * 2 ? img.width : img.height })
+export { frameOf } from './images'
 function clip(s: string, w: number) { while (textWidth(s) > w) s = s.slice(0, -1); return s }

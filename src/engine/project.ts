@@ -764,7 +764,7 @@ export interface Project {
   id: string
   title: string
   author: string
-  view: 'classic' | 'wide'
+  view: keyof typeof VIEWS
   start: { map: string; x: number; y: number; dir: Dir; sprite: string; name: string; money: number
     /** Characters to choose from in a new game; fewer than two skips the question. */
     looks?: string[]
@@ -884,6 +884,8 @@ export interface Art {
 }
 /** How the game's own screens look. */
 export interface Look {
+  /** Shapes and touches of a later time: Generation 4 or 5. Without one, Generation 3's. */
+  style?: 'gen4' | 'gen5'
   /** Fills the title screen in place of the drawn one. */
   title?: string
   /** The title picture already has the name on it. */
@@ -903,7 +905,7 @@ export type SceneKind = 'field' | 'water' | 'cave' | 'indoor'
 /** Binary files by project-relative path, e.g. `pokemon/leafling/front.png`. */
 export type Assets = Map<string, Uint8Array>
 
-export const VIEWS = { classic: { w: 240, h: 160 }, wide: { w: 320, h: 180 } } as const
+export const VIEWS = { classic: { w: 240, h: 160 }, wide: { w: 320, h: 180 }, ds: { w: 256, h: 192 } } as const
 
 export const TYPES = [
   'Normal', 'Fire', 'Water', 'Grass', 'Electric', 'Ice', 'Fighting', 'Poison', 'Ground',

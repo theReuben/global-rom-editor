@@ -29,7 +29,7 @@ import { playTogether } from './friends'
 import type { Door } from './link'
 import { contacts, incoming, phoneBook } from './phone'
 import { enterMaze, leaveMaze, nextFloor, series, atLevel, type SeriesBlock } from './series'
-import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
+import { UI, panel, frameOf, shade, dress, TYPE_COLORS } from './ui'
 import { entity, World, type Entity } from './world'
 
 export interface SaveStore { read(): Promise<unknown>; write(s: SaveFile): Promise<void> }
@@ -1507,6 +1507,7 @@ export class Game {
       lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
     }
+    else if (this.p.look?.style && s && img && !isWater(kindAt(this.p, map, e.x, e.y, e.high))) shade(c, x + TILE / 2, y + TILE - 2, Math.min(9, Math.round(s.frameW * 0.36)), 2)
     if (!o && !pal) lift += Math.round(this.lift)
     const afloat = !o && !pal && isWater(kindAt(this.p, map, e.x, e.y, e.high))
     if (afloat) {
