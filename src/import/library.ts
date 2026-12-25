@@ -1,8 +1,8 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import type { Assets, Project } from '../engine/project'
+import { walkBlocks, type Assets, type Edge, type GameMap, type Project } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
-export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio'] as const
+export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'maps'] as const
 export type Kind = (typeof KINDS)[number]
 export type Picks = Partial<Record<Kind, Iterable<string>>>
 type Table = Record<string, any>
@@ -44,11 +44,42 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       add('characters', `mon-${id}`)
     }
     if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } if (t.music) add('audio', t.music) }
+    if (k === 'maps') {
+      const m = pack.maps![id]
+      for (const x of m.tilesets) add('tilesets', x)
+      for (const e of m.encounters.list) add('species', e.species)
+      for (const o of m.objects) {
+        if (o.kind === 'item') add('items', o.item)
+        if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id) }
+        // Buildings come with the place they stand in; neighbouring places don't.
+        if (o.kind === 'door' && o.to && pack.maps![o.to.map]?.indoor) add('maps', o.to.map)
+        if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'shop') for (const i of b.items) add('items', i)
+      }
+    }
   }
   for (const k of KINDS) for (const id of picks[k] ?? []) add(k, id)
   return out
 }
-export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.map((k) => [k, Object.keys(table(pack, k))]))
+
+/** The map as it can be in this game: links to places that aren't here are left open. */
+function linked(m: GameMap, maps: Table): GameMap {
+  return { ...m, connections: Object.fromEntries(Object.entries(m.connections).filter(([, c]) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
+}
+/** Joins places up again when both ends have arrived, without touching links the maker made. */
+function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): GameMap {
+  const connections = { ...m.connections }
+  let same = true
+  for (const [e, c] of Object.entries(from.connections)) if (!connections[e as Edge] && fresh.has(c.map) && maps[c.map]) { connections[e as Edge] = c; same = false }
+  const objects = m.objects.map((o) => {
+    const was = o.kind === 'door' && !o.to ? from.objects.find((x) => x.id === o.id) : undefined
+    if (was?.kind !== 'door' || !was.to || !fresh.has(was.to.map)) return o
+    same = false
+    return { ...o, to: was.to }
+  }) as GameMap['objects']
+  return same ? m : { ...m, connections, objects }
+}
+/** All assets. Maps are left for people to choose: there are hundreds, and they'd swamp a game. */
+export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && (k !== 'tilesets' || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))
 
 export interface Change { project: Project; files: [string, Uint8Array][]; added: number; kept: string[] }
 
@@ -66,6 +97,17 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
       to[id] = placed(table(pack, k)[id], pack, files, used)
       use.added[`${k}/${id}`] = mark(to[id])
       added++
+    }
+    if (k === 'maps') {
+      const fresh = new Set([...ids].filter((i) => !project.maps[i]))
+      for (const i of fresh) { to[i] = linked(to[i], to); use.added[`maps/${i}`] = mark(to[i]) }
+      if (fresh.size) for (const i of Object.keys(to)) {
+        const from = pack.maps![i], was = use.added[`maps/${i}`]
+        if (!from || !was || fresh.has(i)) continue
+        const next = rejoin(to[i], from, to, fresh)
+        if (next !== to[i]) { if (mark(to[i]) === was) use.added[`maps/${i}`] = mark(next); to[i] = next }
+      }
+      p.mapOrder = [...p.mapOrder, ...fresh]
     }
     ;(p as any)[k] = to
   }
@@ -108,7 +150,7 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
     const fresh = table(pack, k)[id]
     if (!fresh) { out.gone.push(label); now[key] = before; continue }
     if (mark(t[id]) !== before) { out.kept.push(label); now[key] = before; continue }
-    const next = placed(fresh, pack, files, used)
+    const next = k === 'maps' ? linked(placed(fresh, pack, files, used), t) : placed(fresh, pack, files, used)
     if (mark(stripped(next)) !== mark(stripped(t[id]))) out.changed.push(label)
     t[id] = next
     now[key] = mark(next)
@@ -139,7 +181,7 @@ export function leftovers(p: Project, assets: Assets): string[] {
 /* ---------------------------------------------------------- your own */
 
 export const MINE = 'mine'
-export const emptyPack = (id: string, name: string): Pack => ({ format: 1, id, name, version: '1', hash: '0'.repeat(64), species: {}, characters: {}, trainers: {}, items: {}, moves: {}, tilesets: {}, audio: {}, credits: [], notes: [] })
+export const emptyPack = (id: string, name: string): Pack => ({ format: 1, id, name, version: '1', hash: '0'.repeat(64), species: {}, characters: {}, trainers: {}, items: {}, moves: {}, tilesets: {}, audio: {}, maps: {}, credits: [], notes: [] })
 
 /** Copies one thing from a project into "My assets", with everything it needs. */
 export function keep(project: Project, assets: Assets, pack: Pack, files: PackFiles, kind: Kind, id: string): { pack: Pack; files: PackFiles } {

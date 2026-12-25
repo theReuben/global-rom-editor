@@ -107,3 +107,4 @@ input[type=range], input[type=checkbox], input[type=radio] { accent-color: var(-
 .group { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; align-items: flex-start } .group legend { margin-bottom: 6px } .fixedcredit { padding: 8px 0 } .fixedcredit small { display: block; color: var(--dim) }
 a { color: var(--brand) }
 .evo { padding: 8px 0; border-bottom: 1px solid var(--line) } .evo .need { margin: 6px 0 0 24px }
+.tilebtn.wrap span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12px; line-height: 1.2 }

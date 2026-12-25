@@ -4,9 +4,11 @@
  * Field names and layouts were checked against the 1.18 sources.
  */
 import { Dex } from '@pkmn/sim'
+import { walkBlocks } from '../engine/project'
 import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
-import { clean, Cpp, entries, enumValues, fields, parts, type Tok } from './cpp'
+import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
+import { readMaps } from './maps'
 import { pngInfo, readPal, recolour } from './png'
 
 const MARK = 'src/data/pokemon/species_info/'
@@ -14,7 +16,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|items\.h|trainers\.party|object_events\/object_event_(graphics|pic_tables)\.h)|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal))/.test(p)
+  /^(src\/graphics\.c|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/item_effects\.h|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/(?!.*\/anim\/).*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal))/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -143,7 +145,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     if (!a.exists) note('Abilities the battle engine doesn’t know', title(c.replace(/^ABILITY_/, '')))
     return a.exists ? a.id : ''
   }
-  const itemsUsed = new Map<string, 'evolve' | 'held'>()
+  const itemsUsed = new Map<string, 'evolve' | 'held' | 'found'>()
   let done = 0
   for (const [key, f] of rows) {
     if (++done % 40 === 0) { say('Reading Pokémon', 0.05 + (done / rows.size) * 0.75); await pause() }
@@ -272,9 +274,9 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   const trainers: Record<string, Trainer> = {}
   const nameToId = new Map(Object.values(species).map((s) => [toID(s.name) + toID(s.form ?? ''), s.id]))
   for (const s of Object.values(species)) if (!s.form) nameToId.set(toID(s.name), s.id)
-  for (const block of clean(await read('src/data/trainers.party')).split(/^===\s*/m).slice(1)) {
+  for (const block of `${clean(await read('src/data/trainers.party'))}\n${clean(await read('src/data/trainers_frlg.party'))}`.split(/^===\s*/m).slice(1)) {
     const key = /^TRAINER_(\w+)/.exec(block)?.[1]
-    if (!key || key === 'NONE') continue
+    if (!key || key === 'NONE' || trainers[`ex-${toID(key)}`]) continue
     const [head, ...mons] = block.slice(block.indexOf('\n') + 1).trim().split(/\n\s*\n/)
     const h = new Map(head.split('\n').map((l) => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()] as [string, string] }))
     const party: Trainer['party'] = []
@@ -297,8 +299,32 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     }
   }
 
+  /* Maps */
+  const looks = new Map([...clean(await read('src/data/object_events/object_event_graphics_info.h')).matchAll(/gObjectEventGraphicsInfo_(\w+)\s*=\s*\{[^;]*?\.images\s*=\s*sPicTable_(\w+)/g)].map((m) => [m[1], `ex-${toID(m[2])}`]))
+  const cast = new Map([...clean(await read('src/data/object_events/object_event_graphics_info_pointers.h')).matchAll(/\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)/g)].map((m) => [m[1], looks.get(m[2]) ?? '']))
+  const { maps, tilesets } = await readMaps({
+    cpp, have, files, bytes, read, note, trainers, species: speciesId,
+    character: (c) => { const mon = /SPECIES\w*\((\w+)\)/.exec(c)?.[1], id = mon ? `mon-${speciesId(`SPECIES_${mon.replace('SPECIES_', '')}`)}` : (cast.get(c) ?? ''); return characters[id] ? id : '' },
+    item: (c) => { if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
+    tick: async (d) => { say('Reading maps', 0.89 + d * 0.06); await pause() },
+  })
+
   /* Items the above rely on */
-  say('Reading items', 0.94)
+  say('Reading items', 0.95)
+  const effects = new Map([...clean(await read('src/data/pokemon/item_effects.h')).matchAll(/(gItemEffect_\w+)\[\d*\]\s*=\s*(\{[^;]*\});/g)].map((m) => [m[1], m[2]]))
+  cpp.run((await read('include/constants/item_effects.h')).replace(/\(u8\)/g, ''))
+  /** What using it does, from the flags in item_effects.h. */
+  const medicine = (sym: string): Item['effect'] | null => {
+    const body = effects.get(sym)
+    if (!body) return null
+    const at = new Map([...body.matchAll(/\[(\d)\]\s*=\s*([^,}]+)/g)].map((m) => [m[1], cpp.number(tokens(m[2]))])), [cure, act, hp] = [at.get('3') ?? 0, at.get('4') ?? 0, (at.get('6') ?? 0) & 255]
+    if (act & 0x40) return { kind: 'revive', percent: hp === 255 ? 100 : 50 }
+    if (act & 4) return { kind: 'heal', hp: hp === 255 ? 9999 : hp }
+    const one = ({ 2: 'par', 4: 'frz', 8: 'brn', 16: 'psn', 32: 'slp' } as const)[cure as 2]
+    return cure & 0x3e ? { kind: 'cure', status: one ?? 'all' } : null
+  }
+  // battle_script_commands.c: Great ×1.5, Ultra ×2, Master always.
+  const BALLS: Record<string, number> = { greatball: 1.5, ultraball: 2, masterball: 255 }
   const items: Record<string, Item> = {}, carried = new Set(Object.values(trainers).flatMap((t) => t.party.map((m) => m.item)))
   for (const [k, v] of entries(cpp.run((await read('src/data/items.h')).replace(/^\s*#define ITEM_NAME.*$/gm, '')))) {
     const use = itemsUsed.get(k)
@@ -307,11 +333,18 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     const icon = await take(cpp.name(f.get('iconPic')), `expansion/items/${id}.png`, cpp.name(f.get('iconPalette')))
     const real = Dex.items.get(id)
     if (use === 'held' && !real.exists && carried.has(id)) note('Held items the battle engine doesn’t know', title(id))
-    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: real.isPokeball ? 'balls' : 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: real.isPokeball ? { kind: 'ball', bonus: 1 } : use === 'evolve' ? { kind: 'evolve', ...(real.exists ? { as: id } : {}) } : real.exists ? { kind: 'held', as: id } : { kind: 'none' } }
+    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: real.isPokeball ? 'balls' : cpp.name(f.get('pocket')) === 'POCKET_KEY_ITEMS' ? 'key' : 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: real.isPokeball ? { kind: 'ball', bonus: BALLS[id] ?? 1 } : use === 'evolve' ? { kind: 'evolve', ...(real.exists ? { as: id } : {}) } : (!real.exists && medicine(cpp.name(f.get('effect')))) || (real.exists ? { kind: 'held', as: id } : { kind: 'none' }) }
   }
   for (const t of Object.values(trainers)) for (const m of t.party) if (m.item && !items[m.item]) m.item = ''
   for (const s of Object.values(species)) for (const e of s.evolutions) if (e.item && !items[e.item]) { note('Evolution items that weren’t found', e.item); delete e.item; if (e.method === 'item') { e.method = 'other'; e.note = 'Needs an item' } }
   for (const s of Object.values(species)) for (const e of s.evolutions) if (e.needs?.some((n) => ((n.k === 'hold' || n.k === 'bag') && !items[n.item]) || (n.k === 'member' && !species[n.species]))) { note('Evolution conditions that couldn’t be matched', s.name); e.method = 'other' }
+
+  // Leave out what couldn't be found rather than point at nothing.
+  for (const m of Object.values(maps)) {
+    m.objects = m.objects.filter((o) => o.kind !== 'item' || items[o.item])
+    for (const o of m.objects) if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'shop') b.items = b.items.filter((i) => items[i])
+    m.encounters.list = m.encounters.list.filter((e) => species[e.species])
+  }
 
   /* Credits */
   const people: { name: string; art: boolean }[] = []
@@ -320,7 +353,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   }
   const artists = people.filter((p) => p.art).map((p) => p.name)
   const credits: Credit[] = [
-    { what: `Pokémon, characters and trainers from pokeemerald-expansion ${version}`, who: 'RHH (Rom Hacking Hideout)' },
+    { what: `Pokémon, characters, trainers and maps from pokeemerald-expansion ${version}`, who: 'RHH (Rom Hacking Hideout)' },
     ...(artists.length ? [{ what: 'pokeemerald-expansion art and design', who: artists.join(', ') }] : []),
     ...(people.length ? [{ what: 'pokeemerald-expansion contributors', who: people.map((p) => p.name).join(', ') }] : []),
     { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' },
@@ -329,10 +362,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   say('Finishing', 0.97)
   const shown = new Set<string>()
-  JSON.stringify([species, characters, trainers, items], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  JSON.stringify([species, characters, trainers, items, tilesets], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)

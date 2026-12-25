@@ -1,9 +1,10 @@
 appId: studio.game.editor
 productName: Game Studio
+icon: desktop/icon.png
 directories: { output: release }
 files: [dist/**, dist-desktop/**, '!dist-desktop/smoke.cjs', package.json, '!node_modules/**']
 extraResources: [{ from: desktop/runtimes, to: runtimes }]
 win: { target: nsis }
 mac: { target: dmg, category: public.app-category.developer-tools }
-linux: { target: AppImage, category: Development }
+linux: { executableName: game-studio, target: AppImage, category: Development }
 publish: null

@@ -505,7 +505,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
         else if (!dest) out.push({ severity: 'error', text: `${o.name} in ${m.name} leads to a map that no longer exists.`, ...at(o) })
         else if (o.to.x < 0 || o.to.y < 0 || o.to.x >= dest.w || o.to.y >= dest.h)
           out.push({ severity: 'error', text: `${o.name} in ${m.name} leads outside ${dest.name}.`, ...at(o) })
-        else if (kindAt(p, dest, o.to.x, o.to.y) === 'wall')
+        // Arriving in a doorway is fine: you step out of it.
+        else if (kindAt(p, dest, o.to.x, o.to.y) === 'wall' && !dest.objects.some((d) => d.kind === 'door' && d.x === o.to!.x && d.y === o.to!.y && kindAt(p, dest, d.x + DELTA[o.to!.dir][0], d.y + DELTA[o.to!.dir][1]) !== 'wall'))
           out.push({ severity: 'warning', text: `${o.name} in ${m.name} leads into something solid.`, ...at(o) })
       }
       if (o.kind === 'character') {

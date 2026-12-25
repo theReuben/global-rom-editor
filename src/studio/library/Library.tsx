@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { cellSlot, cellTile, LAYERS, type GameMap } from '../../engine/project'
 import { pageUrl, type Approved } from '../../import/approved'
 import { everything, MINE, outdated, table, type Kind, type Update } from '../../import/library'
 import { Button, Dialog, Icon, IconButton, toast } from '../ui'
-import { useOpen, useStudio } from '../store'
+import { openMap, useOpen, useStudio } from '../store'
 import { addToProject, applyUpdate, approvedVersion, bringIn, bundledVersion, downloadExpansion, droppedFiles, EXPANSION, keepInLibrary, loadPack, planUpdate, removePack, sourceFrom, useLibrary, type Card, type Loaded } from './store'
 
 const count = (n: number, one: string, many = one + 's') => `${n.toLocaleString()} ${n === 1 ? one : many}`
-const about = (c: Card) => [c.counts.species && `${c.counts.species.toLocaleString()} Pokémon`, c.counts.characters && count(c.counts.characters, 'character'), c.counts.trainers && count(c.counts.trainers, 'trainer'), c.id === MINE && c.counts.other && count(c.counts.other, 'other thing')].filter(Boolean).join(', ')
+const about = (c: Card) => [c.counts.species && `${c.counts.species.toLocaleString()} Pokémon`, c.counts.characters && count(c.counts.characters, 'character'), c.counts.trainers && count(c.counts.trainers, 'trainer'), c.counts.maps && count(c.counts.maps, 'map'), c.id === MINE && c.counts.other && count(c.counts.other, 'other thing')].filter(Boolean).join(', ')
 const said = (e: unknown) => (e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 /** Runs something that may fail, and says so if it does. */
 const attempt = async (f: () => Promise<unknown>) => { try { await f() } catch (e) { toast(said(e), { tone: 'error' }) } }
@@ -36,7 +37,7 @@ export function GetExpansion({ onClose, onDone }: { onClose: () => void; onDone?
   </Dialog>
   return <Dialog title="Add emerald-expansion assets" onClose={() => { if (!busy) onClose() }}>
     <p>A free community project for Pokémon Emerald, made by the Rom Hacking Hideout (RHH). It adds Pokémon from every generation, with sprites, stats and moves, plus characters and trainers.</p>
-    <dl className="facts"><dt>Version</dt><dd>{a.version}{have ? ` (you have ${have.version})` : ''}</dd><dt>Download</dt><dd>{Math.round(a.size / 1e6)} MB</dd><dt>Includes</dt><dd>{a.counts.pokemon.toLocaleString()} Pokémon and forms, {a.counts.characters} characters, {a.counts.trainers} trainers</dd>
+    <dl className="facts"><dt>Version</dt><dd>{a.version}{have ? ` (you have ${have.version})` : ''}</dd><dt>Download</dt><dd>{Math.round(a.size / 1e6)} MB</dd><dt>Includes</dt><dd>{a.counts.pokemon.toLocaleString()} Pokémon and forms, {a.counts.characters} characters, {a.counts.trainers.toLocaleString()} trainers{a.counts.maps ? `, ${a.counts.maps} maps` : ''}</dd>
       <dt>Credits</dt><dd>RHH and its contributors. Their names are added to your game's credits. <a href={`https://github.com/rh-hideout/pokeemerald-expansion/blob/${a.commit}/CREDITS.md`} target="_blank" rel="noreferrer">See everyone</a></dd></dl>
     <p className="hint">Pokémon belongs to Nintendo, Creatures Inc. and GAME FREAK. This isn't an official product, and the studio doesn't include these files itself.</p>
     {error && <p className="notice bad" role="alert"><Icon name="warn" /><span>{error}</span></p>}
@@ -52,8 +53,10 @@ export function GetExpansion({ onClose, onDone }: { onClose: () => void; onDone?
 
 /* ---------------------------------------------------- choose things */
 
-const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }]
+const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'maps', name: 'Maps' }]
 const CELL = 92
+/** Towns and routes first, then caves, then rooms. */
+const place = (o: Partial<GameMap>) => (!o.connections ? 0 : Object.keys(o.connections).length ? 0 : o.indoor ? 2 : 1)
 
 /** A picture from a pack rather than from the open project. */
 function PackPic({ x, path, w, h, size }: { x: Loaded; path?: string; w?: number; h?: number; size: number }) {
@@ -75,6 +78,28 @@ function PackPic({ x, path, w, h, size }: { x: Loaded; path?: string; w?: number
   }, [x, path, w, h, size])
   return <canvas ref={ref} className="pic" width={1} height={1} style={{ maxWidth: size, maxHeight: size }} aria-hidden="true" />
 }
+const sheets = new WeakMap<Uint8Array, Promise<ImageBitmap>>()
+/** A small view of a whole map. */
+function MapPic({ x, m, size }: { x: Loaded; m: GameMap; size: number }) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  useEffect(() => {
+    let on = true
+    void Promise.all(m.tilesets.map((id) => { const b = x.files.get(x.pack.tilesets![id].image)!; if (!sheets.has(b)) sheets.set(b, createImageBitmap(new Blob([b as BlobPart]))); return sheets.get(b)! })).then((pics) => {
+      const c = ref.current
+      if (!on || !c) return
+      const k = (size * devicePixelRatio) / Math.max(m.w, m.h)
+      c.width = Math.max(1, Math.round(m.w * k)); c.height = Math.max(1, Math.round(m.h * k))
+      const g = c.getContext('2d')!
+      for (const l of LAYERS) m.layers[l].forEach((v, i) => {
+        if (!v) return
+        const s = cellSlot(v), t = cellTile(v), n = x.pack.tilesets![m.tilesets[s]].columns, X = Math.floor((i % m.w) * k), Y = Math.floor(Math.floor(i / m.w) * k)
+        g.drawImage(pics[s], (t % n) * 16, Math.floor(t / n) * 16, 16, 16, X, Y, Math.ceil(k), Math.ceil(k))
+      })
+    }, () => {})
+    return () => { on = false }
+  }, [x, m, size])
+  return <canvas ref={ref} width={1} height={1} style={{ maxWidth: size, maxHeight: size }} aria-hidden="true" />
+}
 function picture(k: Kind, o: any): { path?: string; w?: number; h?: number } {
   if (k === 'species') return { path: o.sprites.front }
   if (k === 'characters') return { path: o.image, w: o.frameW, h: o.frameH }
@@ -91,7 +116,7 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
   const list = useMemo(() => {
     if (!x || !shown) return []
     const n = q.trim().toLowerCase()
-    return Object.values(table(x.pack, shown)).filter((o) => !(shown === 'characters' && o.id.startsWith('mon-') && !n)).map((o) => ({ o, name: o.form ? `${o.name} (${o.form})` : shown === 'trainers' ? `${o.title} ${o.name}`.trim() : o.name })).filter((e) => !n || e.name.toLowerCase().includes(n) || (e.o.types ?? []).some((t: string) => t.toLowerCase() === n)).sort((a, b) => (a.o.num ?? 0) - (b.o.num ?? 0) || (shown === 'species' ? 0 : a.name.localeCompare(b.name)))
+    return Object.values(table(x.pack, shown)).filter((o) => !(shown === 'characters' && o.id.startsWith('mon-') && !n)).map((o) => ({ o, name: o.form ? `${o.name} (${o.form})` : shown === 'trainers' ? `${o.title} ${o.name}`.trim() : o.name })).filter((e) => !n || e.name.toLowerCase().includes(n) || (e.o.types ?? []).some((t: string) => t.toLowerCase() === n)).sort((a, b) => (a.o.num ?? 0) - (b.o.num ?? 0) || place(a.o) - place(b.o) || (shown === 'species' ? 0 : a.name.localeCompare(b.name)))
   }, [x, shown, q])
   if (getting || (cards && !cards.length)) return <GetExpansion onClose={() => (getting && cards?.length ? setGetting(false) : onClose())} />
   if (updating && x) return <ReviewUpdate x={x} onClose={() => setUpdating(false)} />
@@ -102,18 +127,19 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
     for (const [key, k] of picks) (by[k] ??= []).push(key.slice(k.length + 1))
     const r = addToProject(x!, all ? everything(x!.pack) : by)
     toast(r.added ? `${count(r.added, 'thing')} added, with what they need.${r.kept.length ? ` ${r.kept.length} already in your game were left alone.` : ''}` : 'Those are already in your game.', r.added ? { undo: true } : {})
+    if (!all && by.maps?.length) openMap(by.maps[0])
     onClose()
   }
-  return <Dialog title="Add from library" size="large" onClose={onClose} actions={<>{x && !old && <Button onClick={() => add(true)}>Add everything</Button>}<span className="spring" /><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={!picks.size || old} onClick={() => add()}>{picks.size ? `Add ${picks.size} selected` : 'Add selected'}</Button></>}>
+  return <Dialog title="Add from library" size="large" onClose={onClose} actions={<>{x && !old && <Button title={Object.keys(x.pack.maps ?? {}).length ? 'Every Pokémon, character, trainer and item. Choose maps one by one.' : undefined} onClick={() => add(true)}>{Object.keys(x.pack.maps ?? {}).length ? 'Add everything but maps' : 'Add everything'}</Button>}<span className="spring" /><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={!picks.size || old} onClick={() => add()}>{picks.size ? `Add ${picks.size} selected` : 'Add selected'}</Button></>}>
     {(cards?.length ?? 0) > 1 && <div className="switcher" role="group" aria-label="Library">{cards!.map((c) => <button key={c.id} type="button" aria-pressed={c.id === card?.id} onClick={() => setFrom(c.id)}>{c.name}</button>)}</div>}
     {old && <p className="notice"><span>This game uses {card!.name} {project.packs![card!.id].version}, and your library has {card!.version}. Update the game first to add more from it.</span><Button small disabled={!x} onClick={() => setUpdating(true)}>Review update</Button></p>}
     {!x ? <p role="status" className="hint">Opening…</p> : <>
       <div className="row"><div className="switcher" role="group" aria-label="Kind">{tabs.map((t) => <button key={t.id} type="button" aria-pressed={t.id === shown} onClick={() => setTab(t.id)}>{t.name}</button>)}</div><div className="searchbox grow"><Icon name="search" size={15} /><input type="search" autoFocus aria-label="Search" placeholder={shown === 'species' ? 'Name or type' : 'Search'} value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       <Grid key={`${shown}${q}`} n={list.length} cell={(i) => {
         const { o, name } = list[i], oid = idOf(o, shown!), key = `${shown}/${oid}`, inside = !!table(project, shown!)[oid], on = picks.has(key)
-        return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m) }}><PackPic x={x} {...picture(shown!, o)} size={52} /><span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
+        return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''} ${shown === 'maps' ? 'wrap' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m) }}>{shown === 'maps' ? <MapPic x={x} m={o} size={44} /> : <PackPic x={x} {...picture(shown!, o)} size={52} />}<span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
       }} />
-      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : ''}</p></>}
+      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : ''}</p></>}
   </Dialog>
 }
 

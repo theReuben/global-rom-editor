@@ -13,17 +13,58 @@ import { openPack, savePack } from '../src/import/pack'
 import { pngInfo, recolour } from '../src/import/png'
 import { zipSource } from '../src/import/zip-source'
 import { usedAssets } from '../src/engine/pack'
+import { checkProject, kindAt } from '../src/engine/project'
 import { tinyProject } from './studio-fixture'
 
 const enc = (s: string) => new TextEncoder().encode(s)
 /** A made-up 16-colour picture; `ink` changes its pixels. */
-function png(w: number, h: number, ink = 1): Uint8Array {
+function png(w: number, h: number, ink = 1, blankFirst = false): Uint8Array {
   const chunk = (t: string, d: Uint8Array) => { const b = Buffer.alloc(12 + d.length); b.writeUInt32BE(d.length); b.write(t, 4, 'latin1'); b.set(d, 8); return b }
   const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head[8] = 4; head[9] = 3
   const raw = Buffer.alloc((w / 2 + 1) * h, (ink << 4) | ink); for (let y = 0; y < h; y++) raw[y * (w / 2 + 1)] = 0
+  if (blankFirst) for (let y = 0; y < 8; y++) raw.fill(0, y * (w / 2 + 1), y * (w / 2 + 1) + 5)
   return new Uint8Array(Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('PLTE', new Uint8Array(48).map((_, i) => i * 5)), chunk('IDAT', deflateSync(raw)), chunk('IEND', new Uint8Array())]))
 }
 const pal = (first: string) => `JASC-PAL\r\n0100\r\n16\r\n${first}\r\n${'10 20 30\r\n'.repeat(15)}`
+
+const words16 = (...v: number[]) => new Uint8Array(Uint16Array.from(v).buffer)
+/** An invented town of 4 × 3 with a shop, next to a meadow. */
+function world(): Record<string, string | Uint8Array> {
+  const T = (tile: number, pal = 0) => tile | (pal << 12), flat = (a: number, b = 0) => [a, a, a, a, b, b, b, b]
+  const tiles = png(16, 16, 1, true), base = 'data/tilesets/primary/plain', more = 'data/tilesets/secondary/shop'
+  // Blocks: 0 floor, 1 grass, 2 roof over people, 3 door, 4 ledge, 5 exit mat, 6 water. Tile 0 is see-through.
+  const pals = (d: string) => Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`${d}/palettes/${String(i).padStart(2, '0')}.pal`, `JASC-PAL\r\n0100\r\n16\r\n${`${i} ${d === more ? 200 : 100} 7\r\n`.repeat(16)}`]))
+  const list = (d: string) => Array.from({ length: 16 }, (_, i) => `INCGFX_U16("${d}/palettes/${String(i).padStart(2, '0')}.pal", ".gbapal")`).join(', ')
+  const map = (o: object) => JSON.stringify({ connections: null, object_events: [], warp_events: [], coord_events: [], bg_events: [], ...o })
+  const person = (o: object) => ({ graphics_id: 'OBJ_EVENT_GFX_BOY_1', movement_type: 'MOVEMENT_TYPE_FACE_LEFT', trainer_type: 'TRAINER_TYPE_NONE', trainer_sight_or_berry_tree_id: '0', flag: '0', elevation: 3, ...o })
+  return {
+    'include/constants/metatile_behaviors.h': 'enum { MB_NORMAL, MB_TALL_GRASS, MB_ANIMATED_DOOR, MB_JUMP_SOUTH, MB_SOUTH_ARROW_WARP, MB_OCEAN_WATER, };',
+    'src/data/tilesets/graphics.h': `const u32 gTilesetTiles_Plain[] = INCGFX_U32("${base}/tiles.png", ".4bpp");\nconst u16 gTilesetPalettes_Plain[][16] = { ${list(base)} };\nconst u32 gTilesetTiles_Shop[] = INCGFX_U32("${more}/tiles.png", ".4bpp");\nconst u16 gTilesetPalettes_Shop[][16] = { ${list(more)} };`,
+    'src/data/tilesets/metatiles.h': `const u16 gMetatiles_Plain[] = INCBIN_U16("${base}/metatiles.bin");\nconst u16 gMetatileAttributes_Plain[] = INCBIN_U16("${base}/metatile_attributes.bin");\nconst u16 gMetatiles_Shop[] = INCBIN_U16("${more}/metatiles.bin");\nconst u16 gMetatileAttributes_Shop[] = INCBIN_U16("${more}/metatile_attributes.bin");`,
+    'src/data/tilesets/headers.h': ['Plain', 'Shop'].map((n) => `const struct Tileset gTileset_${n} = { .tiles = gTilesetTiles_${n}, .palettes = gTilesetPalettes_${n}, .metatiles = gMetatiles_${n}, .metatileAttributes = gMetatileAttributes_${n}, };`).join('\n'),
+    [`${base}/tiles.png`]: tiles, [`${more}/tiles.png`]: tiles, ...pals(base), ...pals(more),
+    [`${base}/metatiles.bin`]: words16(...flat(T(1)), ...flat(T(1, 1)), ...flat(T(1), T(2, 2)), ...flat(T(1, 3)), ...flat(T(1, 4)), ...flat(T(1, 5)), ...flat(T(2, 1))),
+    // Behaviour in the low byte, layering in the top four bits.
+    [`${base}/metatile_attributes.bin`]: words16(0x1000, 0x1001, 0x0000, 0x1002, 0x1003, 0x1004, 0x1005),
+    [`${more}/metatiles.bin`]: words16(...flat(T(513, 6))), [`${more}/metatile_attributes.bin`]: words16(0x1000),
+    'data/layouts/layouts.json': JSON.stringify({ layouts: [{ id: 'L_TOWN', width: 4, height: 3 }, { id: 'L_SHOP', width: 2, height: 2 }, { id: 'L_FIELD', width: 4, height: 2 }].map((l) => ({ ...l, primary_tileset: 'gTileset_Plain', secondary_tileset: 'gTileset_Shop', border_filepath: 'data/layouts/b.bin', blockdata_filepath: `data/layouts/${l.id}.bin`, layout_version: 'emerald' })) }),
+    'data/layouts/b.bin': words16(2, 2, 2, 2),
+    // 0xC00 marks a solid cell. The roof is solid twice and open once.
+    'data/layouts/L_TOWN.bin': words16(2 | 0xc00, 3 | 0xc00, 2 | 0xc00, 0, 0, 0, 2, 0xc00, 4 | 0xc00, 6, 1, 512),
+    'data/layouts/L_SHOP.bin': words16(512, 512, 5, 512), 'data/layouts/L_FIELD.bin': words16(1, 1, 1, 1, 1, 1, 1, 1),
+    'data/maps/TinyTown/map.json': map({ id: 'MAP_TINY_TOWN', layout: 'L_TOWN', map_type: 'MAP_TYPE_TOWN', connections: [{ map: 'MAP_FIELD', offset: 1, direction: 'down' }], warp_events: [{ x: 1, y: 0, dest_map: 'MAP_TINY_TOWN_SHOP', dest_warp_id: '0' }],
+      object_events: [person({ x: 0, y: 1, script: 'Town_Boy' }), person({ x: 1, y: 1, script: 'Town_Rocky', trainer_type: 'TRAINER_TYPE_NORMAL', trainer_sight_or_berry_tree_id: '3' }), person({ x: 2, y: 1, script: 'Town_Boy', flag: 'FLAG_LATER' }), person({ x: 3, y: 0, graphics_id: 'OBJ_EVENT_GFX_ITEM_BALL', trainer_sight_or_berry_tree_id: 'ITEM_TONIC', script: 'Common_EventScript_FindItem' })],
+      bg_events: [{ type: 'sign', x: 3, y: 1, script: 'Town_Sign' }] }),
+    'data/maps/TinyTown/scripts.inc': 'Town_Boy::\n\tlock\n\tgoto_if_set FLAG_DONE, Town_Late\n\tgoto_if_unset FLAG_DONE, Town_Early\n\tend\nTown_Late::\n\tmsgbox T_Late, MSGBOX_NPC\n\tend\nTown_Early::\n\tmsgbox T_Ask, MSGBOX_YESNO\n\tgoto_if_eq VAR_RESULT, NO, Town_No\n\tmsgbox T_Yes, MSGBOX_DEFAULT\n\tend\nTown_No::\n\tmsgbox T_No, MSGBOX_DEFAULT\n\tend\nTown_Rocky::\n\ttrainerbattle_single TRAINER_ROCKY_1, T_Go, T_Lost\n\tmsgbox T_After, MSGBOX_AUTOCLOSE\n\tend\nTown_Sign::\n\tmsgbox T_Sign, MSGBOX_SIGN\n\tend\nT_Late:\n\t.string "Late$"\nT_Ask:\n\t.string "Hi {PLAYER}!\\n"\n\t.string "All well?$"\nT_Yes:\n\t.string "Good.$"\nT_No:\n\t.string "Oh.$"\nT_Go:\n\t.string "Go!$"\nT_Lost:\n\t.string "Lost!$"\nT_After:\n\t.string "After.$"\nT_Sign:\n\t.string "TINY TOWN\\n"\n\t.string "Small.$"\n',
+    'data/maps/TinyTown_Shop/map.json': map({ id: 'MAP_TINY_TOWN_SHOP', layout: 'L_SHOP', map_type: 'MAP_TYPE_INDOOR', warp_events: [{ x: 0, y: 1, dest_map: 'MAP_TINY_TOWN', dest_warp_id: '0' }], object_events: [person({ x: 1, y: 0, script: 'Shop_Clerk' })] }),
+    'data/maps/TinyTown_Shop/scripts.inc': 'Shop_Clerk::\n\tpokemart Shop_List\n\tend\n\t.align 2\nShop_List:\n\t.2byte ITEM_TONIC\n\tpokemartlistend\n',
+    'data/maps/Field/map.json': map({ id: 'MAP_FIELD', layout: 'L_FIELD', map_type: 'MAP_TYPE_ROUTE', connections: [{ map: 'MAP_TINY_TOWN', offset: -1, direction: 'up' }] }), 'data/maps/Field/scripts.inc': '',
+    'data/scripts/new_game.inc': 'Reset::\n\tsetflag FLAG_LATER\n\tend\n',
+    'src/data/wild_encounters.json': JSON.stringify({ wild_encounter_groups: [{ for_maps: true, fields: [{ type: 'land_mons', encounter_rates: [70, 20, 10] }], encounters: [{ map: 'MAP_FIELD', land_mons: { encounter_rate: 18, mons: [{ min_level: 2, max_level: 3, species: 'SPECIES_SPROUT' }, { min_level: 5, max_level: 5, species: 'SPECIES_BLOOM' }, { min_level: 4, max_level: 4, species: 'SPECIES_SPROUT' }] } }] }] }),
+    'src/data/object_events/object_event_graphics_info.h': 'const struct ObjectEventGraphicsInfo gObjectEventGraphicsInfo_Boy1 = { .images = sPicTable_Boy, };', 'src/data/object_events/object_event_graphics_info_pointers.h': 'x[] = { [OBJ_EVENT_GFX_BOY_1] = &gObjectEventGraphicsInfo_Boy1, };',
+    'include/constants/item_effects.h': '#define ITEM4_HEAL_HP 0x4\n#define ITEM6_HEAL_HP_FULL ((u8) -1)', 'src/data/pokemon/item_effects.h': 'const u8 gItemEffect_Tonic[7] = { [4] = ITEM4_HEAL_HP, [6] = 25, // HP\n};',
+  }
+}
 
 /** Invented creatures in the real project's file layout. */
 function tree(over: Record<string, string | Uint8Array> = {}): Record<string, Uint8Array> {
@@ -67,14 +108,14 @@ const u32 gObjectEventPic_Sprout[] = INCGFX_COMP("graphics/pokemon/sprout/overwo
 const u16 gOverworldPalette_Sprout[] = INCGFX_U16("graphics/pokemon/sprout/normal.pal", ".gbapal");`,
     'src/data/graphics/trainers.h': 'const u32 gTrainerFrontPic_Hiker[] = INCGFX_U32("graphics/trainers/front_pics/hiker.png", ".4bpp.smol");\nconst u16 gTrainerPalette_Hiker[] = INCGFX_U16("graphics/trainers/front_pics/hiker.png", ".gbapal");',
     'src/data/graphics/items.h': 'const u32 gItemIcon_SunStone[] = INCGFX_U32("graphics/items/icons/sun_stone.png", ".4bpp.smol");\nconst u16 gItemIconPalette_SunStone[] = INCGFX_U16("graphics/items/icon_palettes/sun_stone.pal", ".gbapal");',
-    'src/data/items.h': '#define ITEM_NAME(s) COMPOUND_STRING(s)\n[ITEM_SUN_STONE] = { .name = ITEM_NAME("Sun Stone"), .price = 3000, .description = COMPOUND_STRING("Warm\\n" "stone."), .iconPic = gItemIcon_SunStone, .iconPalette = gItemIconPalette_SunStone },',
+    'src/data/items.h': '#define ITEM_NAME(s) COMPOUND_STRING(s)\n[ITEM_SUN_STONE] = { .name = ITEM_NAME("Sun Stone"), .price = 3000, .description = COMPOUND_STRING("Warm\\n" "stone."), .iconPic = gItemIcon_SunStone, .iconPalette = gItemIconPalette_SunStone },\n[ITEM_TONIC] = { .name = ITEM_NAME("Tonic"), .price = 100, .description = COMPOUND_STRING("Fizzy."), .effect = gItemEffect_Tonic },',
     'src/data/trainers.party': '/*\nnotes\n*/\n=== TRAINER_NONE ===\nName:\n\n=== TRAINER_ROCKY_1 ===\nName: ROCKY\nClass: Hiker\nPic: Hiker\nAI: Basic Trainer\n\nSprout @ Oran Berry\nLevel: 12\nIVs: 1 HP\n- Tackle\n- Vine Whip\n\nBloom\nLevel: 14\n',
     'src/data/object_events/object_event_graphics.h': 'const u32 gObjectEventPic_Boy[] = INCGFX_U32("graphics/object_events/pics/people/boy.png", ".4bpp", "-mwidth 2 -mheight 4");',
     'src/data/object_events/object_event_pic_tables.h': 'static const struct SpriteFrameImage sPicTable_Boy[] = {\n overworld_ascending_frames(gObjectEventPic_Boy, 2, 4),\n};',
     '.all-contributorsrc': JSON.stringify({ contributors: [{ name: 'Ann', contributions: ['design'] }, { name: 'Bob', contributions: ['code'] }] }),
     'graphics/pokemon/sprout/anim_front.png': png(64, 128), 'graphics/pokemon/sprout/back.png': png(64, 64), 'graphics/pokemon/sprout/icon.png': png(32, 64), 'graphics/pokemon/sprout/overworld.png': png(192, 32),
     'graphics/pokemon/sprout/normal.pal': pal('1 2 3'), 'graphics/pokemon/sprout/shiny.pal': pal('9 9 9'), 'graphics/trainers/front_pics/hiker.png': png(64, 64), 'graphics/items/icons/sun_stone.png': png(24, 24), 'graphics/items/icon_palettes/sun_stone.pal': pal('0 0 0'),
-    'graphics/object_events/pics/people/boy.png': png(144, 32), 'sound/ignored.wav': 'x', ...over,
+    'graphics/object_events/pics/people/boy.png': png(144, 32), 'sound/ignored.wav': 'x', ...world(), ...over,
   }
   return Object.fromEntries(Object.entries(files).map(([k, v]) => [`pokeemerald-expansion-abc/${k}`, typeof v === 'string' ? enc(v) : v]))
 }
@@ -121,6 +162,50 @@ describe('emerald-expansion importer', () => {
     expect(x.pack.trainers['ex-rocky1']).toMatchObject({ name: 'Rocky', title: 'Hiker', party: [{ species: 'sprout', level: 12, moves: ['tackle', 'vinewhip'] }, { species: 'bloom', level: 14 }] })
     expect(x.pack.items.sunstone).toMatchObject({ name: 'Sun Stone', effect: { kind: 'evolve' } })
   })
+  it('reads maps: tiles, walls, layers above people, and where things lead', () => {
+    const m = x.pack.maps!['ex-tinytown'], at = (X: number, Y: number) => kindAt({ ...tinyProject(), tilesets: x.pack.tilesets! }, m, X, Y)
+    expect([m.name, m.w, m.h, m.indoor, m.connections]).toEqual(['Tiny Town', 4, 3, false, { south: { map: 'ex-field', offset: 1 } }])
+    expect([0, 1, 2].map((Y) => [0, 1, 2, 3].map((X) => at(X, Y)))).toEqual([['wall', 'wall', 'wall', 'floor'], ['floor', 'floor', 'floor', 'wall'], ['ledge-down', 'water', 'grass', 'floor']])
+    // Only the roof, drawn over people, has something in the top layer.
+    expect(m.layers.over.map((v) => (v ? 1 : 0))).toEqual([1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0])
+    expect(m.objects.find((o) => o.kind === 'door')).toMatchObject({ x: 1, y: 0, to: { map: 'ex-tinytownshop', x: 0, y: 1, dir: 'up' } })
+    expect(x.pack.maps!['ex-tinytownshop'].objects[0]).toMatchObject({ kind: 'door', exit: 'down', to: { map: 'ex-tinytown', x: 1, y: 0, dir: 'down' } })
+    for (const t of Object.values(x.pack.tilesets!)) expect(pngInfo(x.files.get(t.image)!)).toMatchObject({ w: 256, indexed: true })
+  })
+  it('draws tiles with the right palette, from either half of the tileset', () => {
+    // The test palettes hold (their number, 100 or 200 for the second half, 7).
+    const first = (set: string, tile: number) => pixels(x.files.get(x.pack.tilesets![set].image)!)[tile * 16]
+    expect(first('ex-plain', 1)).toBe(0xff016407)
+    expect(first('ex-plain', 3)).toBe(0xff026407) // the roof, on its own
+    expect(first('ex-plain', 6)).toBe(0xff056407)
+    expect(first('ex-plain-shop', 0)).toBe(0xff06c807)
+  })
+  it('reads people, trainers, signs, shops, items and wild Pokémon', () => {
+    const m = x.pack.maps!['ex-tinytown'], who = m.objects.filter((o) => o.kind === 'character')
+    expect(who).toHaveLength(2) // the third only appears later in the story
+    expect(who[0]).toMatchObject({ sprite: 'ex-boy', dir: 'left', script: [{ t: 'ask', text: 'Hi {player}! All well?', yes: [{ t: 'say', text: 'Good.' }], no: [{ t: 'say', text: 'Oh.' }] }] })
+    expect(who[1]).toMatchObject({ trainer: { id: 'ex-rocky1', sight: 3 }, script: [] })
+    expect(x.pack.trainers['ex-rocky1']).toMatchObject({ before: 'Go!', defeat: 'Lost!', after: 'After.' })
+    expect(m.objects.find((o) => o.kind === 'sign')).toMatchObject({ script: [{ t: 'say', text: 'TINY TOWN\nSmall.' }] })
+    expect(m.objects.find((o) => o.kind === 'item')).toMatchObject({ item: 'tonic' })
+    expect(x.pack.items.tonic.effect).toEqual({ kind: 'heal', hp: 25 })
+    expect(x.pack.maps!['ex-tinytownshop'].objects.find((o) => o.kind === 'character')).toMatchObject({ script: [{ t: 'shop', items: ['tonic'] }] })
+    expect(x.pack.maps!['ex-field'].encounters).toEqual({ rate: 10, list: [{ species: 'sprout', min: 2, max: 4, weight: 80 }, { species: 'bloom', min: 5, max: 5, weight: 20 }] })
+  })
+  it('adds a place with its buildings, and joins neighbours as they arrive', () => {
+    const one = addFromPack(tinyProject(), x.pack, x.files, { maps: ['ex-tinytown'] }), p1 = one.project
+    expect(Object.keys(p1.maps)).toEqual(expect.arrayContaining(['ex-tinytown', 'ex-tinytownshop']))
+    expect([p1.maps['ex-field'], p1.maps['ex-tinytown'].connections, !!p1.trainers['ex-rocky1'], !!p1.items.tonic]).toEqual([undefined, {}, true, true])
+    expect(p1.mapOrder).toEqual(Object.keys(p1.maps))
+    const p2 = addFromPack(p1, x.pack, x.files, { maps: ['ex-field'] }).project
+    expect([p2.maps['ex-tinytown'].connections.south, p2.maps['ex-field'].connections.north]).toEqual([{ map: 'ex-field', offset: 1 }, { map: 'ex-tinytown', offset: -1 }])
+    expect(p2.species.sprout).toBeTruthy()
+    const files = new Map([...one.files])
+    expect(checkProject(p2, files).filter((e) => e.severity === 'error' && /Tiny|Field/.test(e.text))).toEqual([])
+    // Nothing was edited, so an identical pack changes nothing.
+    expect(updateFromPack(p2, x.pack, x.files)).toMatchObject({ changed: [], kept: [], gone: [] })
+  })
+  it('leaves maps out of "everything"', () => { expect([everything(x.pack).maps, everything(x.pack).tilesets]).toEqual([undefined, undefined]) })
   it('credits the project, its artists and everyone else', () => { expect(x.pack.credits.map((c) => c.who).join('|')).toMatch(/RHH.*\|Ann\|Ann, Bob\|/) })
   it('works the same from a folder, whatever it is inside', async () => {
     const t = tree(), files = Object.fromEntries(Object.entries(t).map(([k, v]) => [`Downloads/${k}`, v]))

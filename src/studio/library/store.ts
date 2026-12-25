@@ -8,7 +8,7 @@ import { hashOf, openPack, savePack, type Pack, type PackFiles, type Source } fr
 import { zipSource } from '../../import/zip-source'
 import { commitProject, putAssets, studio } from '../store'
 
-export interface Card { id: string; name: string; version: string; hash: string; counts: { species: number; characters: number; trainers: number; other: number } }
+export interface Card { id: string; name: string; version: string; hash: string; counts: { species: number; characters: number; trainers: number; other: number; maps?: number } }
 export interface Loaded { pack: Pack; files: PackFiles }
 
 interface Shelf { list(): Promise<Card[]>; load(id: string): Promise<Uint8Array>; save(card: Card, b: Uint8Array): Promise<void>; remove(id: string): Promise<void> }
@@ -44,7 +44,7 @@ export async function loadPack(id: string): Promise<Loaded> {
 }
 async function store(x: Loaded) {
   const n = (o: object | undefined) => Object.keys(o ?? {}).length, p = x.pack
-  await shelf.save({ id: p.id, name: p.name, version: p.version, hash: p.hash, counts: { species: n(p.species), characters: Object.values(p.characters).filter((c) => !c.id.startsWith('mon-')).length, trainers: n(p.trainers), other: n(p.items) + n(p.moves) + n(p.tilesets) + n(p.audio) } }, savePack(p, x.files))
+  await shelf.save({ id: p.id, name: p.name, version: p.version, hash: p.hash, counts: { species: n(p.species), characters: Object.values(p.characters).filter((c) => !c.id.startsWith('mon-')).length, trainers: n(p.trainers), maps: n(p.maps), other: n(p.items) + n(p.moves) + n(p.tilesets) + n(p.audio) } }, savePack(p, x.files))
   held = x
   await refresh()
 }
@@ -108,7 +108,8 @@ export async function droppedFiles(items: DataTransferItemList): Promise<File[]>
   const walk = async (e: FileSystemEntry, path: string): Promise<void> => {
     const full = path + e.name
     if (e.isFile) { const f = await new Promise<File>((ok, no) => (e as FileSystemFileEntry).file(ok, no)); Object.defineProperty(f, 'webkitRelativePath', { value: full }); out.push(f); return }
-    if (path && /^(\.git|sound|data|build|tools|test|node_modules)$/.test(e.name)) return
+    // Only at the top: src/data and data/maps are needed.
+    if (path.split('/').length === 2 && /^(\.git|sound|build|tools|test|node_modules)$/.test(e.name)) return
     const r = (e as FileSystemDirectoryEntry).createReader()
     for (;;) { const batch = await new Promise<FileSystemEntry[]>((ok, no) => r.readEntries(ok, no)); if (!batch.length) break; await Promise.all(batch.map((x) => walk(x, `${full}/`))) }
   }

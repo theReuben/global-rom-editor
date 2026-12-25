@@ -3,6 +3,7 @@ import { buildInterior, connect, INTERIORS } from '../../engine/build'
 import { emptyMap, freshId, type Edge } from '../../engine/project'
 import { outdoorMap } from '../../starter'
 import { edit, openMap, select, useProject, useStudio } from '../store'
+import { AddFromLibrary } from '../library/Library'
 import { Button, Dialog, Icon, IconButton, NumberField, SelectField, TextField } from '../ui'
 import { Inspector, MapSettings } from './Inspector'
 import { MapCanvas } from './MapCanvas'
@@ -24,11 +25,13 @@ export function MapsTab() {
   const mapId = useStudio((s) => s.mapId), sel = useStudio((s) => s.selection)
   const v = useTool()
   const [adding, setAdding] = useState(false)
+  const [library, setLibrary] = useState(false)
   const map = p.maps[mapId]
   const object = sel?.map === mapId ? map.objects.find((o) => o.id === sel.object) : undefined
   return <div className="maps">
     <aside className="maplist" aria-label="Maps">
       <header className="panelhead"><h2>Maps</h2><IconButton icon="plus" label="New map" onClick={() => setAdding(true)} /></header>
+      <Button small look="quiet" icon="import" onClick={() => setLibrary(true)}>Add from library</Button>
       <MapList current={mapId} />
     </aside>
     <div className="stage">
@@ -46,6 +49,7 @@ export function MapsTab() {
         <div className="switcher" role="group" aria-label="Side panel"><button type="button" aria-pressed={v.panel === 'palette'} onClick={() => setTool({ panel: 'palette' })}>Build</button><button type="button" aria-pressed={v.panel === 'map'} onClick={() => setTool({ panel: 'map' })}>Map settings</button></div>
         {v.panel === 'palette' ? <Palette /> : <MapSettings map={map} />}</>}
     </aside>
+    {library && <AddFromLibrary kind="maps" onClose={() => setLibrary(false)} />}
     {adding && <NewMap onClose={() => setAdding(false)} />}
   </div>
 }

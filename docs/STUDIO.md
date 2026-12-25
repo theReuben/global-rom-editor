@@ -116,9 +116,34 @@ and changes nothing (needs `npm run desktop:build`, `tsx desktop/build.ts
 - GitHub runs schedules only from the default branch, and pauses them after 60
   days without activity in a public repository.
 
+## Maps from emerald-expansion
+`src/import/maps.ts` turns each map into an ordinary studio map, so everything
+on it can be edited: tiles, walls, ledges, doors, neighbours, people, trainers
+and what they say, shops, healing, signs, items on the ground and wild Pokémon
+in grass and caves.
+
+- A tileset becomes two pictures (shared tiles and the place's own tiles). Each
+  16×16 block gives a ground tile and, if needed, one drawn over people.
+- Choosing a map also brings its buildings and what they use. Links to maps
+  that aren't in the game stay open, and join up when those maps are added.
+- "Add everything" leaves maps out: there are more than 900.
+- Long story scripts are not run. People say what they'd say at the start of
+  the story, and those who only appear later are left out.
+- Not carried over: music, surfing and fishing encounters, bridges you can walk
+  both over and under, moving floors, puzzles, cuttable trees and boulders, and
+  the rooms for playing over a cable.
+
+## Evolutions
+`src/engine/evolution.ts` decides. An evolution can need a time of day (the
+computer's clock), a held item, a map, a move, friendship, gender, nature,
+party members, items in the bag, steps walked, or luck fixed per individual.
+If several fit, the one with most conditions wins. There is no trading, so
+trade evolutions use an item, by default the Linking Cord. Where the source
+names a place, the maker picks the map; until then it doesn't happen. The few
+that count things during battle, need map weather, or belong to a story event
+import as "doesn't happen by itself".
+
 ## Later
-Playing the conditional evolutions (time of day, held item, place and so on),
-which are imported with a note but don't happen in the game yet. Mega
-Evolution and other battle-only forms as a mechanic.
-Importing expansion maps, importing from a ROM, DS-style looks, custom window
-icons on Windows, signed builds.
+Mega Evolution and other battle-only forms as a mechanic. Water encounters and
+surfing, repels and other field items, importing from a ROM, DS-style looks,
+custom window icons on Windows, signed builds.

@@ -4,7 +4,7 @@ import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
 import { GameDex } from '../../src/engine/battle/dex'
 import { createMon } from '../../src/engine/battle/mon'
-import { checkProject, STATS, type Project } from '../../src/engine/project'
+import { cellSlot, cellTile, checkProject, LAYERS, STATS, type Project } from '../../src/engine/project'
 import { addFromPack, everything } from '../../src/import/library'
 import type { Pack, PackFiles } from '../../src/import/pack'
 import { pngInfo } from '../../src/import/png'
@@ -22,7 +22,7 @@ export const LIMITS = {
   redrawn: 0.05,
 }
 /** Far below any real release; catches an importer that silently read half the data. */
-export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500 }
+export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500 }
 
 /** Pixels of an indexed, non-interlaced PNG as RGBA numbers (0 = see-through). */
 export function pixels(b: Uint8Array): Uint32Array {
@@ -50,7 +50,7 @@ export function pixels(b: Uint8Array): Uint32Array {
 }
 
 const label = (s: { name: string; form?: string }) => (s.form ? `${s.name} (${s.form})` : s.name)
-export const counts = (p: Pack) => ({ pokemon: Object.keys(p.species).length, characters: Object.keys(p.characters).filter((c) => !c.startsWith('mon-')).length, trainers: Object.keys(p.trainers).length })
+export const counts = (p: Pack) => ({ pokemon: Object.keys(p.species).length, characters: Object.keys(p.characters).filter((c) => !c.startsWith('mon-')).length, trainers: Object.keys(p.trainers).length, maps: Object.keys(p.maps ?? {}).length })
 export const movesUsed = (p: Pack) => new Set([...Object.values(p.species).flatMap((s) => s.learnset.map((l) => l.move)), ...Object.values(p.trainers).flatMap((t) => t.party.flatMap((m) => m.moves))])
 
 /** Things that must be right in any version. Empty means good. */
@@ -78,6 +78,15 @@ export function faults({ pack, files }: Loaded): string[] {
   }
   for (const c of Object.values(pack.characters)) look(c.image, c.name, 'character picture', (w, h) => h === c.frameH && w % c.frameW === 0)
   for (const t of Object.values(pack.trainers)) { look(t.sprite, `${t.title} ${t.name}`, 'trainer picture', (w, h) => w === 64 && h === 64); if (!t.party.length || t.party.some((m) => !pack.species[m.species] || (m.item && !pack.items[m.item]))) say('Trainer team is broken', t.name) }
+  const maps = pack.maps ?? {}, sets = pack.tilesets ?? {}
+  for (const t of Object.values(sets)) look(t.image, t.name, 'tile picture', (w, h) => w === t.columns * 16 && (w / 16) * (h / 16) >= t.count)
+  for (const m of Object.values(maps)) {
+    if (m.tilesets.some((t) => !sets[t])) { say('Map without its tiles', m.name); continue }
+    for (const l of LAYERS) if (m.layers[l].length !== m.w * m.h || m.layers[l].some((v) => v && !(cellTile(v) < (sets[m.tilesets[cellSlot(v)]]?.count ?? 0)))) say('Map with broken tiles', m.name)
+    for (const c of Object.values(m.connections)) if (!maps[c.map]) say('Map joined to nothing', m.name)
+    for (const o of m.objects) if (o.x < 0 || o.y < 0 || o.x >= m.w || o.y >= m.h ? false : (o.kind === 'door' && o.to && !maps[o.to.map]) || (o.kind === 'item' && !pack.items[o.item]) || (o.kind === 'character' && (!pack.characters[o.sprite] || (o.trainer && !pack.trainers[o.trainer.id])))) say('Broken thing on a map', `${m.name}: ${o.name}`)
+    if (m.encounters.list.some((e) => !pack.species[e.species])) say('Unknown wild Pokémon', m.name)
+  }
   for (const [k, l] of bad) out.push(`${k} (${l.length}): ${l.slice(0, 15).join(', ')}${l.length > 15 ? '…' : ''}`)
   if (!pack.credits.some((c) => /art/.test(c.what)) || !pack.credits.some((c) => /contributors/.test(c.what))) out.push('The credits could not be read.')
   return out
@@ -87,8 +96,8 @@ export function faults({ pack, files }: Loaded): string[] {
 export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: string[] } {
   const hold: string[] = [], summary: string[] = []
   const list = (l: string[]) => l.slice(0, 40).join(', ') + (l.length > 40 ? `, and ${l.length - 40} more` : '')
-  for (const [k, noun] of [['species', 'Pokémon'], ['characters', 'characters'], ['trainers', 'trainers']] as const) {
-    const a = old.pack[k] as Record<string, { name: string }>, b = now.pack[k] as Record<string, { name: string }>
+  for (const [k, noun] of [['species', 'Pokémon'], ['characters', 'characters'], ['trainers', 'trainers'], ['maps', 'maps']] as const) {
+    const a = (old.pack[k] ?? {}) as Record<string, { name: string }>, b = (now.pack[k] ?? {}) as Record<string, { name: string }>
     const gone = Object.keys(a).filter((i) => !b[i]), added = Object.keys(b).filter((i) => !a[i])
     if (gone.length) hold.push(`${gone.length} ${noun} removed: ${list(gone.map((i) => label(a[i])))}`)
     if (added.length) summary.push(`${added.length} ${noun} added: ${list(added.map((i) => label(b[i])))}`)
@@ -128,7 +137,7 @@ function differs(a: Uint8Array, b: Uint8Array): boolean {
 /** A game made only of the new assets. */
 export function sampleGame({ pack, files }: Loaded): { project: Project; files: PackFiles } {
   const blank = { ...blankProject('Sample'), species: {}, trainers: {} }
-  const r = addFromPack(blank, pack, files, everything(pack))
+  const r = addFromPack(blank, pack, files, { ...everything(pack), maps: Object.keys(pack.maps ?? {}) })
   const map = r.project.maps[r.project.mapOrder[0]]
   map.encounters.list = []
   return { project: r.project, files: new Map(r.files) }

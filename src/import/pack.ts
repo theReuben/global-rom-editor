@@ -1,6 +1,6 @@
 /** A set of imported assets: kept in the library and copied into projects. */
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
-import type { CharacterSprite, Credit, CustomMove, Item, Project, Species, Tileset, Trainer } from '../engine/project'
+import type { CharacterSprite, Credit, CustomMove, GameMap, Item, Project, Species, Tileset, Trainer } from '../engine/project'
 
 export interface Pack {
   format: 1
@@ -16,6 +16,8 @@ export interface Pack {
   items: Record<string, Item>
   moves?: Record<string, CustomMove>
   tilesets?: Record<string, Tileset>
+  /** Places, with links to each other that are kept only where both ends are in a game. */
+  maps?: Record<string, GameMap>
   audio?: Project['audio']
   credits: Credit[]
   /** Things that were skipped or couldn't be matched, in plain words. */

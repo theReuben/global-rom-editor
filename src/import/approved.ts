@@ -16,7 +16,7 @@ export interface Approved {
   content: string
   size: number
   approved: string
-  counts: { pokemon: number; characters: number; trainers: number }
+  counts: { pokemon: number; characters: number; trainers: number; maps?: number }
 }
 export interface ApprovedFile {
   /** Change this one line to `"previous"` to roll everyone back. */
