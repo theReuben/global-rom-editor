@@ -23,11 +23,17 @@ export const opens = (b: string) => /(DOOR|LADDER|ESCALATOR|HOLE|WARP)$/.test(b)
 /* ------------------------------------------------------------ pictures */
 
 /** One tileset as the game keeps it; `attr` holds [behaviour, layering]. */
-export interface Half { tiles: Uint8Array; meta: Uint16Array; attr: Uint32Array; pals: number[][][] }
+/** Tiles redrawn every so many sixtieths of a second. `at` counts from the start of the half. */
+export interface TileMove { at: number; frames: Uint8Array[]; ticks: number }
+export interface Half { tiles: Uint8Array; meta: Uint16Array; attr: Uint32Array; pals: number[][][]; moves?: TileMove[] }
 /** Colour 1 is the black that shows behind everything; colours 2+ are 13 palettes of 15. */
 export const COLUMNS = 16
+const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+const same = (a: Uint8Array, b: Uint8Array) => a.every((v, i) => v === b[i])
 class Sheet {
   pics: Uint8Array[] = []
+  /** Moving tiles, and the later frames, which go after all the others. */
+  moving = new Map<number, { frames: (number | Uint8Array)[]; ms: number }>()
   private seen = new Map<string, number>()
   constructor(readonly colours: number[][]) {}
   add(px: Uint8Array): number { return this.pics.push(px) - 1 }
@@ -37,6 +43,12 @@ class Sheet {
     const k = px.join()
     if (!this.seen.has(k)) this.seen.set(k, this.add(px))
     return this.seen.get(k)!
+  }
+  /** Puts the later frames in; everything up to here is what the maker sees. */
+  settle(): Tileset['moving'] {
+    const at = new Map<string, number>(), out: NonNullable<Tileset['moving']> = {}
+    for (const [i, m] of this.moving) out[i] = { ms: m.ms, frames: m.frames.map((f) => { if (typeof f === 'number') return f; const k = f.join(); if (!at.has(k)) at.set(k, this.add(f)); return at.get(k)! }) }
+    return this.moving.size ? out : undefined
   }
   png(): Uint8Array {
     const w = COLUMNS * 16, h = Math.ceil(this.pics.length / COLUMNS) * 16, out = new Uint8Array(w * h)
@@ -62,9 +74,11 @@ export class TileSheets {
     const colours: number[][] = [[0, 0, 0], [0, 0, 0]]
     for (let p = 0; p < 13; p++) for (let c = 1; c < 16; c++) colours.push((p < P ? a : b).pals[p]?.[c] ?? [0, 0, 0])
     const main = this.sheet(ids[0], names[0], colours), extra = this.sheet(ids[1], names[1], colours)
-    const draw = (e: Uint16Array, into: Uint8Array) => {
+    const movesOf = (n: number) => { const h = n < N ? a : b, i = n < N ? n : n - N; return (h.moves ?? []).filter((m) => i >= m.at && i < m.at + m.frames[0].length / 64) }
+    const draw = (e: Uint16Array, into: Uint8Array, t = -1) => {
       for (let q = 0; q < 4; q++) {
-        const v = e[q], n = v & 0x3ff, from = n < N ? a.tiles : b.tiles, at = (n < N ? n : n - N) * 64, pal = v >> 12
+        const v = e[q], n = v & 0x3ff, pal = v >> 12, m = t < 0 ? undefined : movesOf(n)[0]
+        const from = m ? m.frames[Math.floor(t / m.ticks) % m.frames.length] : n < N ? a.tiles : b.tiles, at = ((n < N ? n : n - N) - (m?.at ?? 0)) * 64
         for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
           const c = from[at + (v & 0x800 ? 7 - y : y) * 8 + (v & 0x400 ? 7 - x : x)] ?? 0
           if (c && pal < 13) into[((q >> 1) * 8 + y) * 16 + (q & 1) * 8 + x] = 2 + pal * 15 + c - 1
@@ -78,13 +92,26 @@ export class TileSheets {
       // A shared tile that borrows from the other half looks different on every map set.
       const slot = n >= N || e.some((v) => (v & 0x3ff) >= N || v >> 12 >= P) ? 1 : 0, s = slot ? extra : main
       if (s.looks.has(n)) return s.looks.get(n)!
-      const ground = new Uint8Array(256), over = new Uint8Array(256)
-      draw(e.subarray(0, 4), ground)
-      draw(e.subarray(4, 8), layer === 1 ? ground : over)
-      for (let k = 0; k < 256; k++) ground[k] ||= 1
+      const paint = (t = -1) => {
+        const ground = new Uint8Array(256), over = new Uint8Array(256)
+        draw(e.subarray(0, 4), ground, t)
+        draw(e.subarray(4, 8), layer === 1 ? ground : over, t)
+        for (let k = 0; k < 256; k++) ground[k] ||= 1
+        return { ground, over }
+      }
+      const { ground, over } = paint()
       const does = this.behaviours.get(h.attr[i] & 0xffff) ?? ''
       const look: Look = { slot, ground: s.sheet.add(ground), over: s.sheet.share(over), kind: kindOf(does), does }
       s.looks.set(n, look)
+      const moves = [...new Set([...e].flatMap((v) => movesOf(v & 0x3ff)))]
+      if (moves.length) {
+        const ticks = moves.map((m) => m.ticks).reduce(gcd), all = Math.min(32, moves.map((m) => (m.ticks / ticks) * m.frames.length).reduce((x, y) => (x * y) / gcd(x, y)))
+        const steps = Array.from({ length: all }, (_, i) => paint(i * ticks))
+        for (const [i, still, which] of [[look.ground, ground, 'ground'], [look.over, over, 'over']] as const) {
+          if (i < 0 || s.sheet.moving.has(i) || steps.every((p) => same(p[which], still))) continue
+          s.sheet.moving.set(i, { ms: Math.round((ticks * 1000) / 60), frames: steps.map((p) => (same(p[which], still) ? i : p[which])) })
+        }
+      }
       s.kinds.set(look.ground, look.kind)
       return look
     }
@@ -111,8 +138,9 @@ export class TileSheets {
     for (const [id, s] of this.sheets) {
       if (!s.sheet.pics.length) continue
       const image = path(id)
+      const count = s.sheet.pics.length, moving = s.sheet.settle()
       files.set(image, s.sheet.png())
-      out[id] = { id, name: s.name, image, columns: COLUMNS, count: s.sheet.pics.length, kinds: Object.fromEntries([...s.kinds].filter(([, k]) => k !== 'floor')), terrains: [], stamps: [] }
+      out[id] = { id, name: s.name, image, columns: COLUMNS, count, ...(moving ? { moving } : {}), kinds: Object.fromEntries([...s.kinds].filter(([, k]) => k !== 'floor')), terrains: [], stamps: [] }
     }
     return out
   }

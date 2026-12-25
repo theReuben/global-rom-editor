@@ -5,9 +5,10 @@
  * which half of a tileset follows fieldmap.c.
  */
 import { once } from './gifts'
-import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type Trainer } from '../engine/project'
+import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
 import { pixelsOf, readPal } from './png'
+import { sourceMoves } from './tile-anims'
 import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
 import type { PackFiles } from './pack'
 
@@ -123,6 +124,10 @@ class Scripts {
 
 /* ---------------------------------------------------------------- maps */
 
+const SKIES: Record<string, Weather> = { RAIN: 'rain', RAIN_THUNDERSTORM: 'storm', DOWNPOUR: 'storm', SNOW: 'snow', SANDSTORM: 'sandstorm', FOG_HORIZONTAL: 'fog', FOG_DIAGONAL: 'fog', FOG: 'fog', VOLCANIC_ASH: 'ash', SHADE: 'shade', DROUGHT: 'sun', UNDERWATER_BUBBLES: 'bubbles', UNDERWATER: 'bubbles' }
+/** `weather` is the source's own name for it, with or without WEATHER_ in front. */
+export const skyOf = (weather: string, dark: boolean): Partial<GameMap> => { const w = SKIES[weather.replace(/^WEATHER_/, '')]; return { ...(w ? { weather: w } : {}), ...(dark ? { dark } : {}) } }
+
 export async function readMaps(t: MapTools): Promise<{ maps: Record<string, GameMap>; tilesets: Record<string, Tileset>; switches: Record<string, string> }> {
   const switches: Record<string, string> = {}
   const maps: Record<string, GameMap> = {}, tilesets: Record<string, Tileset> = {}
@@ -138,19 +143,27 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   const behaviours = new Map<number, string>()
   for (const [k, v] of enumValues(t.cpp, t.cpp.run(await read('include/constants/metatile_behaviors.h')))) if (k.startsWith('MB_') && !behaviours.has(v)) behaviours.set(v, k.slice(3))
   const halves = new Map<string, Half | null>()
+  const tilesOf = (pic: Uint8Array): Uint8Array | null => {
+    const px = pixelsOf(pic)
+    if (!px) return null
+    const tiles = new Uint8Array(px.px.length), n = (px.w * px.h) / 64, across = px.w / 8
+    for (let i = 0; i < n; i++) for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) tiles[i * 64 + y * 8 + x] = px.px[(Math.floor(i / across) * 8 + y) * px.w + (i % across) * 8 + x]
+    return tiles
+  }
+  const moves = await sourceMoves(clean(await read('src/tileset_anims.c')), async (path) => { const b = await bytes(path); return b && tilesOf(b) })
   const half = async (name: string, wide: boolean): Promise<Half | null> => {
     if (halves.has(name)) return halves.get(name)!
     const h = headers.get(name), file = (k: string) => symbols.get(h?.get(k) ?? '')?.[0] ?? ''
     const [pic, meta, attr] = [await bytes(file('tiles').replace(/\.4bpp.*$/, '.png')), await bytes(file('metatiles')), await bytes(file('metatileAttributes'))]
-    const px = pic && pixelsOf(pic)
+    const init = h?.get('callback')
     let out: Half | null = null
-    if (px && meta && attr) {
-      const tiles = new Uint8Array(px.px.length), n = (px.w * px.h) / 64, across = px.w / 8, a = u16(attr)
-      for (let i = 0; i < n; i++) for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) tiles[i * 64 + y * 8 + x] = px.px[(Math.floor(i / across) * 8 + y) * px.w + (i % across) * 8 + x]
+    const tiles = pic && tilesOf(pic)
+    if (tiles && meta && attr) {
+      const a = u16(attr)
       const pals: number[][][] = []
       for (const p of symbols.get(h?.get('palettes') ?? '') ?? []) pals.push(readPal(await read(p.replace(/\.gbapal.*$/, '.pal'))))
       // FireRed keeps 4 bytes per tile, Emerald 2; both end up as [behaviour, layering].
-      out = { tiles, meta: u16(meta), pals, attr: wide ? Uint32Array.from({ length: a.length >> 1 }, (_, i) => (a[i * 2] & 0x1ff) | (((a[i * 2 + 1] >> 13) & 3) << 16)) : Uint32Array.from(a, (v) => (v & 0xff) | ((v >> 12) << 16)) }
+      out = { tiles, meta: u16(meta), pals, attr: wide ? Uint32Array.from({ length: a.length >> 1 }, (_, i) => (a[i * 2] & 0x1ff) | (((a[i * 2 + 1] >> 13) & 3) << 16)) : Uint32Array.from(a, (v) => (v & 0xff) | ((v >> 12) << 16)), moves: init && init !== 'NULL' ? await moves(init, wide ? 640 : 512) : [] }
     } else note('Tiles that couldn’t be read', name.replace('gTileset_', ''))
     halves.set(name, out)
     return out
@@ -199,7 +212,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   for (const { j, name, id, p, grid, w, h } of raw.values()) {
     if (++n % 20 === 0) await t.tick(0.5 + (n / raw.size) * 0.4)
     const indoor = j.map_type === 'MAP_TYPE_INDOOR' || j.map_type === 'MAP_TYPE_SECRET_BASE'
-    const m: GameMap = { ...emptyMap(id, words(name), w, h, p.ids[0]), tilesets: p.ids, indoor, backdrop: indoor ? 'indoor' : j.map_type === 'MAP_TYPE_UNDERGROUND' ? 'cave' : 'field', music: t.song(j.music ?? ''), objects: [], connections: {} }
+    const m: GameMap = { ...emptyMap(id, words(name), w, h, p.ids[0]), tilesets: p.ids, indoor, backdrop: indoor ? 'indoor' : j.map_type === 'MAP_TYPE_UNDERGROUND' ? 'cave' : 'field', music: t.song(j.music ?? ''), ...skyOf(j.weather ?? '', !!j.requires_flash), objects: [], connections: {} }
     const does = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? '' : (p.look(grid[y * w + x] & 0x3ff)?.does ?? ''))
     for (let i = 0; i < w * h; i++) {
       const k = p.look(grid[i] & 0x3ff)

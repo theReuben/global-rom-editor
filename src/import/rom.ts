@@ -18,8 +18,10 @@ import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
 import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, tilesToPic, trainerPics, expansionExtras, u16, u32, unpack, type Pic } from './rom-bytes'
 import { RomScripts, type Told } from './rom-scripts'
+import { skyOf } from './maps'
 import { mapSong, romMusic } from './music'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
+import { romMoves } from './tile-anims'
 import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
 
 const toID = (s: string) => s.toLowerCase().replace(/♀/g, 'f').replace(/♂/g, 'm').normalize('NFD').replace(/[^a-z0-9]/g, '')
@@ -29,6 +31,9 @@ const GROWTH: Growth[] = ['mediumFast', 'erratic', 'fluctuating', 'mediumSlow', 
 /** Spelled differently in these games than they are now. */
 const RESPELT: Record<string, string> = { faintattack: 'feintattack', hijumpkick: 'highjumpkick', smellingsalt: 'smellingsalts', vicegrip: 'visegrip' }
 const SPECIAL = new Set(['Fire', 'Water', 'Grass', 'Electric', 'Psychic', 'Ice', 'Dragon', 'Dark'])
+
+/** By the games' own numbers, which all of them share. */
+const WEATHER = ['', '', '', 'RAIN', 'SNOW', 'RAIN_THUNDERSTORM', 'FOG', 'VOLCANIC_ASH', 'SANDSTORM', 'FOG', 'UNDERWATER', 'SHADE', 'DROUGHT', 'DOWNPOUR', 'UNDERWATER_BUBBLES']
 
 export const isRom = (b: Uint8Array) => b.length >= 0x100000 && b[0xb2] === 0x96
 const pause = () => new Promise<void>((r) => setTimeout(r))
@@ -337,6 +342,9 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       for (const v of grid) { const t = v & 0x3ff, s = t < N ? one : two; most.set(s, Math.max(most.get(s) ?? 0, t < N ? t : t - N)) }
       raws.push({ key: `${bank}.${n}`, header, layout, w, h, grid, one, two, split, area: calm(g!.mapModule!.entries.find((e) => e.key === `${bank}.${n}`)?.areaName ?? '') })
     }))
+    // Newer emerald-expansion versions moved these along; where only yes or no fits, it's the older place.
+    const moved = wide && raws.some((r) => bytes[r.header + 0x15] > 1)
+    const skyAt = (h: number) => { const v = bytes[h + (moved ? 0x15 : 0x16)], dark = moved ? (bytes[h + 0x1a] & 0x20) !== 0 : bytes[h + 0x15] === 1; return skyOf(WEATHER[v] ?? '', dark) }
     const half = (o: number, split: boolean, second: boolean): Half | null => {
       const key = `${o}${split}`
       if (halves.has(key)) return halves.get(key)!
@@ -351,6 +359,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         out = {
           tiles, meta: Uint16Array.from({ length: count * 8 }, (_, i) => u16(bytes, meta + i * 2)), pals: Array.from({ length: 13 }, (_, i) => readPalette(bytes, pal + i * 32)),
           attr: Uint32Array.from({ length: count }, (_, i) => { const v = split ? u32(bytes, attr + i * each) : u16(bytes, attr + i * each); return split ? (v & 0x1ff) | (((v >>> 29) & 3) << 16) : (v & 0xff) | ((v >> 12) << 16) }),
+          moves: romMoves(bytes, u32(bytes, o + (split ? 16 : 20)), split ? 640 : 512, (at, n) => { const px = new Uint8Array(n * 64); for (let t = 0; t < n; t++) px.set(decodeTile4bpp(bytes, at + t * 32), t * 64); return px }),
         }
       }
       halves.set(key, out)
@@ -385,7 +394,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       if (++done % 20 === 0) await say('Reading maps', 0.72 + (done / places.size) * 0.22)
       const kind = bytes[r.header + 0x17], indoor = kind === 8 || kind === 9, id = idOf(r.key), base = r.area || `Map ${r.key}`, nth = (used.get(base) ?? 0) + 1
       used.set(base, nth)
-      const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', music: heard.id(mapSong(bytes, r.header, family)), objects: [], connections: {} }
+      const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', music: heard.id(mapSong(bytes, r.header, family)), ...skyAt(r.header), objects: [], connections: {} }
       r.grid.forEach((v, i) => { const k = r.p.look(v & 0x3ff); m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0; m.layers.detail[i] = 0; m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0; m.solid[i] = sheets.mark(r.p, k, (v & 0xc00) !== 0) })
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0

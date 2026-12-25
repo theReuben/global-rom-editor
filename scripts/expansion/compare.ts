@@ -96,7 +96,7 @@ export function faults({ pack, files }: Loaded): string[] {
   for (const c of Object.values(pack.characters)) look(c.image, c.name, 'character picture', (w, h) => h === c.frameH && w % c.frameW === 0)
   for (const t of Object.values(pack.trainers)) { look(t.sprite, `${t.title} ${t.name}`, 'trainer picture', (w, h) => w === 64 && h === 64); if (!t.party.length || t.party.some((m) => !pack.species[m.species] || (m.item && !pack.items[m.item]))) say('Trainer team is broken', t.name) }
   const maps = pack.maps ?? {}, sets = pack.tilesets ?? {}
-  for (const t of Object.values(sets)) look(t.image, t.name, 'tile picture', (w, h) => w === t.columns * 16 && (w / 16) * (h / 16) >= t.count)
+  for (const t of Object.values(sets)) look(t.image, t.name, 'tile picture', (w, h) => w === t.columns * 16 && (w / 16) * (h / 16) >= Math.max(t.count, ...Object.values(t.moving ?? {}).flatMap((m) => m.frames.map((f) => f + 1))))
   for (const m of Object.values(maps)) {
     if (m.tilesets.some((t) => !sets[t])) { say('Map without its tiles', m.name); continue }
     for (const l of LAYERS) if (m.layers[l].length !== m.w * m.h || m.layers[l].some((v) => v && !(cellTile(v) < (sets[m.tilesets[cellSlot(v)]]?.count ?? 0)))) say('Map with broken tiles', m.name)

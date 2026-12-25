@@ -7,7 +7,7 @@
  * screen to play back, so the whole thing can be tested without a canvas.
  */
 import { Battle } from '@pkmn/sim'
-import type { Item, Project, Trainer } from '../project'
+import type { Item, Project, Trainer, Weather } from '../project'
 import { effectId, describe, type Names } from './text'
 import { GameDex } from './dex'
 import { canRun, expForLevel, expGain, expProgress, MAX_LEVEL, throwBall, type Status } from './formulas'
@@ -55,6 +55,8 @@ export interface BattleSetup {
   party: Mon[]
   foes: Mon[]
   trainer?: Trainer | null
+  /** Already going on outside; lasts all battle. */
+  weather?: string
   seed?: [number, number, number, number]
   random?: () => number
 }
@@ -144,6 +146,11 @@ export class BattleSession {
     return this.battle.requestState === 'switch' ? 'switch' : 'action'
   }
 
+  /** What the sky is doing, for the picture. */
+  get weather(): Weather | null {
+    return ({ raindance: 'rain', primordialsea: 'storm', sunnyday: 'sun', desolateland: 'sun', sandstorm: 'sandstorm', hail: 'snow', snowscape: 'snow', snow: 'snow' } as Record<string, Weather>)[this.battle.field.weather] ?? null
+  }
+
   moves(): MoveChoice[] {
     const req = this.side('you').activeRequest?.active?.[0]
     return (req?.moves ?? []).map((m: any) => {
@@ -170,7 +177,12 @@ export class BattleSession {
 
   /** Opening events; call once before the first action. */
   start(): BattleEvent[] {
-    return this.collect(() => this.fought.add(this.activeIndex('you')))
+    return this.collect(() => {
+      this.fought.add(this.activeIndex('you'))
+      // An ability that brought its own weather has already won.
+      const { weather } = this.setup, id = weather === 'hail' && this.p.rules.mechanics >= 9 ? 'snowscape' : weather
+      if (id && !this.battle.field.weather && this.battle.field.setWeather(id, this.activeSim('foe'))) delete this.battle.field.weatherState.duration
+    })
   }
 
   act(a: Action): BattleEvent[] {

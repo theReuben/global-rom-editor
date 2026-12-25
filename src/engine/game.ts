@@ -15,10 +15,11 @@ import { Events } from './events'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Weather } from './project'
+import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
-import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
+import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
 
@@ -339,6 +340,7 @@ export class Game {
     this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
     this.sound.music(m.music)
     if (!m.indoor && m.backdrop !== 'cave') { this.s.visited[m.id] = true; this.s.outside = m.id }
+    this.sky = m.weather ?? ''
     if (!m.dark) { this.s.lit = undefined; this.glow = 0 }
     this.arrived = true
   }
@@ -579,7 +581,7 @@ export class Game {
     await this.intro()
     const scene = new BattleScene(this)
     void this.fadeTo(0, 12, '16,16,24').catch(() => {})
-    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random })
+    const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random, weather: BATTLE_WEATHER[this.sky as Weather] })
     await this.fadeTo(1, 12)
     const party = [...this.s.party]
     if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)
@@ -657,7 +659,11 @@ export class Game {
     this.events.ended = true
   }
 
-  around = (): Around => ({ party: this.s.party, map: this.s.map, bag: this.s.bag })
+  around = (): Around => ({ party: this.s.party, map: this.s.map, bag: this.s.bag, hour: hourOf(this.s) })
+  /** The weather right now; events can change it. */
+  sky: Weather | '' = ''
+  /** Daylight reaches this place and the game cares about it. */
+  get sunlit() { return !!this.p.rules.daylight && !this.world.map.indoor && this.world.map.backdrop !== 'cave' }
   async evolve(m: Mon, evo: Evolution, canStop: boolean) {
     const { to } = evo, was = m.species
     const from = this.p.species[m.species], next = this.p.species[to], name = monName(this.p, m)
@@ -905,6 +911,8 @@ export class Game {
       if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
     }
     for (const q of parts) this.drawLayer(q.map, 'over', q.dx * TILE - camX, q.dy * TILE - camY)
+    if (this.sunlit) multiply(c, W, H, lightAt(dayTime(this.s)))
+    if (this.sky) drawWeather(c, W, H, this.sky, this.ticks, camX, camY)
     if (world.map.dark) this.drawDark(Math.round(me.x * TILE + ox + 8 - camX), Math.round(me.y * TILE + oy - camY))
     for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x - 1, y - 32, 18, 18, '#e8e4f0'); drawText(c, e.emote, x + 8, y - 27, { color: e.emote === '♪' || e.emote === 'Zz' ? '#4878c8' : e.emote === '…' ? '#605c74' : '#e04848', shadow: null, align: 'center' }) }
     if (this.banner.t > 0) {
@@ -915,6 +923,10 @@ export class Game {
     }
   }
 
+  private frameNow(t: Tileset, i: number) {
+    const m = t.moving?.[i]
+    return m ? m.frames[Math.floor((this.ticks * 1000) / 60 / m.ms) % m.frames.length] ?? i : i
+  }
   /** Leaves a pool of light around the player. */
   private drawDark(x: number, y: number) {
     const { c, W, H } = this
@@ -935,7 +947,7 @@ export class Game {
     const t = this.p.tilesets[map.tilesets[cellSlot(v)]]
     const img = t && this.images.get(t.image)
     if (!img) return
-    const i = cellTile(v), sy = Math.floor(i / t.columns) * TILE
+    const i = this.frameNow(t, cellTile(v)), sy = Math.floor(i / t.columns) * TILE
     this.c.drawImage(img, (i % t.columns) * TILE, sy + TILE - rows, TILE, rows, x, y + TILE - rows, TILE, rows)
   }
   private drawLayer(m: GameMap, layer: LayerName, ox: number, oy: number) {

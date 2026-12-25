@@ -166,6 +166,7 @@ export class Events {
         return
       }
       case 'look': if (p.characters[b.sprite]) { await g.images.load(p.characters[b.sprite].image); s.sprite = b.sprite } return
+      case 'weather': g.sky = b.kind; return
       case 'fade': return g.veil(b.to, b.ms)
       case 'shake': {
         sound.play('bump')

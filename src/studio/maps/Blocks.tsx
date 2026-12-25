@@ -1,6 +1,6 @@
 /** Event editor: a list of plain-language steps that can be dragged into order. */
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { DIRS, EMOTES, freshId, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type Project } from '../../engine/project'
+import { DIRS, EMOTES, freshId, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type Project } from '../../engine/project'
 import { edit, go, studio, useProject } from '../store'
 import { MapPoint } from './MapPoint'
 import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, toast } from '../ui'
@@ -48,6 +48,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'shake', name: 'Shake the screen', group: 'Effects', icon: 'image', make: () => ({ t: 'shake', ms: 700 }) },
   { t: 'flash', name: 'Flash the screen', group: 'Effects', icon: 'image', make: () => ({ t: 'flash' }) },
   { t: 'camera', name: 'Move the view', group: 'Effects', icon: 'image', make: () => ({ t: 'camera', dx: 0, dy: -4, ms: 1000 }) },
+  { t: 'weather', name: 'Change the weather', group: 'Effects', icon: 'image', make: () => ({ t: 'weather', kind: 'rain' }) },
   { t: 'picture', name: 'Show a Pokémon', group: 'Effects', icon: 'paw', make: (p) => ({ t: 'picture', species: first(p.species) }) },
 ]
 
@@ -155,6 +156,7 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
       {spot && <MapPoint plain stay title="Where to?" value={{ map: studio().mapId, x: b.x, y: b.y }} onClose={() => setSpot(false)} onPick={(to) => { set((d) => { d.x = to.x; d.y = to.y }); setSpot(false) }} />}</>; break
     case 'fade': body = <><Select label="To" value={b.to} options={[{ id: 'black', name: 'To black' }, { id: 'white', name: 'To white' }, { id: 'clear', name: 'Back to the game' }]} onChange={(v) => set((d) => { d.to = v })} />{secs}</>; break
     case 'shake': body = secs; break
+    case 'weather': body = <><Select label="Weather" value={b.kind} options={[{ id: '', name: 'Clear' }, ...WEATHERS]} onChange={(v) => set((d) => { d.kind = v })} /><p className="hint">Until the player leaves the map.</p></>; break
     case 'camera': body = <><div className="row"><span>Right</span>{num('Tiles to the right', 'dx', -100, 100)}<span>Down</span>{num('Tiles down', 'dy', -100, 100)}</div>{secs}<p className="hint">Counted in tiles from the player; use a minus for left or up. 0 and 0 returns.</p></>; break
     case 'picture': body = <Picker label="Pokémon" value={b.species} none="Nothing (put it away)" choices={() => speciesChoices(p)} onChange={(v) => set((d) => { d.species = v })} />; break
     case 'giveItem': case 'takeItem': body = <div className="row">{pick('Item', 'item', () => itemChoices(p))}{num('How many', 'qty', 1, 99)}</div>; break

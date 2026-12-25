@@ -2,7 +2,8 @@
 import { drawText, textWidth } from '../font'
 import type { Game } from '../game'
 import { musicFor } from '../project'
-import { addItem, obtain } from '../state'
+import { drawWeather, lightAt, multiply } from '../sky'
+import { addItem, dayTime, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge, TYPE_COLORS } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
@@ -364,6 +365,7 @@ export class BattleScene {
       c.fillStyle = sky ? (y < horizon / 2 ? a : b) : (Math.floor(Math.sqrt(y - horizon) * 1.4) % 2 ? a : b)
       c.fillRect(-4, y, W + 8, 1)
     }
+    if (this.g.sunlit) multiply(c, W + 8, field, lightAt(dayTime(this.g.s)))
     for (const w of ['foe', 'you'] as const) {
       const [x, y] = this.spot(w), rx = w === 'foe' ? 46 : 58, ry = w === 'foe' ? 11 : 13
       const cy = w === 'foe' ? y - 5 : y - 1
@@ -378,6 +380,8 @@ export class BattleScene {
     this.sprite('you')
     this.sparks = this.sparks.filter((s) => s.life-- > 0)
     for (const s of this.sparks) { c.fillStyle = s.color; c.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); s.x += s.vx; s.y += s.vy; s.vy += s.g }
+    const sky = this.session?.weather
+    if (sky) drawWeather(c, W, field, sky, this.g.ticks)
     c.restore()
     if (this.foe.shown) this.box(this.foe, 6, 8, 104, false)
     if (this.you.shown) this.box(this.you, W - 114, H - 48 - 43, 110, true)

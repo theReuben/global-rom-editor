@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
-import { freshId, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
+import { freshId, WEATHERS, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
 import { landingOf } from '../../engine/region'
 import { edit, editMap, go, openMap, useProject } from '../store'
 import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField, toast } from '../ui'
@@ -151,6 +151,7 @@ export function MapSettings({ map }: { map: GameMap }) {
     <Field label="Music">{(id) => <Picker id={id} label="Music" value={map.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (m) => { m.music = v })} />}</Field>
     <SelectField label="Battle background" value={map.backdrop} options={[{ id: 'field', name: 'Field' }, { id: 'cave', name: 'Cave' }, { id: 'indoor', name: 'Indoors' }]} onChange={(v) => set('Change background', (m) => { m.backdrop = v })} />
     <Check label="Indoors" hint="Hides the name banner and joined maps" checked={map.indoor} onChange={(v) => set('Change indoors', (m) => { m.indoor = v })} />
+    <SelectField label="Weather" value={map.weather ?? ''} options={[{ id: '', name: 'Clear' }, ...WEATHERS]} onChange={(v) => set('Change weather', (m) => { m.weather = (v || undefined) as GameMap['weather'] })} />
     <Check label="Dark" hint="Only a small light around the player until someone uses Flash" checked={!!map.dark} onChange={(v) => set('Change light', (m) => { m.dark = v || undefined })} />
     {!map.indoor && map.backdrop !== 'cave' && <Landing map={map} />}
     <WildPokemon map={map} />

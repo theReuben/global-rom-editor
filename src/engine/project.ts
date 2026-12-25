@@ -80,6 +80,8 @@ export interface Tileset {
   kinds: Record<number, TileKind>
   terrains: Terrain[]
   stamps: Stamp[]
+  /** Tiles that move: what to show in turn, and for how long each. Frames may lie past `count`, where the editor doesn't list them. */
+  moving?: Record<number, { frames: number[]; ms: number }>
 }
 
 /* ----------------------------------------------------------------- maps */
@@ -175,6 +177,12 @@ export interface Connection {
   offset: number
 }
 
+export const WEATHERS = [
+  { id: 'rain', name: 'Rain' }, { id: 'storm', name: 'Thunderstorm' }, { id: 'snow', name: 'Snow' }, { id: 'sandstorm', name: 'Sandstorm' }, { id: 'fog', name: 'Fog' }, { id: 'sun', name: 'Harsh sun' },
+  { id: 'shade', name: 'Cloudy' }, { id: 'ash', name: 'Falling ash' }, { id: 'petals', name: 'Petals' }, { id: 'bubbles', name: 'Underwater' },
+] as const
+export type Weather = (typeof WEATHERS)[number]['id']
+
 export interface GameMap {
   id: string
   name: string
@@ -198,6 +206,7 @@ export interface GameMap {
   music: string
   backdrop: 'field' | 'cave' | 'indoor'
   indoor: boolean
+  weather?: Weather
   /** Pitch black until lit with Flash. */
   dark?: boolean
   /** Where players flying here land; left out, outside a place that heals; null, nowhere. */
@@ -252,6 +261,8 @@ export type Block =
   /** Shows a Pokémon, or puts the picture away when empty. */
   | { t: 'picture'; species: string }
   | { t: 'look'; sprite: string }
+  /** Until the player leaves the map; '' is clear skies. */
+  | { t: 'weather'; kind: Weather | '' }
   /** Rolls the credits, then returns to the title screen. */
   | { t: 'credits' }
   | { t: 'end' }
@@ -436,6 +447,8 @@ export interface Rules {
   sharedExp: boolean
   shinyOdds: number
   running: boolean
+  /** Lights the world by the time of day: the player's own clock, or a day of 24 minutes. */
+  daylight?: 'real' | 'fast'
   /** Story switch that must be on first; left out, from the start. */
   dexAfter?: string
   runAfter?: string

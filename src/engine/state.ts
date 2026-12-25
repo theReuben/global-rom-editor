@@ -41,6 +41,8 @@ export interface GameState {
   outside: string
   /** The dark map that has been lit. */
   lit?: string
+  /** A day passes in 24 minutes of play. */
+  fastDays?: boolean
   /** How the last battle ended. */
   last?: 'win' | 'lose' | 'run' | 'caught'
   options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
@@ -51,7 +53,7 @@ export function newState(p: Project, over: Partial<GameState> = {}): GameState {
   return {
     version: 1, name, sprite, map, x, y, dir, rest: { map, x, y, dir }, party: [], box: [],
     bag: Object.fromEntries(p.startItems.filter((i) => p.items[i.item]).map((i) => [i.item, i.qty])),
-    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, visited: {}, outside: '', seconds: 0,
+    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, visited: {}, outside: '', fastDays: p.rules.daylight === 'fast', seconds: 0,
     options: { textSpeed: 2, music: 0.6, sound: 0.7 }, ...over,
   }
 }
@@ -62,6 +64,7 @@ export function newState(p: Project, over: Partial<GameState> = {}): GameState {
  */
 export function adoptState(p: Project, raw: GameState): GameState {
   const s = { ...newState(p), ...raw }
+  s.fastDays = p.rules.daylight === 'fast'
   const ok = (m: Mon) => !!p.species[m.species]
   s.party = s.party.filter(ok)
   s.box = s.box.filter(ok)
@@ -99,7 +102,12 @@ function test(s: GameState, c: Condition): boolean {
   }
 }
 /** The hour in the game's world. */
-export const hourOf = (_s: GameState): number => new Date().getHours()
+export const hourOf = (s: GameState): number => Math.floor(dayTime(s))
+export function dayTime(s: GameState): number {
+  if (s.fastDays) return (8 + s.seconds / 60) % 24
+  const d = new Date()
+  return d.getHours() + d.getMinutes() / 60
+}
 
 export function addItem(s: GameState, id: string, n: number) {
   const v = Math.max(0, Math.min(999, (s.bag[id] ?? 0) + n))
