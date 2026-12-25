@@ -1,5 +1,5 @@
 /** An individual Pokémon, as it lives in the party, the box and the save file. */
-import { STATS, type Project, type Species, type Stats } from '../project'
+import { STATS, type ContestKind, type Project, type Species, type Stats } from '../project'
 import { calcStats, expForLevel, NATURES, type Status } from './formulas'
 
 export interface Mon {
@@ -24,6 +24,9 @@ export interface Mon {
   steps?: number
   /** Steps until this egg hatches; it has no HP until then. */
   egg?: number
+  /** How well it does in each kind of contest, up to 255, and what it has won there. */
+  flair?: Partial<Record<ContestKind, number>>
+  ribbons?: string[]
   /** Where and at what level it joined the player. */
   met?: { map: string; level: number }
 }

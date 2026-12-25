@@ -9,7 +9,7 @@ export type Brush =
   | { kind: 'tiles'; tileset: string; tile: number; w: number; h: number; layer: 'ground' | 'detail' | 'over' }
   /** A copied piece of a map. */
   | { kind: 'clip'; clip: Clip }
-  | { kind: 'object'; object: ObjectKind; sprite?: string }
+  | { kind: 'object'; object: ObjectKind | 'patch'; sprite?: string }
 export type Tool = 'select' | 'paint' | 'rect' | 'fill' | 'erase' | 'walk' | 'test'
 
 /** The walkable tool's mark for closing a side of a tile. */

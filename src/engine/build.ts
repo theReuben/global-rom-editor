@@ -1,5 +1,5 @@
 /** Map-making operations shared by the editor, the importers and the starter game. */
-import { cell, emptyMap, joins, joinUp, type Block, freshId, kindAt, LAYERS, type Dir, type DoorObject, type Edge, type GameMap, type MapObject, type Project, type Stamp, type Tileset } from './project'
+import { cell, emptyMap, joins, joinUp, type Block, freshId, kindAt, LAYERS, type Dir, type DoorObject, type Edge, type GameMap, type MapForm, reform, type MapObject, type Project, type Stamp, type Tileset } from './project'
 import { paintTerrain } from './terrain'
 
 export const setsOf = (p: Project, m: GameMap): Tileset[] => m.tilesets.map((id) => p.tilesets[id])
@@ -57,6 +57,7 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
   }
   m.layers = { ground: move(m.layers.ground, fill), detail: move(m.layers.detail, 0), over: move(m.layers.over, 0) }
   m.solid = move(m.solid, 0)
+  for (const f of m.forms ?? []) f.cells = f.cells.map(([x, y, ...c]): MapForm['cells'][number] => [x + dx, y + dy, ...c]).filter(([x, y]) => x >= 0 && y >= 0 && x < w && y < h)
   if (m.edges) m.edges = Object.fromEntries(Object.entries(m.edges).map(([i, v]): [number, number, number] => [(Number(i) % m.w) + dx, Math.floor(Number(i) / m.w) + dy, v]).filter(([x, y]) => x >= 0 && y >= 0 && x < w && y < h).map(([x, y, v]) => [y * w + x, v]))
   m.w = w; m.h = h
   for (const o of m.objects) { o.x += dx; o.y += dy }
@@ -67,6 +68,15 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
     for (const o of other.objects) if (o.kind === 'door' && o.to?.map === m.id) { o.to.x += dx; o.to.y += dy }
   for (const other of Object.values(p.maps)) for (const b of [other.dive, other.surface, other.hole]) if (b?.map === m.id && b.at) b.at = { x: b.at.x + dx, y: b.at.y + dy }
   if (p.start.map === m.id) { p.start.x += dx; p.start.y += dy }
+}
+
+/** Makes a map to paint another look of a place on, and links the two. Gives back its id. */
+export function paintLook(p: Project, m: GameMap, look?: string): string {
+  const f = m.forms?.find((x) => x.id === look), name = f?.name ?? `Look ${(m.forms?.length ?? 0) + 2}`
+  const { layers, solid, edges, border, tilesets } = reform(p, m, look), id = freshId(p.maps, `${m.id}-look`)
+  p.maps[id] = structuredClone({ ...emptyMap(id, `${m.name} (${name})`, m.w, m.h, tilesets[0]), layers, solid, border, tilesets, ...(edges ? { edges } : {}), indoor: m.indoor, backdrop: m.backdrop, music: m.music })
+  if (f) { f.map = id; f.cells = [] } else (m.forms ??= []).push({ id: `${m.id}-${id.slice(m.id.length + 1)}`, name, map: id, cells: [] })
+  return id
 }
 
 const BACK: Record<Edge, Edge> = { north: 'south', south: 'north', west: 'east', east: 'west' }
@@ -101,6 +111,7 @@ export function removeMap(p: Project, id: string) {
   for (const m of Object.values(p.maps)) {
     if (joins(m).some((j) => j.map === id)) m.connections = joinUp(joins(m).filter((j) => j.map !== id))
     for (const k of ['dive', 'surface', 'hole'] as const) if (m[k]?.map === id) delete m[k]
+    if (m.forms) m.forms = m.forms.filter((f) => f.map !== id)
     for (const o of m.objects) if (o.kind === 'door' && o.to?.map === id) o.to = null
   }
   if (p.start.map === id) {

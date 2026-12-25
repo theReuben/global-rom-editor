@@ -94,7 +94,7 @@ export function drop(map: string, b: Brush, x: number, y: number) {
   if (b.kind === 'clip') return paste(map, b.clip, x, y)
   const m = p.maps[map]
   if (x < 0 || y < 0 || x >= m.w || y >= m.h) return
-  const id = newObjectId(m, b.object)
+  const id = newObjectId(m, b.object === 'patch' ? 'character' : b.object)
   const at = { id, x, y, showIf: null }
   const firstItem = Object.keys(p.items)[0] ?? ''
   const o: MapObject =
@@ -102,6 +102,7 @@ export function drop(map: string, b: Brush, x: number, y: number) {
     : b.object === 'door' ? { ...at, kind: 'door', name: 'Door', to: null, exit: null }
     : b.object === 'sign' ? { ...at, kind: 'sign', name: 'Sign', script: [{ t: 'say', text: 'Write something here.' }] }
     : b.object === 'item' ? { ...at, kind: 'item', name: p.items[firstItem]?.name ?? 'Item', item: firstItem, qty: 1, hidden: false }
+    : b.object === 'patch' ? { ...at, kind: 'character', name: 'Berry patch', sprite: Object.values(p.characters).find((c) => c.layout === 'still')?.id ?? Object.keys(p.characters)[0] ?? '', dir: 'down', movement: 'still', script: [], trainer: null, patch: { item: '' } }
     : b.object === 'gate' ? { ...at, kind: 'gate', name: 'Turning gate', arms: [1, 1, 0, 1], turn: 0 }
     : { ...at, kind: 'trigger', name: 'Step trigger', w: 1, h: 1, once: true, script: [] }
   editMap(`Add ${o.name}`, map, (d) => { d.objects.push(o) })

@@ -1,5 +1,6 @@
 /** Plays story events: one step of a script after another. */
-import { healMon, monName } from './battle/mon'
+import { healMon, monName, type Mon } from './battle/mon'
+import { blend, contest, roulette, slots } from './attractions'
 import { HATCH } from './nursery'
 import { RUN, WALK, type Game } from './game'
 import { MAP_MUSIC, type Block, type Dir, type MoveStep } from './project'
@@ -65,6 +66,29 @@ export class Events {
     if (id === 'player') return this.g.world.player
     if (id === 'self' || !id) return self
     return this.g.world.someone(id, this.home)
+  }
+
+  /** The people who help with moves and names. */
+  private async moves(how: 'remember' | 'forget' | 'rename', cost = '') {
+    const { g } = this, { ui, s, p } = g
+    if (!s.party.some((m) => m.egg === undefined)) return ui.say("You don't have a Pokémon with you.")
+    if (cost && p.items[cost] && !s.bag[cost]) return ui.say(`You need a ${p.items[cost].name} for that.`)
+    const could = (m: Mon) => { const l = p.species[m.species].learnset.filter((x) => x.level <= m.level).map((x) => x.move); return [...new Set(l)].filter((x) => !m.moves.some((y) => y.id === x)) }
+    const i = await ui.party({ title: how === 'rename' ? 'Rename which Pokémon?' : how === 'forget' ? 'Who should forget a move?' : 'Who should remember a move?', ok: (m) => m.egg === undefined && (how === 'rename' || (how === 'forget' ? m.moves.length > 1 : could(m).length > 0)) })
+    if (i < 0) return
+    const m = s.party[i]
+    const paid = () => { if (cost && p.items[cost]) addItem(s, cost, -1) }
+    if (how === 'rename') { await g.rename(m); return paid() }
+    const list = how === 'forget' ? m.moves.map((x) => x.id) : could(m)
+    const k = await ui.choose(list.map((x) => g.gd.move(x).name), { rows: 7, y: 8, x: g.W - 150, w: 142, right: list.map((x) => { const pw = g.gd.move(x).power; return pw ? String(pw) : '' }) })
+    if (k < 0) return
+    if (how === 'remember') { if (await g.learn(m, list[k])) paid(); return }
+    const name = g.gd.move(list[k]).name
+    if (!(await ui.ask(`Should ${monName(p, m)} forget ${name}?`))) return
+    m.moves.splice(k, 1)
+    paid()
+    g.sound.play('item')
+    await ui.say(`${monName(p, m)} forgot ${name}.`)
   }
 
   private async exec(blocks: Block[], self: Entity | null): Promise<void> {
@@ -155,9 +179,15 @@ export class Events {
       case 'teach': {
         if (!s.party.length) return
         const i = await ui.party({ title: `Teach ${g.gd.move(b.move).name} to…`, ok: (m) => m.egg === undefined && !m.moves.some((x) => x.id === b.move) && (p.species[m.species].teach?.includes(b.move) ?? true) })
-        if (i >= 0) await g.learn(s.party[i], b.move)
+        if (i >= 0 && (await g.learn(s.party[i], b.move)) && b.then) return this.exec(b.then, self)
         return
       }
+      case 'moves': return this.moves(b.how, b.cost)
+      case 'coins': s.coins = Math.max(0, Math.min(99999, (s.coins ?? 0) + b.amount)); return
+      case 'arcade': return b.game === 'slots' ? slots(g, b.luck) : roulette(g, b.luck)
+      case 'contest': return this.exec((await contest(g, b.kind, b.rank)) ? b.then : b.else, self)
+      case 'blend': return blend(g)
+      case 'decorate': return g.decorate()
       case 'trainerBattle': return g.trainerBattle(b.trainer, b)
       case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined })
       case 'safari': s.safari = b.balls > 0 ? { balls: b.balls, steps: b.steps, then: b.then } : undefined; return
@@ -195,6 +225,7 @@ export class Events {
       case 'settle': return this.settle()
       case 'beat': if (b.on) s.beaten[b.trainer] = true; else delete s.beaten[b.trainer]; return
       case 'cry': return g.cry(b.species)
+      case 'form': return world.changeForm(b.id)
       case 'tile': return world.changeTile(b.x, b.y, b.cells, b.keep)
       case 'swap':
         for (const q of b.cells) world.changeTile(q.x, q.y, (b.to ?? (world.looksLike(q.x, q.y, q.a) ? 'b' : 'a')) === 'a' ? q.a : q.b, b.keep)

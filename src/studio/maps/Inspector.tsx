@@ -1,6 +1,6 @@
 import { ArtSlot } from '../Look'
 import { useState } from 'react'
-import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
+import { buildInterior, connect, INTERIORS, newObjectId, paintLook, removeMap, resizeMap } from '../../engine/build'
 import { freshId, joins, WEATHERS, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type Join, type MapObject, type Project } from '../../engine/project'
 import { landingOf } from '../../engine/region'
 import { edit, editMap, go, openMap, useProject } from '../store'
@@ -8,7 +8,7 @@ import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInpu
 import { characterChoices, itemChoices, mapChoices, musicChoices, speciesChoices, trainerChoices } from '../lists'
 import { newTrainer } from '../database/defaults'
 import { deleteObject, duplicateObject, updateObject } from './actions'
-import { ConditionEditor, DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
+import { ConditionEditor, DIR_NAMES, ScriptEditor, ShowIf, SwitchPicker } from './Blocks'
 import { MapPoint } from './MapPoint'
 
 const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger', gate: 'Turning gate' }
@@ -27,9 +27,10 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
       <Looks o={o} set={(fn) => up<CharacterObject>('Change looks', fn, 'looks')} />
       <div className="cols"><SelectField label="Facing" value={o.dir} options={DIR_NAMES} onChange={(v) => up<CharacterObject>('Turn', (d) => { d.dir = v })} />
         <SelectField label="Movement" value={o.movement} options={[{ id: 'still', name: 'Stands still' }, { id: 'look', name: 'Looks around' }, { id: 'wander', name: 'Wanders' }]} onChange={(v) => up<CharacterObject>('Change movement', (d) => { d.movement = v })} /></div>
-      <SelectField label="In the way" value={o.obstacle ?? ''} options={[{ id: '', name: 'No, this is a person' }, { id: 'cut', name: 'Until cut down (Cut)' }, { id: 'rocksmash', name: 'Until broken (Rock Smash)' }, { id: 'strength', name: 'Until pushed aside (Strength)' }]} onChange={(v) => up<CharacterObject>('Change obstacle', (d) => { d.obstacle = (v || null) as CharacterObject['obstacle']; if (v) { d.trainer = null; d.movement = 'still' } })} />
+      <SelectField label="What it is" value={o.patch ? 'patch' : (o.obstacle ?? '')} options={[{ id: '', name: 'A person or thing' }, { id: 'patch', name: 'Soft soil for berries' }, { id: 'cut', name: 'In the way until cut down (Cut)' }, { id: 'rocksmash', name: 'In the way until broken (Rock Smash)' }, { id: 'strength', name: 'In the way until pushed aside (Strength)' }]} onChange={(v) => up<CharacterObject>('Change obstacle', (d) => { if (v === 'patch') { d.patch = { item: '' }; d.obstacle = d.trainer = null; d.movement = 'still'; return } delete d.patch; d.obstacle = (v || null) as CharacterObject['obstacle']; if (v) { d.trainer = null; d.movement = 'still' } })} />
       {o.obstacle && <p className="hint">Players need a Pokémon that knows the move, or an item that does the same. It's back in place the next time they come by, unless a switch hides it.</p>}
-      {!o.obstacle && <section><h3>Battle</h3>
+      {o.patch && <><Field label="Already growing">{(id) => <Picker id={id} label="Already growing" value={o.patch!.item} none="Nothing yet" choices={() => itemChoices(p).filter((c) => p.items[c.id].grows)} onChange={(v) => up<CharacterObject>('Change berry', (d) => { d.patch = { item: v } })} />}</Field><p className="hint">Players can plant, water and pick berries here. Make an item plantable under Items.</p></>}
+      {!o.obstacle && !o.patch && <section><h3>Battle</h3>
         <Check label="Is a trainer" hint="Battles when they see the player" checked={!!o.trainer} onChange={(v) => edit(v ? 'Make a trainer' : 'Stop being a trainer', (d) => {
           const c = d.maps[map.id].objects.find((q) => q.id === o.id) as CharacterObject
           if (!v) { c.trainer = null; return }
@@ -42,7 +43,7 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
           <NumberField label="Sees this far" value={o.trainer.sight} min={0} max={10} onChange={(v) => up<CharacterObject>('Change sight', (d) => { d.trainer!.sight = v }, 'sight')} /></div>
           <Button small icon="users" onClick={() => go('trainers', o.trainer!.id)}>Edit team and speech</Button></>}
       </section>}
-      {o.obstacle !== 'strength' && script(o.obstacle ? 'Once cleared' : o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
+      {o.obstacle !== 'strength' && !o.patch && script(o.obstacle ? 'Once cleared' : o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
@@ -98,6 +99,7 @@ function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
     </section>
     {dest && <SelectField label="Facing on arrival" value={door.to!.dir} options={DIR_NAMES} onChange={(v) => set('Change door', (d) => { d.to!.dir = v })} />}
     <SelectField label="Used by" value={door.exit ?? ''} options={[{ id: '', name: 'Walking onto it' }, ...DIR_NAMES.map((d) => ({ id: d.id as string, name: `Standing on it and pressing ${d.name.toLowerCase()}` }))]} onChange={(v) => set('Change door', (d) => { d.exit = (v || null) as DoorObject['exit'] })} />
+    <Check label="Shut at first" hint="Opens when an event changes its tile" checked={!!door.shut} onChange={(v) => set('Change door', (d) => { if (v) d.shut = true; else delete d.shut })} />
     {dest?.id === map.id && <Check label="Leave everyone where they are" hint="Otherwise people and pushed things go back to their places" checked={!!door.keep} onChange={(v) => set('Change door', (d) => { d.keep = v || undefined })} />}
     {choosing && <MapPoint title={`Where does ${door.name} lead?`} value={door.to ?? { map: map.id, x: 0, y: 0 }} onClose={() => setChoosing(false)} onPick={(to, both) => {
       edit('Link door', (d) => {
@@ -182,6 +184,7 @@ export function MapSettings({ map }: { map: GameMap }) {
         {here.length > 0 && extra !== e && <button type="button" className="linky" onClick={() => setExtra(e)}>Join another on this side</button>}
       </div> })}
     </section>
+    <OtherLooks map={map} />
     <Below map={map} />
     {size && <Dialog title="Resize map" size="small" onClose={() => setSize(null)} actions={<><Button onClick={() => setSize(null)}>Cancel</Button><Button look="primary" onClick={() => {
       edit('Resize map', (d) => { const m = d.maps[map.id]; const fill = groundFill(m); resizeMap(d, m, size.w, size.h, Math.round(((size.w - map.w) * size.ax) / 2), Math.round(((size.h - map.h) * size.ay) / 2), fill) })
@@ -192,6 +195,19 @@ export function MapSettings({ map }: { map: GameMap }) {
       {(size.w < map.w || size.h < map.h) && <p className="hint">Anything outside the new size is removed. You can undo this.</p>}
     </Dialog>}
   </div>
+}
+/** Before and after: a place that floods, burns down or gets rebuilt. */
+function OtherLooks({ map }: { map: GameMap }) {
+  const p = useProject(), paint = (look?: string) => { let id = ''; edit('Paint another look', (d) => { id = paintLook(d, d.maps[map.id], look) }); openMap(id); toast(`Paint how ${map.name} should look. An event can switch to it.`) }
+  const parent = Object.values(p.maps).find((m) => m.forms?.some((f) => f.map === map.id))
+  if (parent) return <section><h3>Another look</h3><p className="hint">This is another look for {parent.name}. Only its tiles are used.</p>{(parent.w !== map.w || parent.h !== map.h) && <p className="hint">It needs to be {parent.w} by {parent.h} tiles, like {parent.name}, to be used.</p>}<Button small onClick={() => openMap(parent.id)}>Back to {parent.name}</Button></section>
+  return <section><h3>Other looks</h3>
+    <p className="hint">For a place that changes, such as a town after a flood. Events switch with “Change how this place looks”.</p>
+    {(map.forms ?? []).map((f, i) => <div key={f.id} className="row"><TextField label={`Look ${i + 2}`} value={f.name} onChange={(v) => editMap('Rename look', map.id, (m) => { m.forms![i].name = v }, `look${i}`)} />
+      <Button small onClick={() => (f.map && p.maps[f.map] ? openMap(f.map) : paint(f.id))}>Paint…</Button>
+      <IconButton icon="trash" label={`Delete ${f.name}`} onClick={() => edit('Delete look', (d) => { const m = d.maps[map.id]; if (f.map && d.maps[f.map]) removeMap(d, f.map); m.forms = (m.forms ?? []).filter((x) => x.id !== f.id); if (!m.forms.length) delete m.forms })} /></div>)}
+    <Button small icon="plus" onClick={() => paint()}>Paint another look</Button>
+  </section>
 }
 function Below({ map }: { map: GameMap }) {
   const p = useProject(), [spot, setSpot] = useState<'dive' | 'surface' | 'hole' | null>(null)
@@ -210,6 +226,7 @@ function Below({ map }: { map: GameMap }) {
     {row('dive', 'Diving leads to', 'From tiles marked as deep water')}
     {row('surface', 'Surfacing leads to', 'For places under water')}
     {row('hole', 'Falling leads to', 'When a thin or cracked floor gives way')}
+    {(map.hole || map.cracks !== undefined) && <><Check label="Count thin tiles as they crack" hint="Events can then open the way once enough are cracked" checked={map.cracks !== undefined} onChange={(v) => editMap('Count cracks', map.id, (m) => { if (v) m.cracks = ''; else delete m.cracks })} />{map.cracks !== undefined && <SwitchPicker variables value={map.cracks} onChange={(id) => editMap('Count cracks', map.id, (m) => { m.cracks = id })} />}</>}
     {spot && map[spot] && <MapPoint plain title="Where do players arrive?" value={{ map: map[spot]!.map, ...(map[spot]!.at ?? { x: 0, y: 0 }) }} onClose={() => setSpot(null)} onPick={(to) => { editMap('Choose a spot', map.id, (m) => { m[spot] = { map: to.map, at: { x: to.x, y: to.y } } }); setSpot(null) }} />}
   </section>
 }

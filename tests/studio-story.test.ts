@@ -15,8 +15,8 @@ function place(src: string) {
     text: (l, fill) => (l.startsWith('T_') ? l.slice(2).replace(/\{(\w+)\}/g, (_, k) => fill?.(k) || '…') : ''), number: (n) => (/^-?\d+$/.test(n) ? Number(n) : (constants[n] ?? null)),
     species: (c) => c.replace('SPECIES_', '').toLowerCase(), item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: (c) => (c.startsWith('TRAINER_') ? c.slice(8).toLowerCase() : ''), sound: (c) => c.toLowerCase(),
     who: (i) => (i === 'PLAYER' ? 'player' : i === 'CAMERA' ? 'camera' : i === 'VAR_LAST_TALKED' ? 'self' : i.toLowerCase()), flagOf: (w) => (w === 'guard' ? 'FLAG_HIDE_GUARD' : ''), tile: () => [5, 0, 0, 1],
-    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, routine: () => null, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
-    events, switches: {}, numbers: {},
+    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), form: (l) => (l === 'LAYOUT_OTHER' ? 'other' : null), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, routine: () => null, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
+    events, switches: {}, numbers: {}, move: (c) => c.replace('MOVE_', '').toLowerCase(), trade: (c) => (c === 'TRADE_ONE' ? { want: 'ralts', species: 'seedot', nickname: 'Dots', words: ['Ralts', 'Seedot'] } : null),
   }
   return { t, left, play: (l: string) => new Story(t).event(l) }
 }
@@ -51,6 +51,21 @@ describe('turning scripts into events', () => {
   it('asks who the player is once, and nothing it already knows', () => {
     const { play } = place('A:\ncheckplayergender\ncall_if_eq VAR_RESULT, MALE, B\ncall_if_eq VAR_RESULT, FEMALE, G\ngoto_if_set FLAG_X, X\nend\nB:\nmsgbox T_boy\nreturn\nG:\nmsgbox T_girl\nreturn\nX:\ngoto_if_unset FLAG_X, B\nmsgbox T_x\nend')
     expect(play('A')).toEqual([{ t: 'if', cond: { kind: 'look', id: 'boy', value: true }, then: [say('boy')], else: [say('girl')] }, { t: 'if', cond: { kind: 'switch', id: 'ex-x', value: true }, then: [say('x')], else: [] }])
+  })
+  it('trades, tutors, coins and partners become steps of their own', () => {
+    const { play } = place('A:\ningame_trade TRADE_ONE, T_want, No, Wrong, T_thanks\nsetflag FLAG_DONE\nend\nNo:\nmsgbox T_no\nend\nWrong:\nmsgbox T_wrong\nend\nB:\nmove_tutor MOVE_SWIFT, T_learn, T_who, No, Yes, FLAG_TAUGHT\nend\nYes:\nmsgbox T_yes\nend\nC:\ncheckcoins VAR_TEMP_1\ngoto_if_ge VAR_TEMP_1, 50, Yes\naddcoins 50\nplayslotmachine VAR_RESULT\nend\nD:\nmulti_2_vs_2 TRAINER_JO, T_a, TRAINER_BO, T_b, TRAINER_PAL, 1\nmsgbox T_after\nend\nE:\ncheckfieldmove FIELD_MOVE_x\ngoto_if_eq VAR_RESULT, 6, No\nmsgbox T_go\nend')
+    expect(play('A')).toEqual([{ t: 'ask', text: 'want', yes: [{ t: 'trade', want: 'ralts', species: 'seedot', nickname: 'Dots', then: [say('thanks'), { t: 'switch', id: 'ex-done', on: true }], else: [say('wrong')] }], no: [say('no')] }])
+    expect(play('B')).toEqual([{ t: 'if', cond: { kind: 'switch', id: 'ex-taught', value: true }, then: [say('yes')], else: [{ t: 'ask', text: 'learn', yes: [{ t: 'teach', move: 'swift', then: [{ t: 'switch', id: 'ex-taught', on: true }, say('yes')] }], no: [say('no')] }] }])
+    expect(play('C')).toMatchObject([{ t: 'if', cond: { kind: 'coins' } }])
+    expect(JSON.stringify(play('C'))).toContain('"arcade"')
+    expect(play('D')).toEqual([{ t: 'trainerBattle', trainer: 'jo', second: 'bo', partner: 'pal' }, say('after')])
+    expect(play('E')).toMatchObject([{ t: 'if', cond: { kind: 'knows' } }])
+  })
+  it('numbers between two others, and places that change their look', () => {
+    const { play } = place('A:\ngoto_if_between VAR_STATE, 3, 4, X\nsetmaplayoutindex LAYOUT_OTHER\nend\nX:\nmsgbox T_x\nend')
+    const [b] = play('A')
+    expect(b).toMatchObject({ t: 'if', cond: { kind: 'var', id: 'ex-state', and: [{ kind: 'var', id: 'ex-state' }] } })
+    expect(JSON.stringify(b)).toContain('"form"')
   })
   it('loops become events that play again, and nothing runs away', () => {
     const { play, t } = place('A:\nmsgbox T_more, MSGBOX_YESNO\ngoto_if_eq VAR_RESULT, YES, A\nend')

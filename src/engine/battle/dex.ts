@@ -13,6 +13,8 @@ export interface MoveInfo {
   accuracy: number
   pp: number
   desc: string
+  /** Which kind of contest it suits. */
+  contest?: string
   /** False for a move the project defined itself. */
   builtin: boolean
 }
@@ -26,7 +28,7 @@ function info(dex: SimDex, id: string): MoveInfo {
   const m = dex.moves.get(id)
   return {
     id: m.id, name: m.name, type: m.type, category: m.category, power: m.basePower,
-    accuracy: m.accuracy === true ? 0 : m.accuracy, pp: m.pp, desc: m.shortDesc || m.desc, builtin: true,
+    accuracy: m.accuracy === true ? 0 : m.accuracy, pp: m.pp, desc: m.shortDesc || m.desc, contest: m.contestType, builtin: true,
   }
 }
 

@@ -26,9 +26,9 @@ function Draw({ w, h, paint, max = 72 }: { w: number; h: number; paint: (c: Canv
   return <canvas ref={ref} aria-hidden="true" style={{ width: w * k, height: h * k, imageRendering: 'pixelated' }} />
 }
 
-const EVENTS: { kind: ObjectKind; name: string; icon: string }[] = [
+const EVENTS: { kind: ObjectKind | 'patch'; name: string; icon: string }[] = [
   { kind: 'door', name: 'Door', icon: 'door' }, { kind: 'sign', name: 'Sign / examine', icon: 'sign' }, { kind: 'item', name: 'Item', icon: 'gift' }, { kind: 'trigger', name: 'Step trigger', icon: 'trigger' },
-  { kind: 'gate', name: 'Turning gate', icon: 'gate' },
+  { kind: 'gate', name: 'Turning gate', icon: 'gate' }, { kind: 'patch', name: 'Berry patch', icon: 'gift' },
 ]
 
 export function Palette() {

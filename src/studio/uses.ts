@@ -26,13 +26,14 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
   for (const m of Object.values(p.maps)) {
     if (kind === 'species' && wildLists(m).some((l) => l.some((e) => e.species === id))) out.push({ text: `Wild in ${m.name}`, map: m.id })
     for (const o of m.objects) {
+      if (kind === 'items' && o.kind === 'character' && o.patch?.item === id) out.push({ text: `Growing in ${m.name}`, map: m.id, object: o.id })
       if (kind === 'items' && o.kind === 'item' && o.item === id) out.push({ text: `Lying in ${m.name}`, map: m.id, object: o.id })
       if (kind === 'trainers' && o.kind === 'character' && o.trainer?.id === id) out.push({ text: `${o.name} in ${m.name}`, map: m.id, object: o.id })
       if (tests && conditions(o.showIf).some((c) => c.kind === tests && c.id === id)) out.push({ text: `When ${o.name} appears in ${m.name}`, map: m.id, object: o.id })
     }
   }
   const inBlock = (b: Block) =>
-    (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'shop' && b.items.includes(id)))) || (kind === 'trainers' && b.t === 'series' && b.trainers.includes(id)) ||
+    (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'moves' && b.cost === id) || (b.t === 'shop' && b.items.includes(id)))) || (kind === 'trainers' && b.t === 'series' && b.trainers.includes(id)) ||
     (kind === 'trainers' && 'trainer' in b && (b.trainer === id || (b.t === 'trainerBattle' && (b.second === id || b.partner === id)))) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
   for (const s of allScripts(p)) if ([...walkBlocks(s.script)].some(inBlock)) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })

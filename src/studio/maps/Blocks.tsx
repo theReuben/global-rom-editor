@@ -1,6 +1,6 @@
 /** Event editor: a list of plain-language steps that can be dragged into order. */
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { mapNested, DIRS, EMOTES, freshId, MAP_MUSIC, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type MoveStep, type Project } from '../../engine/project'
+import { CONTESTS, mapNested, DIRS, EMOTES, freshId, MAP_MUSIC, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type MoveStep, type Project } from '../../engine/project'
 import { edit, go, studio, useProject } from '../store'
 import { MapPoint } from './MapPoint'
 import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, toast } from '../ui'
@@ -25,6 +25,12 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'takePokemon', name: 'Take a Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'takePokemon', species: first(p.species) }) },
   { t: 'trade', name: 'Trade Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'trade', want: first(p.species), species: first(p.species), nickname: '', then: [], else: [] }) },
   { t: 'teach', name: 'Teach a move', group: 'Player', icon: 'zap', make: () => ({ t: 'teach', move: 'tackle' }) },
+  { t: 'moves', name: 'Help with moves and names', group: 'Player', icon: 'paw', make: () => ({ t: 'moves', how: 'remember' }) },
+  { t: 'coins', name: 'Give or take coins', group: 'Games', icon: 'gift', make: () => ({ t: 'coins', amount: 50 }) },
+  { t: 'arcade', name: 'Play for coins', group: 'Games', icon: 'gift', make: () => ({ t: 'arcade', game: 'slots', luck: 2 }) },
+  { t: 'contest', name: 'Hold a contest', group: 'Games', icon: 'flag', make: () => ({ t: 'contest', kind: '', rank: 1, then: [], else: [] }) },
+  { t: 'blend', name: 'Blend berries', group: 'Games', icon: 'gift', make: () => ({ t: 'blend' }) },
+  { t: 'decorate', name: 'Decorate this room', group: 'Games', icon: 'map', make: () => ({ t: 'decorate' }) },
   { t: 'badge', name: 'Give a badge', group: 'Player', icon: 'flag', make: (p) => ({ t: 'badge', id: p.badges?.[0]?.id ?? '', on: true }) },
   { t: 'look', name: "Change the player's look", group: 'Player', icon: 'users', make: (p) => ({ t: 'look', sprite: p.start.sprite }) },
   { t: 'trainerBattle', name: 'Battle a trainer', group: 'Battles', icon: 'zap', make: (p) => ({ t: 'trainerBattle', trainer: first(p.trainers) }) },
@@ -49,6 +55,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'beat', name: 'Mark a trainer as beaten', group: 'Story', icon: 'flag', make: (p) => ({ t: 'beat', trainer: first(p.trainers), on: true }) },
   { t: 'swap', name: 'Swap tiles', group: 'Story', icon: 'map', make: () => ({ t: 'swap', cells: [] }) },
   { t: 'shift', name: 'Move the floor', group: 'Story', icon: 'arrows', make: () => ({ t: 'shift', tiles: [], turn: true }) },
+  { t: 'form', name: 'Change how this place looks', group: 'Story', icon: 'map', make: () => ({ t: 'form', id: '' }) },
   { t: 'tile', name: 'Change a tile', group: 'Story', icon: 'map', make: () => ({ t: 'tile', x: 0, y: 0, cells: [0, 0, 0, 0] }) },
   { t: 'fame', name: 'Enter the Hall of Fame', group: 'Story', icon: 'flag', make: () => ({ t: 'fame' }) },
   { t: 'credits', name: 'End the game with credits', group: 'Story', icon: 'stop', make: () => ({ t: 'credits' }) },
@@ -168,11 +175,20 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
       <Check label="Everyone at the same level" checked={b.level > 0} onChange={(v) => set((d) => { d.level = v ? 50 : 0 })} />{b.level > 0 && <div className="row"><span>Level</span>{num('Level', 'level', 1, 100)}</div>}
       <h5>Opponents, in any order</h5>{b.trainers.map((t, i) => <div className="row" key={i}><Picker label={`Opponent ${i + 1}`} value={t} choices={() => trainerChoices(p)} onChange={(v) => set((d) => { d.trainers[i] = v })} /><IconButton icon="trash" label={`Remove opponent ${i + 1}`} onClick={() => set((d) => { d.trainers.splice(i, 1) })} /></div>)}
       <Button small icon="plus" onClick={() => set((d) => { d.trainers.push(first(p.trainers)) })}>Add an opponent</Button><p className="hint">The party is healed before each battle, earns no experience, and gets back what it had afterwards.</p>
+      <Check label="Everyone borrows Pokémon" hint="Chosen from the opponents' teams, and swapped after each win" checked={!!b.borrow} onChange={(v) => set((d) => { if (v) d.borrow = true; else delete d.borrow })} />
+      <Select label="Special rule" value={b.rule ?? ''} options={[{ id: '', name: 'Ordinary battles' }, { id: 'judged', name: 'Judged after three turns' }, { id: 'instinct', name: 'Pokémon choose their own moves' }]} onChange={(v) => set((d) => { if (v) d.rule = v; else delete d.rule })} />
+      <div className="row"><span>Count wins in</span><SwitchPicker variables value={b.wins ?? ''} onChange={(v) => set((d) => { d.wins = v })} /></div>
       <h5>If every battle is won</h5><List path={nest('then')} label="If every battle is won" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
     case 'random': body = <><div className="row">{num('Chance', 'percent', 1, 99)}<span>times in 100</span></div><h5>Then</h5><List path={nest('then')} label="Then" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
     case 'shared': body = <div className="row"><Picker label="Shared event" value={b.id} empty="Choose an event…" choices={Object.values(p.events ?? {}).map((e) => ({ id: e.id, name: e.name }))} onChange={(v) => set((d) => { d.id = v })} /><Button small look="quiet" onClick={() => go('story', b.id)}>Edit</Button></div>; break
     case 'badge': body = <div className="row">{p.badges?.length ? <><Picker label="Badge" value={b.id} choices={p.badges.map((x) => ({ id: x.id, name: x.name }))} onChange={(v) => set((d) => { d.id = v })} /><Select label="What to do" value={b.on ? 'on' : 'off'} options={[{ id: 'on', name: 'Give' }, { id: 'off', name: 'Take away' }]} onChange={(v) => set((d) => { d.on = v === 'on' })} />{b.on && <Check label="Say nothing" checked={!!b.quiet} onChange={(v) => set((d) => { d.quiet = v || undefined })} />}</> : <><span className="hint">There are no badges yet.</span><Button small onClick={() => go('story')}>Make badges</Button></>}</div>; break
-    case 'teach': body = <>{pick('Move', 'move', () => moveChoices(p))}<p className="hint">The player picks who learns it.</p></>; break
+    case 'teach': body = <>{pick('Move', 'move', () => moveChoices(p))}<p className="hint">The player picks who learns it.</p><Check label="Do something once it's learned" checked={!!b.then} onChange={(v) => set((d) => { if (v) d.then = []; else delete d.then })} />{b.then && <List path={nest('then')} label="Once it's learned" />}</>; break
+    case 'moves': body = <><Select label="What to do" value={b.how} options={[{ id: 'remember', name: 'Remember a move from an earlier level' }, { id: 'forget', name: 'Forget a move' }, { id: 'rename', name: 'Change a nickname' }]} onChange={(v) => set((d) => { d.how = v })} /><div className="row"><span>Costs</span><Picker label="Costs" value={b.cost ?? ''} none="Nothing" choices={() => itemChoices(p)} onChange={(v) => set((d) => { if (v) d.cost = v; else delete d.cost })} /></div><p className="hint">The player picks who. Nothing is paid if they change their mind.</p></>; break
+    case 'coins': body = <>{num('Amount', 'amount', -99999, 99999)}<p className="hint">Use a minus to take coins. Check how many there are with “Only if…”.</p></>; break
+    case 'arcade': body = <><Select label="Game" value={b.game} options={[{ id: 'slots', name: 'Slot machine' }, { id: 'roulette', name: 'Roulette' }]} onChange={(v) => set((d) => { d.game = v })} /><Select label="How kind it is" value={String(b.luck)} options={b.game === 'slots' ? [{ id: '1', name: 'Stingy' }, { id: '2', name: 'Fair' }, { id: '3', name: 'Generous' }] : [{ id: '1', name: 'Costs 5 coins a game' }, { id: '2', name: 'Costs 3 coins a game' }, { id: '3', name: 'Costs 1 coin a game' }]} onChange={(v) => set((d) => { d.luck = Number(v) })} /></>; break
+    case 'contest': body = <><Select label="Kind" value={b.kind} options={[{ id: '', name: 'The player chooses' }, ...CONTESTS]} onChange={(v) => set((d) => { d.kind = v })} /><Select label="Rank" value={String(b.rank)} options={['Normal', 'Super', 'Hyper', 'Master'].map((name, i) => ({ id: String(i + 1), name }))} onChange={(v) => set((d) => { d.rank = Number(v) })} /><p className="hint">Winning gives a ribbon. Ranks above Normal need the ribbon before it.</p><h5>After winning</h5><List path={nest('then')} label="After winning" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
+    case 'blend': body = <p className="hint">The player picks a berry and a Pokémon, then stirs to the beat. Berries with contest flavours make it do better in contests.</p>; break
+    case 'decorate': body = <p className="hint">The player puts down things from the bag that are furniture, or picks them up again. Everything stays where it was put.</p>; break
     case 'takePokemon': body = pick('Pokémon', 'species', () => speciesChoices(p)); break
     case 'trade': body = <><div className="row"><span>Wants</span>{pick('Pokémon wanted', 'want', () => speciesChoices(p))}</div><div className="row"><span>Gives</span>{pick('Pokémon given', 'species', () => speciesChoices(p))}<input type="text" aria-label="Its nickname" placeholder="Nickname" maxLength={12} value={b.nickname} onChange={(e) => set((d) => { d.nickname = e.target.value })} /></div><h5>After trading</h5><List path={nest('then')} label="After trading" /><h5>If they don't trade</h5><List path={nest('else')} label="If they don't trade" /></>; break
     case 'look': body = pick('Character', 'sprite', () => characterChoices(p)); break
@@ -204,6 +220,7 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
     case 'cry': body = pick('Pokémon', 'species', () => speciesChoices(p)); break
     case 'swap': body = <SwapStep b={b} set={set} />; break
     case 'shift': body = <ShiftStep b={b} set={set} />; break
+    case 'form': body = <FormPick label="Look" value={b.id} onChange={(v) => set((d) => { d.id = v })} />; break
     case 'tile': body = <TileStep b={b} set={set} />; break
     case 'wait': body = secs; break
     case 'sound': body = pick('Sound', 'id', () => soundChoices(p)); break
@@ -228,6 +245,11 @@ function Moves({ b, set, who }: { b: Extract<Block, { t: 'move' }>; set: (fn: (b
     <div className="row wrap"><Select label="How" value={pace} options={PACES} onChange={setPace} />{DIRS.map((d) => <IconButton key={d} icon={d} label={`Add: ${PACES.find((x) => x.id === pace)!.name.toLowerCase()} ${d}`} onClick={() => set((x) => { x.steps.push(pace ? `${pace} ${d}` : d) })} />)}{OTHER.map((o) => <Button key={o.id} small look="quiet" onClick={() => set((x) => { x.steps.push(o.id) })}>{o.name}</Button>)}</div>
     <Check label="Don't wait for this" hint="The next step starts at once" checked={!!b.meanwhile} onChange={(v) => set((d) => { d.meanwhile = v || undefined })} />
     <Check label="Go through walls and people" checked={!!b.through} onChange={(v) => set((d) => { d.through = v || undefined })} /></>
+}
+/** The looks of the place being edited, or every place's where that isn't clear. */
+function FormPick({ label, value, onChange }: { label: string; value: string; onChange: (id: string) => void }) {
+  const p = useProject(), here = p.maps[studio().mapId]?.forms ?? [], all = here.some((f) => f.id === value) || !value ? here : Object.values(p.maps).flatMap((m) => m.forms ?? [])
+  return <><Select label={label} value={value} options={[{ id: '', name: 'Its usual look' }, ...all.map((f) => ({ id: f.id, name: f.name }))]} onChange={onChange} />{!here.length && <p className="hint">Give this map other looks first, in its settings.</p>}</>
 }
 /** Doors and barriers a switch opens and shuts. */
 function SwapStep({ b, set }: { b: Extract<Block, { t: 'swap' }>; set: (fn: (b: any) => void) => void }) {
@@ -302,9 +324,9 @@ export function SwitchPicker({ value, onChange, variables, kind }: { value: stri
 const CHECKS: { id: ConditionKind; name: string }[] = [
   { id: 'switch', name: 'Story switch' }, { id: 'var', name: 'Number' }, { id: 'item', name: 'Item in the bag' }, { id: 'badge', name: 'A badge' }, { id: 'badges', name: 'How many badges' },
   { id: 'party', name: 'Has any Pokémon' }, { id: 'species', name: 'Pokémon in the party' }, { id: 'owned', name: 'Kinds of Pokémon caught' }, { id: 'beaten', name: 'Trainer beaten' }, { id: 'result', name: 'Last battle' },
-  { id: 'money', name: 'Money' }, { id: 'time', name: 'Time of day' }, { id: 'look', name: "The player's look" }, { id: 'facing', name: 'Which way the player looks' }, { id: 'team', name: 'How many Pokémon in the party' },
+  { id: 'money', name: 'Money' }, { id: 'coins', name: 'Coins' }, { id: 'knows', name: 'Someone knows a move' }, { id: 'time', name: 'Time of day' }, { id: 'look', name: "The player's look" }, { id: 'facing', name: 'Which way the player looks' }, { id: 'team', name: 'How many Pokémon in the party' }, { id: 'form', name: 'How this place looks' },
 ]
-const AMOUNTS: ConditionKind[] = ['var', 'badges', 'owned', 'money', 'team']
+const AMOUNTS: ConditionKind[] = ['var', 'badges', 'owned', 'money', 'team', 'coins']
 export function ConditionEditor({ value: c, onChange, inner }: { value: Condition; onChange: (c: Condition) => void; inner?: boolean }) {
   const p = useProject()
   const yes = c.value !== false
@@ -317,6 +339,7 @@ export function ConditionEditor({ value: c, onChange, inner }: { value: Conditio
     {c.kind === 'var' && <SwitchPicker variables value={c.id} onChange={(id) => onChange({ ...c, id })} />}
     {AMOUNTS.includes(c.kind) && <><Select label="Compare" value={c.op ?? '>='} options={[{ id: '>=', name: 'is at least' }, { id: '<=', name: 'is at most' }, { id: '=', name: 'is exactly' }]} onChange={(op) => onChange({ ...c, op })} /><NumberInput label="Value" value={Number(c.value ?? 0)} min={-99999} max={999999} onChange={(v) => onChange({ ...c, value: v })} /></>}
     {c.kind === 'item' && <>{pick('Item', () => itemChoices(p))}{bool('is there', 'is not there')}</>}
+    {c.kind === 'knows' && <>{pick('Move', () => moveChoices(p))}{bool('yes', 'no')}</>}
     {c.kind === 'badge' && <>{pick('Badge', () => (p.badges ?? []).map((b) => ({ id: b.id, name: b.name })))}{bool('is earned', 'is not earned')}</>}
     {c.kind === 'species' && <>{pick('Pokémon', () => speciesChoices(p))}{bool('is there', 'is not there')}</>}
     {c.kind === 'beaten' && <>{pick('Trainer', () => trainerChoices(p))}{bool('is beaten', 'is not beaten')}</>}
@@ -324,6 +347,7 @@ export function ConditionEditor({ value: c, onChange, inner }: { value: Conditio
     {c.kind === 'result' && <><Select label="Result" value={c.id} options={[{ id: 'win', name: 'was won' }, { id: 'lose', name: 'was lost' }, { id: 'caught', name: 'ended in a catch' }, { id: 'run', name: 'ended by running away' }]} onChange={(id) => onChange({ ...c, id })} />{bool('yes', 'no')}</>}
     {c.kind === 'look' && <>{pick('Character', () => characterChoices(p))}{bool('is this', "isn't this")}</>}
     {c.kind === 'facing' && <><Select label="Direction" value={c.id} options={DIR_NAMES} onChange={(id) => onChange({ ...c, id })} />{bool('yes', 'no')}</>}
+    {c.kind === 'form' && <><FormPick label="Look" value={c.id} onChange={(id) => onChange({ ...c, id })} />{bool('it does', "it doesn't")}</>}
     {c.kind === 'party' && bool('yes', 'no')}
     {!inner && (c.and ?? []).map((x, i) => <div key={i} className="andalso"><span>and</span><ConditionEditor inner value={x} onChange={(v) => onChange({ ...c, and: c.and!.map((y, k) => (k === i ? v : y)) })} /><IconButton icon="x" label="Remove this check" onClick={() => { const and = c.and!.filter((_, k) => k !== i); onChange({ ...c, and: and.length ? and : undefined }) }} /></div>)}
     {!inner && <Button small look="quiet" icon="plus" onClick={() => onChange({ ...c, and: [...(c.and ?? []), { kind: 'switch', id: '', value: true }] })}>And…</Button>}

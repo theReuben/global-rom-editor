@@ -20,7 +20,7 @@ import { Input, type Button } from './input'
 import { drawGate } from './gates'
 import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
 import { openSaves, type SaveFile } from './saves'
-import { FIELD_MOVES, isWater, joins, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, walkBlocks, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
+import { FIELD_MOVES, isWater, joins, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, walkBlocks, type Assets, walkerOf, type Below, type Block, type CharacterObject, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
@@ -172,7 +172,7 @@ export class Game {
     const { p, o } = this
     await wear(p, this.images, this.assets)
     await this.images.all([
-      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? [x.sprite, ...(x.looks ?? []).map((l) => l.sprite)] : [])).flat())].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
+      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? [x.sprite, ...(x.looks ?? []).map((l) => l.sprite)] : [])).flat())].map((id) => p.characters[id]?.image), ...Object.values(p.items).flatMap((i) => [i.icon, p.characters[i.grows?.sprite ?? '']?.image, i.effect.kind === 'decor' ? p.characters[i.effect.sprite]?.image : undefined]),
     ])
     if (o.from) {
       this.s = newState(p, { ...o.from })
@@ -328,6 +328,7 @@ export class Game {
     }
     this.sound.music('')
   }
+  private cam = { x: 0, y: 0 }
   private quit = false
   private arrived = false
   /** Events on this map that have had their turn since the player came. */
@@ -438,7 +439,7 @@ export class Game {
   private async giveWay(): Promise<boolean> {
     const { world } = this, me = world.player, i = me.y * world.map.w + me.x, k = kindAt(this.p, world.map, me.x, me.y, me.high)
     if (k !== 'thin' && k !== 'cracked') return false
-    if (k === 'cracked' ? this.s.riding : !world.cracks.has(i)) { world.cracks.add(i); this.sound.play('bump'); return false }
+    if (k === 'cracked' ? this.s.riding : !world.cracks.has(i)) { world.cracks.add(i); this.sound.play('bump'); if (k === 'thin' && world.map.cracks) { this.s.vars[world.map.cracks] = (this.s.vars[world.map.cracks] ?? 0) + 1; this.arrived = true } return false }
     world.cracks.add(i)
     const to = world.map.hole
     if (!to || !this.p.maps[to.map]) return false
@@ -675,6 +676,7 @@ export class Game {
     if (o.kind === 'item') return this.pickUp(o)
     if (o.kind !== 'character') return
     if (o.obstacle) return this.clear(e, o.obstacle)
+    if (o.patch) return this.tend(o)
     e.dir = OPPOSITE[this.world.player.dir]
     if (o.trainer && this.p.trainers[o.trainer.id]) {
       if (this.s.beaten[o.trainer.id]) {
@@ -686,6 +688,88 @@ export class Game {
       if (this.s.party.some((m) => m.hp > 0)) return this.challenge(e, 0)
     }
     if (o.script.length) { await this.run(o.script, e); if (o.movement === 'still' && !this.world.player.mv) e.dir = o.dir }
+  }
+
+  /* ------------------------------------------------- berries and rooms */
+
+  /** What's in a berry patch: nothing, or how far along it is, from 0 to 1. */
+  growing(o: CharacterObject, map = this.world.map.id): { item: Item; part: number; wet: number } | null {
+    const k = `${map}/${o.id}`, kept = this.s.patches?.[k], id = kept ? kept.item : o.patch?.item, item = this.p.items[id ?? '']
+    if (!item?.grows) return null
+    return { item, part: kept?.at ? Math.max(0, Math.min(1, (Date.now() - kept.at) / (Math.max(0.01, item.grows.hours) * 3600_000))) : 1, wet: kept?.wet ?? 0 }
+  }
+  private async tend(o: CharacterObject) {
+    const { s, ui, p } = this, k = `${s.map}/${o.id}`, now = this.growing(o), all = (s.patches ??= {})
+    if (!now) {
+      const seeds = Object.keys(s.bag).some((id) => p.items[id]?.grows)
+      if (!seeds) return ui.say('The soil here is soft and rich. Berries would grow well.')
+      if (!(await ui.ask('The soil here is soft and rich. Plant a berry?'))) return
+      const id = await ui.bag((i) => !!i.grows)
+      if (!id) return
+      addItem(s, id, -1)
+      all[k] = { item: id, at: Date.now(), wet: 0 }
+      this.sound.play('item')
+      return ui.say(`{player} planted ${/^[aeiou]/i.test(p.items[id].name) ? 'an' : 'a'} ${p.items[id].name}.`)
+    }
+    const { item, part, wet } = now
+    if (part < 1) {
+      const stage = Math.floor(part * 4)
+      if (wet > stage) return ui.say(`The ${item.name} is growing nicely.`)
+      if (!(await ui.ask(`The ${item.name} is ${['still under the soil', 'sprouting', 'getting taller', 'in flower'][stage]}. Water it?`))) return
+      all[k].wet = stage + 1
+      this.sound.play('item')
+      return ui.say('{player} watered the soil. It looks happy!')
+    }
+    const n = item.grows!.crop + Math.floor(wet / 2)
+    if (!(await ui.ask(`The ${item.name} is ripe! Pick ${n === 1 ? 'it' : `all ${n}`}?`))) return
+    all[k] = { item: '', at: 0, wet: 0 }
+    return this.gain(item.id, n)
+  }
+
+  /** Puts furniture on the tile ahead, or takes back what's there. */
+  async decorate() {
+    const { s, ui, p, world } = this, list = () => ((s.decor ??= {})[s.map] ??= [])
+    const spot = async (title: string, ok: (x: number, y: number) => boolean): Promise<{ x: number; y: number } | null> => {
+      let x = world.player.x, y = world.player.y
+      const close = this.overlay(() => {
+        const X = Math.round(x * TILE - this.cam.x), Y = Math.round(y * TILE - this.cam.y)
+        this.c.strokeStyle = ok(x, y) ? '#58d080' : '#f06050'; this.c.lineWidth = 2; this.c.strokeRect(X + 1, Y + 1, TILE - 2, TILE - 2); this.c.lineWidth = 1
+        panel(this.c, 4, 4, this.W - 8, 24); drawText(this.c, title, this.W / 2, 13, { align: 'center' })
+      })
+      try {
+        for (;;) {
+          await this.frame()
+          const dx = this.input.hit('right') ? 1 : this.input.hit('left') ? -1 : 0, dy = this.input.hit('down') ? 1 : this.input.hit('up') ? -1 : 0
+          const nx = x + dx, ny = y + dy
+          if ((dx || dy) && nx >= 0 && ny >= 0 && nx < world.map.w && ny < world.map.h) { x = nx; y = ny; this.sound.play('move') }
+          if (this.input.hit('b')) { this.input.swallow(); return null }
+          if (this.input.hit('a')) { this.input.swallow(); if (ok(x, y)) return { x, y }; this.sound.play('bump') }
+        }
+      } finally { close() }
+    }
+    for (;;) {
+      const i = await ui.choose(['Put something down', 'Pick something up', 'Done'], { above: this.H - 50 })
+      if (i === 0) {
+        if (!Object.keys(s.bag).some((id) => p.items[id]?.effect.kind === 'decor')) { await ui.say('You have nothing to decorate with.'); continue }
+        if (list().length >= 40) { await ui.say('This room is full.'); continue }
+        const id = await ui.bag((x) => x.effect.kind === 'decor')
+        const to = id && (await spot('Where should it go?', (x, y) => { const k = kindAt(p, world.map, x, y); return (k === 'floor' || k === 'cave') && !world.entityAt(x, y) && !world.objectAt(x, y, 'door') && !(world.player.x === x && world.player.y === y) }))
+        if (!id || !to) continue
+        const d = { item: id, ...to }
+        list().push(d); addItem(s, id, -1)
+        for (const e of world.furniture(d)) { e.from = s.map; world.entities.push(e); await this.images.load(p.characters[world.spriteOf(e.obj!)]?.image ?? '') }
+        this.sound.play('item')
+      } else if (i === 1) {
+        if (!list().length) { await ui.say('Nothing here can be picked up.'); continue }
+        const at = await spot('What should go back in the bag?', (x, y) => list().some((d) => d.x === x && d.y === y))
+        if (!at) continue
+        const k = list().findIndex((d) => d.x === at.x && d.y === at.y), [d] = list().splice(k, 1)
+        addItem(s, d.item, 1)
+        const n = world.entities.findIndex((e) => e.id === `decor ${d.x} ${d.y}`)
+        if (n >= 0) world.entities.splice(n, 1)
+        this.sound.play('item')
+      } else return
+    }
   }
 
   /* ------------------------------------------------------------ nursery */
@@ -869,31 +953,51 @@ export class Game {
     }
   }
   /** Battle after battle; true when every one is won. */
-  async series(b: { battles: number; team: number; level: number; trainers: string[] }): Promise<boolean> {
+  async series(b: { battles: number; team: number; level: number; trainers: string[]; borrow?: boolean; rule?: 'judged' | 'instinct'; wins?: string }): Promise<boolean> {
     const { s, ui, p } = this, mine = s.party, picks: number[] = [], pool = b.trainers.filter((t) => p.trainers[t]?.party.length)
-    const able = mine.filter((m) => m.egg === undefined).length, size = Math.min(6, b.team)
+    const size = Math.min(6, b.team)
     if (!pool.length) return false
+    // Loans come from the teams of whoever takes part.
+    let loans: Mon[] = []
+    if (b.borrow) {
+      const all = pool.flatMap((t) => p.trainers[t].party.filter((m) => p.species[m.species])), kinds = new Set<string>()
+      for (let n = 0; n < 200 && loans.length < 6; n++) { const t = all[Math.floor(this.random() * all.length)]; if (kinds.has(t.species) && n < 120) continue; kinds.add(t.species); loans.push(createMon(p, t.species, b.level || t.level, this.gd.ppOf, { moves: t.moves, item: t.item, random: this.random })) }
+      await ui.say('Choose who you would like to borrow.')
+    }
+    const from = b.borrow ? loans : mine, able = from.filter((m) => m.egg === undefined).length
     if (able < size) { await ui.say(`You need ${size} Pokémon to take part.`); return false }
-    while (picks.length < size) {
+    s.party = from
+    try { while (picks.length < size) {
       const i = await ui.party({ title: `Choose ${size - picks.length} more`, ok: (m, k) => m.egg === undefined && !picks.includes(k) })
       if (i >= 0) picks.push(i)
       else if (picks.length) picks.pop()
       else return false
-    }
-    let won = 0, left: string[] = []
+    } } finally { s.party = mine }
+    let won = 0, left: string[] = [], beaten: Mon[] = []
     const at = (m: Mon) => { setLevel(p, m, b.level); m.exp = expForLevel(p.species[m.species].growth, b.level) }
     const last = s.last
     try {
-      s.party = picks.map((i) => { const m = structuredClone(mine[i]); if (b.level) at(m); return m })
+      s.party = picks.map((i) => { const m = structuredClone(from[i]); if (b.level) at(m); return m })
       for (; won < b.battles; won++) {
         for (const m of s.party) healMon(p, m, this.gd.ppOf)
+        if (won && b.borrow && beaten.length && (await ui.ask('Swap one of yours for one of theirs?'))) {
+          const own = await ui.party({ title: 'Give back which one?' }), team = s.party
+          if (own >= 0) {
+            s.party = beaten
+            let take = -1
+            try { take = await ui.party({ title: 'And take which one?' }) } finally { s.party = team }
+            if (take >= 0) { team[own] = beaten[take]; healMon(p, team[own], this.gd.ppOf) }
+          }
+        }
         if (won && !(await ui.ask(`You've won ${won} of ${b.battles}. Ready for the next battle?`))) return false
         // Nobody twice until everyone has had a turn.
         if (!left.length) left = [...pool]
         const t = p.trainers[left.splice(Math.floor(this.random() * left.length), 1)[0]], mons = this.team(t)
         if (b.level) for (const m of mons) { at(m); healMon(p, m, this.gd.ppOf) }
         if (t.before) await ui.say(t.before, { name: t.name })
-        if ((await this.fight(mons, { ...t, money: 0 }, t.music || musicFor(p, 'trainer'), true, { noExp: true, double: t.double })) !== 'win') return false
+        if ((await this.fight(mons, { ...t, money: 0 }, t.music || musicFor(p, 'trainer'), true, { noExp: true, double: t.double, rule: b.rule })) !== 'win') return false
+        beaten = mons
+        if (b.wins) s.vars[b.wins] = (s.vars[b.wins] ?? 0) + 1
       }
       return true
     } finally { s.party = mine; s.last = won >= b.battles ? 'win' : (s.last ?? last) }
@@ -1084,6 +1188,8 @@ export class Game {
   /** The end of the story: credits roll, then back to the title. */
   async finale() {
     const { p, W, H } = this
+    // A saved game goes on from where the player last rested, not from the end.
+    if (p.maps[this.s.rest.map]) { await this.veil('black', 400); Object.assign(this.world.player, { x: this.s.rest.x, y: this.s.rest.y, dir: this.s.rest.dir, mv: null, high: false }); this.world.enter(this.s.rest.map, true); await this.prepare(); await this.veil('clear', 0) }
     this.sync()
     if (this.o.save && (await this.ui.ask('Save the game before the credits?'))) await this.save()
     await this.veil('black', 900)
@@ -1258,6 +1364,7 @@ export class Game {
     const [px, py] = this.stage.cam
     const camX = me.x * TILE + ox + 8 - W / 2 + Math.round(px * TILE), camY = me.y * TILE + oy + 8 - H / 2 + Math.round(py * TILE)
     const parts = [{ map: world.map, dx: 0, dy: 0 }, ...world.around()]
+    this.cam = { x: camX, y: camY }
     this.drawBorder(world.map, camX, camY)
     for (const layer of ['ground', 'detail'] as LayerName[]) for (const q of parts) this.drawLayer(q.map, layer, q.dx * TILE - camX, q.dy * TILE - camY)
     const people = parts.flatMap((q) => world.entitiesOf(q.map.id).filter((e) => world.present(e, q.map) && !(e.obj?.kind === 'item' && e.obj.hidden)).map((e) => ({ e, q })))
@@ -1370,6 +1477,20 @@ export class Game {
     if (o?.kind === 'item') {
       const img = this.images.get(this.p.items[o.item]?.icon)
       if (img) c.drawImage(img, x - 1, y - 3, 18, 18)
+      return
+    }
+    if (o?.kind === 'character' && o.patch) {
+      c.fillStyle = '#8c6844'; c.fillRect(x + 1, y + 5, 14, 9); c.fillStyle = '#a88058'; c.fillRect(x + 2, y + 6, 12, 6)
+      const now = this.growing(o, map.id)
+      if (!now) return
+      if (now.wet > now.part * 4) { c.fillStyle = 'rgba(60,40,30,.35)'; c.fillRect(x + 1, y + 5, 14, 9) }
+      const tree = this.p.characters[now.item.grows?.sprite ?? ''], art = tree && this.images.get(tree.image)
+      if (now.part >= 1 && tree && art) { const f = spriteFrame(tree, 'down', 0); c.drawImage(art, f.sx, f.sy, tree.frameW, tree.frameH, x + TILE / 2 - tree.frameW / 2, y + TILE - tree.frameH, tree.frameW, tree.frameH); return }
+      const h = now.part < 0.25 ? 0 : now.part < 0.5 ? 4 : now.part < 0.75 ? 9 : 15
+      if (!h) { c.fillStyle = '#5c4028'; c.fillRect(x + 7, y + 8, 2, 2); return }
+      c.fillStyle = '#3c8848'; c.fillRect(x + 7, y + 11 - h, 2, h)
+      c.fillStyle = '#58b058'; for (let i = 0; i < h; i += 4) { c.fillRect(x + 3 + (i % 8 ? 1 : 0), y + 8 - i, 4, 3); c.fillRect(x + 9, y + 6 - i, 4, 3) }
+      if (now.part >= 0.75) { c.fillStyle = now.part >= 1 ? '#e04850' : '#f8a8c8'; for (const [a, b] of [[4, -3], [10, -1], [7, -7], [11, 4], [3, 3]]) c.fillRect(x + a, y + b, 3, 3) }
       return
     }
     const pal = e === this.world.pal, s = pal ? this.palSprite : this.p.characters[o ? this.world.spriteOf(o) : this.s.sprite]

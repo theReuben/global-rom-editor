@@ -59,6 +59,8 @@ export interface MoveChoice {
 }
 
 export interface BattleSetup {
+  /** Judged after three turns, or fought by the Pokémon's own choices. */
+  rule?: 'judged' | 'instinct'
   party: Mon[]
   foes: Mon[]
   trainer?: Trainer | null

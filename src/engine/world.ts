@@ -1,5 +1,5 @@
 /** Where things are and where they may go. No drawing, no input. */
-import { bridgeAt, DELTA, isWater, joins, kindAt, onto, walled, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type GateObject, type MapObject, type Project, type TileKind } from './project'
+import { bridgeAt, DELTA, isWater, joins, kindAt, onto, walled, type Dir, type DoorObject, type Edge, type Encounter, type FieldMove, type GameMap, type GateObject, type MapObject, type Project, type TileKind, reform } from './project'
 import { armHit, canTurn, turned } from './gates'
 import { timeOfDay } from './evolution'
 import { holds, hourOf, type GameState } from './state'
@@ -79,10 +79,17 @@ export class World {
 
   /** A map with the changes events have made to it. */
   mapOf(id: string): GameMap {
-    const m = this.p.maps[id], more = this.s.tiles?.[id]
+    const m = reform(this.p, this.p.maps[id], this.s.forms?.[id]), more = this.s.tiles?.[id]
     return more ? Object.entries(more).reduce((a, [i, c]) => retile(a, Number(i), c), m) : m
   }
-  around(m = this.map): Neighbour[] { const l = neighbours(this.p, m); return this.s.tiles ? l.map((n) => ({ ...n, map: this.mapOf(n.map.id) })) : l }
+  around(m = this.map): Neighbour[] { const l = neighbours(this.p, m); return this.s.tiles || this.s.forms ? l.map((n) => ({ ...n, map: this.mapOf(n.map.id) })) : l }
+  changeForm(id: string) {
+    const { map } = this
+    if ((this.s.forms?.[map.id] ?? '') === id) return
+    if (id) (this.s.forms ??= {})[map.id] = id
+    else delete this.s.forms![map.id]
+    this.map = this.mapOf(map.id)
+  }
   changeTile(x: number, y: number, cells: [number, number, number, number], keep = false) {
     const { map } = this, i = y * map.w + x
     if (x < 0 || y < 0 || x >= map.w || y >= map.h) return
@@ -103,10 +110,16 @@ export class World {
       list = this.p.maps[id].objects
         .filter((o) => o.kind === 'character' || o.kind === 'item')
         .map((o) => entity(o.id, o.x, o.y, o.kind === 'character' ? o.dir : 'down', o))
+      list.push(...(this.s.decor?.[id] ?? []).flatMap((d) => this.furniture(d)))
       for (const e of list) e.from = id
       this.cache.set(id, list)
     }
     return list
+  }
+  /** Something the player put down, as a thing on the map. */
+  furniture(d: { item: string; x: number; y: number }): Entity[] {
+    const f = this.p.items[d.item]?.effect
+    return f?.kind === 'decor' ? [entity(`decor ${d.x} ${d.y}`, d.x, d.y, 'down', { kind: 'character', id: `decor ${d.x} ${d.y}`, name: this.p.items[d.item].name, x: d.x, y: d.y, sprite: f.sprite, dir: 'down', movement: 'still', script: [] })] : []
   }
   enter(id: string, fresh = false) {
     const anew = this.map.id !== id || fresh || !this.cache.size
@@ -202,6 +215,13 @@ export class World {
     return null
   }
 
+  /** Events shut and open doors by changing the tile they stand on. */
+  shut(o: DoorObject): boolean {
+    const m = this.map, was = this.p.maps[m.id], i = o.y * m.w + o.x
+    if (!was || (m.layers.ground[i] === was.layers.ground[i] && m.layers.over[i] === was.layers.over[i] && m.solid[i] === was.solid[i])) return !!o.shut
+    return m.solid[i] === 1 || (!m.solid[i] && kindAt(this.p, m, o.x, o.y) === 'wall')
+  }
+
   tryStep(e: Entity, dir: Dir): StepResult {
     const [dx, dy] = DELTA[dir]
     const x = e.x + dx, y = e.y + dy
@@ -237,7 +257,8 @@ export class World {
       return e === this.player && passable(land) && !this.entityAt(lx, ly) ? { kind: 'hop' } : { kind: 'blocked' }
     }
     // A door can sit in a wall; walking into it is how you open it.
-    if (e === this.player && this.objectAt(x, y, 'door')) return { kind: 'ok', tile }
+    const door = e === this.player && this.objectAt(x, y, 'door')
+    if (door) return this.shut(door as DoorObject) ? { kind: 'blocked' } : { kind: 'ok', tile }
     return this.canEnter(e, tile, dir) ? { kind: 'ok', tile } : { kind: 'blocked' }
   }
 

@@ -30,6 +30,8 @@ export interface StoryPlace {
   badge(flag: string): string
   /** What the player looks like when the original says MALE. */
   boy: string
+  /** Another look for this place, '' for its usual one. */
+  form(layout: string): string | null
   sky(weather: string): Weather | ''
   left(what: string): void
   /** What a trainer says on losing. */
@@ -38,6 +40,9 @@ export interface StoryPlace {
   later(to: { map: string; x: number; y: number; dir: Dir }): number
   /** A safari's rules, and where it lets people out; Hoenn's when nothing's named. */
   safari(id: string): { balls: number; steps: number; exit: { map: string; x: number; y: number; dir: Dir } | null } | null
+  /** A trade someone offers. */
+  trade(id: string): { want: string; species: string; nickname: string; words: [string, string] } | null
+  move(c: string): string
   /** What the original's own code does to the place, when it can be told. */
   routine(name: string, arg: number | null): Block[] | null
   /** Used more than once, or by itself: becomes a shared event. */
@@ -198,7 +203,11 @@ export class Story {
         let test: { when: Condition; flip?: boolean } | boolean
         if (how === 'set' || how === 'unset') test = this.onFlag(a[0], how === 'set')
         else if (how === 'defeated' || how === 'not_defeated') { const k = this.t.trainer(this.raw(env, a[0])); test = k ? { when: { kind: 'beaten', id: k, value: how === 'defeated' } } : how !== 'defeated' }
-        else if (OPS[how] && a.length === 3) test = this.compare(env, a[0], how, a[1])
+        else if (/^(not)?between$/.test(how) && a.length >= 4) {
+          const low = this.compare(env, a[0], 'ge', a[1]), high = this.compare(env, a[0], 'le', a[2]), out = how === 'notbetween'
+          test = typeof low === 'boolean' ? (low ? high : false) : typeof high === 'boolean' ? (high ? low : false) : low.flip || high.flip ? low : { when: { ...low.when, and: [high.when] } }
+          if (out) test = typeof test === 'boolean' ? !test : { when: test.when, flip: !test.flip }
+        } else if (OPS[how] && a.length === 3) test = this.compare(env, a[0], how, a[1])
         else if (OPS[how] && a.length === 1 && this.compared) test = this.compare(env, this.compared[0], how, this.compared[1])
         else { this.t.left(op); test = false }
         const to = a[a.length - 1]
@@ -327,6 +336,7 @@ export class Story {
           continue
         }
         case 'moverotatingtileobjects': push(...(this.t.routine(op, this.num(env, a[0])) ?? [])); continue
+        case 'setmaplayoutindex': { const id = this.t.form(a[0]); if (id !== null) push({ t: 'form', id }); continue }
         case 'setmetatile': {
           const x = this.num(env, a[0]), y = this.num(env, a[1]), cells = this.t.tile(this.raw(env, a[2]), /^(TRUE|1)$/.test(a[3] ?? ''))
           if (x !== null && y !== null && cells) push({ t: 'tile', x, y, cells })
@@ -335,7 +345,23 @@ export class Story {
         case 'special': if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env); continue
         case 'specialvar': this.special(a[1], a[0], push, set, env); continue
         case 'getpartysize': set(RESULT, { amount: { kind: 'team', id: '' } }); continue
-        case 'checkpartymove': case 'checkfieldmove': set(RESULT, { c: 'PARTY_SIZE' }); continue
+        case 'checkpartymove': case 'checkfieldmove': { const m = this.t.move(this.raw(env, a[0])); set(RESULT, m ? { yes: 0, no: this.t.number('PARTY_SIZE') ?? 6, when: { kind: 'knows', id: m, value: true } } : { c: 'PARTY_SIZE' }); continue }
+        case 'checkcoins': set(a[0] ?? RESULT, { amount: { kind: 'coins', id: '' } }); continue
+        case 'addcoins': case 'removecoins': { const n = this.num(env, a[0]); if (n) push({ t: 'coins', amount: op === 'addcoins' ? n : -n }); continue }
+        case 'playslotmachine': push({ t: 'arcade', game: 'slots', luck: 2 }); continue
+        case 'ingame_trade': {
+          const deal = this.t.trade(this.raw(env, a[0]))
+          if (!deal) { this.t.left('trades that couldn’t be read'); continue }
+          env.set('STR_VAR_1', { c: deal.words[0] }); env.set('STR_VAR_2', { c: deal.words[1] })
+          const no = this.play(a[2], new Map(env), depth + 1), wrong = this.play(a[3], new Map(env), depth + 1), rest = this.from(lines, i + 1, new Map(env), depth + 1), thanks = this.t.text(a[4])
+          return { list: [...list, { t: 'ask', text: this.t.text(a[1], (k) => ({ STR_VAR_1: deal.words[0], STR_VAR_2: deal.words[1] })[k] ?? ''), yes: [{ t: 'trade', want: deal.want, species: deal.species, nickname: deal.nickname, then: [...(thanks ? [{ t: 'say', text: thanks } as Block] : []), ...rest.list], else: wrong.list }], no: no.list }], env: null }
+        }
+        case 'move_tutor': {
+          const m = this.t.move(a[0]), taught = this.play(a[4], new Map(env), depth + 1), no = this.play(a[3], new Map(env), depth + 1), f = /^FLAG_/.test(a[5] ?? '') ? this.onFlag(a[5], true) : false
+          if (!m) continue
+          const offer: Block = { t: 'ask', text: this.t.text(a[1]), yes: [{ t: 'teach', move: m, then: [...(a[5] ? this.setFlag(a[5], true) : []), ...taught.list] }], no: no.list }
+          return { list: [...list, typeof f === 'boolean' ? offer : { t: 'if', cond: f.when, then: structuredClone(taught.list), else: [offer] }], env: null }
+        }
         case 'bufferitemname': case 'bufferspeciesname': case 'bufferstdstring': case 'bufferstring': case 'buffernumberstring': case 'buffermovename': case 'bufferleadmonspeciesname': case 'bufferpartymonnick': case 'bufferitemnameplural': case 'buffertrainername': case 'buffertrainerclassname': {
           const k = /^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(/\d/.exec(a[0])?.[0] ?? 0) + 1}`, v = this.raw(env, a[1] ?? '')
           const w = op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
@@ -353,8 +379,16 @@ export class Story {
           push({ t: 'safari', balls: 0, steps: 0, then: [] }, ...(to ? [{ t: 'settle' } as Block, { t: 'warp', ...to } as Block] : []))
           continue
         }
+        case 'pokemartdecoration': case 'pokemartdecoration2': {
+          const shop = this.t.find(a[0]), items: string[] = []
+          for (let j = shop?.[1] ?? 0; shop && j < shop[0].length; j++) { const d = /^\.2byte\s+(DECOR_\w+)/.exec(shop[0][j]); if (d) { const it = d[1] === 'DECOR_NONE' ? '' : this.t.item(d[1]); if (it) items.push(it) } else if (shop[0][j] && !shop[0][j].startsWith('.align')) break }
+          if (items.length) push({ t: 'shop', items })
+          else this.t.left('furniture without a sprite')
+          continue
+        }
+        case 'givedecoration': case 'adddecoration': { const it = this.t.item(this.raw(env, a[0])); if (it) push({ t: 'giveItem', item: it, qty: 1 }); set(RESULT, { c: '1' }); continue }
         case 'getplayerxy': set(a[0], null); set(a[1], null); continue
-        case 'msgreceiveditem': case 'addgivedecoration': case 'givedecoration': set(RESULT, { c: '1' }); continue
+        case 'msgreceiveditem': case 'addgivedecoration': set(RESULT, { c: '1' }); continue
       }
       if (/^warp/.test(op) && op !== 'warphole') {
         const to = this.t.warp(a[0], this.raw(env, a[1] ?? '0'), a[2] === undefined ? undefined : this.raw(env, a[2]))
@@ -468,6 +502,19 @@ export class Story {
     const known = this.t.routine(name, this.num(env, 'VAR_0x8004'))
     if (known) { push(...known); return }
     switch (name) {
+      case 'PlayRoulette': push({ t: 'arcade', game: 'roulette', luck: this.num(env, 'VAR_0x8004') === 1 ? 2 : 3 }); return
+      case 'GetInGameTradeSpeciesInfo': case 'GetTradeSpecies': {
+        const deal = this.t.trade(this.raw(env, env.has('VAR_0x8008') ? 'VAR_0x8008' : 'VAR_0x8005'))
+        if (deal) { env.set('STR_VAR_1', { c: deal.words[0] }); env.set('STR_VAR_2', { c: deal.words[1] }) }
+        set(into, { c: '1' }); return
+      }
+      case 'CreateInGameTradePokemon': {
+        const deal = this.t.trade(this.raw(env, env.has('VAR_0x8008') ? 'VAR_0x8008' : 'VAR_0x8005'))
+        if (deal) push({ t: 'trade', want: deal.want, species: deal.species, nickname: deal.nickname, then: [], else: [{ t: 'end' }] }); else this.t.left('trades that couldn’t be read')
+        return
+      }
+      case 'DoInGameTradeScene': return
+      case 'ChooseMonForMoveTutor': { const m = this.t.move(this.raw(env, 'VAR_0x8005')); if (m) push({ t: 'teach', move: m }); set(into, { c: '1' }); return }
       case 'HealPlayerParty': push({ t: 'heal' }); return
       case 'ShowPokemonStorageSystemPC': push({ t: 'storage' }); return
       case 'BattleSetup_StartLegendaryBattle': case 'StartGroudonKyogreBattle': case 'StartRegiBattle': case 'BattleSetup_StartLatiBattle': case 'StartSpecialBattle': this.fightWild(push, set); return

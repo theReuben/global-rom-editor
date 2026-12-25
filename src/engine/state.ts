@@ -45,6 +45,13 @@ export interface GameState {
   badges: Record<string, true>
   /** Characters an event sent away, as `map/object`. */
   gone: Record<string, true>
+  /** Which of its other looks a map has now. */
+  forms?: Record<string, string>
+  coins?: number
+  /** Berries in the ground, by `map/object`: when they went in, and how often they were watered. */
+  patches?: Record<string, { item: string; at: number; wet: number }>
+  /** Furniture the player put down, by map. */
+  decor?: Record<string, { item: string; x: number; y: number }[]>
   /** Tiles an event changed for good, by map and cell. */
   tiles?: Record<string, Record<number, [number, number, number, number]>>
   /** Words the player typed in. */
@@ -113,9 +120,12 @@ function test(s: GameState, c: Condition): boolean {
     case 'result': return is(s.last === c.id)
     case 'look': return is(s.sprite === c.id)
     case 'facing': return is(s.dir === c.id)
+    case 'form': return is((s.forms?.[s.map] ?? '') === c.id)
     case 'team': return amount(s.party.length)
     case 'badges': return amount(Object.keys(s.badges).length)
     case 'money': return amount(s.money)
+    case 'coins': return amount(s.coins ?? 0)
+    case 'knows': return is(s.party.some((m) => m.egg === undefined && m.moves.some((x) => x.id === c.id)))
     case 'owned': return amount(Object.keys(s.owned).length)
     case 'var': return amount(s.vars[c.id] ?? 0)
   }

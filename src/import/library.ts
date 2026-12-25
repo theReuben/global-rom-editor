@@ -59,7 +59,10 @@ export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
   for (const b of walkBlocks(script)) switch (b.t) {
     case 'shop': for (const i of b.items) yield ['items', i]; break
     case 'giveItem': case 'takeItem': yield ['items', b.item]; break
-    case 'givePokemon': case 'cry': case 'roam': case 'wildBattle': yield ['species', b.species]; break
+    case 'moves': yield ['items', b.cost]; break
+    case 'teach': yield ['moves', b.move]; break
+    case 'trade': yield ['species', b.want]; yield ['species', b.species]; break
+    case 'takePokemon': case 'picture': case 'givePokemon': case 'cry': case 'roam': case 'wildBattle': yield ['species', b.species]; break
     case 'series': for (const t of b.trainers) yield ['trainers', t]; break
     case 'trainerBattle': yield ['trainers', b.trainer]; yield ['trainers', b.second]; yield ['trainers', b.partner]; break
     case 'beat': yield ['trainers', b.trainer]; break
@@ -69,7 +72,7 @@ export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
     case 'if': yield* asks(b.cond); break
   }
 }
-function* asks(c: Condition | null | undefined): Generator<[Kind, string | undefined]> { for (const x of conditions(c)) if (x.kind === 'item') yield ['items', x.id]; else if (x.kind === 'beaten') yield ['trainers', x.id] }
+function* asks(c: Condition | null | undefined): Generator<[Kind, string | undefined]> { for (const x of conditions(c)) if (x.kind === 'item') yield ['items', x.id]; else if (x.kind === 'beaten') yield ['trainers', x.id]; else if (x.kind === 'species') yield ['species', x.id]; else if (x.kind === 'knows') yield ['moves', x.id] }
 const scripts = (m: GameMap): Block[][] => m.objects.flatMap((o) => ('script' in o ? [o.script] : []))
 
 /** The pack with its maps as the original story has them. */
@@ -83,7 +86,7 @@ export function told(pack: Pack): Pack {
 function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, string>, maps: Iterable<GameMap>, events: Iterable<SharedEvent>) {
   const sw = new Set<string>(), vars = new Set<string>(), badges = new Set<string>(), words = new Set<string>()
   const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' ? x.id : '') }
-  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') vars.add(b.id); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
+  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') vars.add(b.id); if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
   for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
   for (const e of events) read(e.script)
   const names = (now: Record<string, string>, ids: Set<string>, from: Record<string, string> = {}) => { const add = [...ids].filter((i) => i && now[i] === undefined); return add.length ? { ...now, ...Object.fromEntries(add.map((i) => [i, from[i] ?? i])) } : now }
@@ -115,7 +118,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       add('characters', `mon-${id}`)
     }
     if (k === 'trainers') { const t = pack.trainers[id]; for (const m of t.party) { add('species', m.species); add('items', m.item); for (const v of m.moves) add('moves', v) } for (const x of t.items ?? []) add('items', x); if (t.music) add('audio', t.music) }
-    if (k === 'items') { const e = pack.items[id].effect; if (e.kind === 'teach') add('moves', e.move) }
+    if (k === 'items') { const e = pack.items[id].effect; if (e.kind === 'teach') add('moves', e.move); if (e.kind === 'decor') add('characters', e.sprite); add('characters', pack.items[id].grows?.sprite) }
     if (k === 'maps') {
       const m = pack.maps![id]
       for (const x of m.tilesets) add('tilesets', x)

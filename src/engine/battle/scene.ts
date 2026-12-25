@@ -7,7 +7,7 @@ import { drawWeather, lightAt, multiply } from '../sky'
 import { addItem, dayTime, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
-import { monName, type Mon } from './mon'
+import { monName, monStats, type Mon } from './mon'
 import { animFor, animPictures, Effects, playAnim, type Stage } from './anims'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
 
@@ -68,11 +68,13 @@ export class BattleScene {
         await this.leave()
       }
       await this.play(this.session.start())
+      let turns = 0, verdict: Result | null = null
       while (this.session.waiting !== 'over') {
+        if (setup.rule === 'judged' && this.session.waiting !== 'switch' && turns++ >= 3) { verdict = await this.judge(); break }
         const act = this.session.waiting === 'switch' ? await this.replace() : await this.decide()
         await this.play(this.session.act(act))
       }
-      const result = this.session.result!
+      const result = verdict ?? this.session.result!
       if (result === 'win' && against.length) {
         g.sound.music(musicFor(g.p, 'victory'))
         await this.say(`You defeated ${called}!`)
@@ -99,7 +101,28 @@ export class BattleScene {
   /* -------------------------------------------------------- player input */
 
   /** One choice for each Pokémon you have out. Backing out of the second goes back to the first. */
+  private async judge(): Promise<Result> {
+    const s = this.session, left = (l: Mon[]) => l.reduce((n, m) => n + m.hp / monStats(this.g.p, m).hp, 0) / l.length
+    const you = left(this.g.s.party), foe = left(s.foes)
+    await this.say('Time is up! The judge looks at how both sides are holding up…')
+    await this.say(you >= foe ? 'You held up better. You win!' : 'Your opponent held up better.')
+    return you >= foe ? 'win' : 'lose'
+  }
+  /** Picks for itself, leaning towards what works. */
+  private async instinct(): Promise<Action[]> {
+    const s = this.session, g = this.g
+    this.text = 'It thinks for itself…'
+    await g.wait(24)
+    return s.picks.map((spot) => {
+      const foe = g.p.species[s.active('foe', s.standing('foe')[0] ?? 0).species], moves = s.moves(spot)
+      const worth = moves.map((m) => (m.disabled || m.pp === 0 ? 0 : m.category === 'Status' ? 40 : 15 + (g.gd.move(m.id).power || 50) * g.gd.effectiveness(m.type, foe.types)))
+      let roll = g.random() * worth.reduce((a, b) => a + b, 0), slot = Math.max(0, worth.findIndex((w) => w > 0))
+      for (let i = 0; i < worth.length; i++) { roll -= worth[i]; if (worth[i] && roll <= 0) { slot = i; break } }
+      return { kind: 'move', slot, ...(moves[slot]?.aim ? { target: (s.standing('foe')[0] ?? 0) + 1 } : {}) } as Action
+    })
+  }
   private async decide(): Promise<Action[]> {
+    if (this.session.setup.rule === 'instinct') return this.instinct()
     if (this.session.setup.safari) return [await this.stalk()]
     const s = this.session, picks = s.picks, out: Action[] = []
     while (out.length < picks.length) {

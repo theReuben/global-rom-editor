@@ -8,7 +8,7 @@ import { layGround } from './ground'
 import { once } from './gifts'
 import { Story, tidy, unstick, type StoryPlace } from './story'
 import { gatesOf, groundRoutine } from './puzzles'
-import { cell, emptyMap, joins, joinUp, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
+import { cell, emptyMap, joins, joinUp, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapForm, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
 import { pixelsOf, readPal } from './png'
 import { sourceMoves } from './tile-anims'
@@ -25,6 +25,7 @@ export interface MapTools {
   /** Turns the source's names into ours; '' when we don't have it. */
   species: (c: string) => string
   character: (c: string) => string
+  move: (c: string) => string
   /** The picture of a tree with these berries on it. */
   tree: (berry: string) => string
   item: (c: string) => string
@@ -224,7 +225,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
 
   /* First pass: the ground */
   const names = [...new Set([...t.have].map((f) => /^data\/maps\/([^/]+)\/map\.json$/.exec(f)?.[1]).filter((x): x is string => !!x))].sort()
-  const raw = new Map<string, { j: any; name: string; id: string; p: Pair; grid: Uint16Array; w: number; h: number }>()
+  const raw = new Map<string, Raw>()
   let n = 0
   for (const name of names) {
     if (++n % 20 === 0) await t.tick((n / names.length) * 0.5)
@@ -233,16 +234,24 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     if (!j || !l || /^(UnionRoom|TradeCenter|RecordCorner|BattleColosseum)/.test(name)) continue
     const p = await pair(l), b = await bytes(l.blockdata_filepath), w = Number(l.width), h = Number(l.height)
     if (!p || !b || b.length < w * h * 2) { note('Maps that couldn’t be read', words(name)); continue }
-    raw.set(j.id, { j, name, id: mapId(name), p, grid: u16(b), w, h })
+    // Some places change their whole ground as the story goes on.
+    const forms: Raw['forms'] = []
+    for (const key of new Set([...(await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*setmaplayoutindex\s+(\w+)/gm)].map((x) => x[1]))) {
+      const o = layouts.get(key), q = key !== j.layout && o ? await pair(o) : null, g = q && (await bytes(o.blockdata_filepath))
+      if (key === j.layout) continue
+      if (q !== p || !g || Number(o.width) !== w || Number(o.height) !== h) { note('Other looks of maps that couldn’t be read', words(name)); continue }
+      forms.push({ key, id: key.replace(/^LAYOUT_/, '').toLowerCase().replace(/_/g, '-'), name: words(key.replace(/^LAYOUT_/, '')), grid: u16(g) })
+    }
+    raw.set(j.id, { j, name, id: mapId(name), p, grid: u16(b), w, h, forms })
   }
-  for (const { grid, p } of raw.values()) for (const v of grid) sheets.vote(p, v & 0x3ff, (v & 0xc00) !== 0)
+  for (const { grid, p, forms } of raw.values()) for (const g of [grid, ...forms.map((f) => f.grid)]) for (const v of g) sheets.vote(p, v & 0x3ff, (v & 0xc00) !== 0)
   sheets.settle()
 
   /* Second pass: everything else */
   const gates = await read('src/rotating_gate.c')
   const told = await storyteller({ t, story, shared, raw, sheets, hidden })
   n = 0
-  for (const { j, name, id, p, grid, w, h } of raw.values()) {
+  for (const { j, name, id, p, grid, w, h, forms } of raw.values()) {
     if (++n % 20 === 0) await t.tick(0.5 + (n / raw.size) * 0.4)
     const indoor = j.map_type === 'MAP_TYPE_INDOOR' || j.map_type === 'MAP_TYPE_SECRET_BASE'
     const m: GameMap = { ...emptyMap(id, words(name), w, h, p.ids[0]), tilesets: p.ids, indoor, backdrop: indoor ? 'indoor' : j.map_type === 'MAP_TYPE_UNDERGROUND' ? 'cave' : 'field', music: t.song(j.music ?? ''), ...skyOf(j.weather ?? '', !!j.requires_flash), objects: [], connections: {} }
@@ -250,20 +259,40 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     if (scene) m.scene = scene
     const does = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? '' : (p.look(grid[y * w + x] & 0x3ff)?.does ?? ''))
     layGround(m, p, grid, sheets)
+    if (forms.length) m.forms = forms.map((f) => {
+      const o = emptyMap(id, '', w, h, p.ids[0]), cells: MapForm['cells'] = []
+      layGround(o, p, f.grid, sheets)
+      const of = (q: GameMap, i: number) => [q.layers.ground[i], q.layers.detail[i], q.layers.over[i], q.solid[i]] as const
+      for (let i = 0; i < w * h; i++) if (of(o, i).join() !== of(m, i).join()) cells.push([i % w, Math.floor(i / w), ...of(o, i)])
+      return { id: f.id, name: f.name, cells }
+    })
     const edge = await bytes(layouts.get(j.layout).border_filepath), be = edge && edge.length > 1 ? p.look(u16(edge)[0] & 0x3ff) : null
     m.border = be ? cell(be.slot, be.ground) : 0
 
     const s = new Scripts(t, hidden, shared)
     s.add(await read(`data/maps/${name}/scripts.inc`))
     const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => { if (o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h) m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject) }
+    const opening = new Map<string, string[]>()
+    const openers = (lines: string[], seen: Set<string>) => {
+      for (const l of lines) {
+        const m = /^\s*setmetatile\s+(\d+)\s*,\s*(\d+)\s*,\s*(\w+)/.exec(l), to = /^\s*(?:call|goto)(?:_if\w*)?\s.*?(\w+)\s*$/.exec(l)?.[1]
+        if (m) opening.set(`${m[1]},${m[2]}`, [...(opening.get(`${m[1]},${m[2]}`) ?? []), m[3]])
+        // Rooms alike share the script that opens them.
+        if (to && !to.startsWith(name) && !seen.has(to) && seen.size < 40) { const f = s.find(to); if (f) { seen.add(to); const rest = f[0].slice(f[1]), end = rest.findIndex((x) => /^\s*(end|return)\s*$/.test(x)); openers(rest.slice(0, end < 0 ? 60 : end), seen) } }
+      }
+    }
+    openers((await read(`data/maps/${name}/scripts.inc`)).split('\n'), new Set())
     ;(j.warp_events || []).forEach((e: any, k: number) => {
-      const b = does(e.x, e.y), exit = exitOf(b)
+      const usual = does(e.x, e.y), later = opens(usual) || exitOf(usual) ? undefined : forms.find((f) => { const d = e.x >= 0 && e.y >= 0 && e.x < w && e.y < h ? (p.look(f.grid[e.y * w + e.x] & 0x3ff)?.does ?? '') : ''; return opens(d) || exitOf(d) })
+      // A scene may open the way in; until then it's a wall.
+      const opened = later || opens(usual) || exitOf(usual) ? '' : (opening.get(`${e.x},${e.y}`) ?? []).map((c) => p.look((told.number(c) ?? -1) & 0x3ff)?.does ?? '').find((d) => opens(d) || exitOf(d))
+      const b = later ? p.look(later.grid[e.y * w + e.x] & 0x3ff)!.does : opened || usual, exit = exitOf(b)
       if (!exit && !opens(b)) return // only somewhere to arrive
       const to = raw.get(e.dest_map), at = to?.j.warp_events?.[Number(e.dest_warp_id)]
       let go: { map: string; x: number; y: number; dir: Dir } | null = null
       if (to && at) { const there = exitOf(to.p.look(to.grid[at.y * to.w + at.x] & 0x3ff)?.does ?? ''); go = { map: to.id, x: at.x, y: at.y, dir: there ? BACK[there] : 'down' } }
       if (!go && /UNION_ROOM|TRADE_CENTER|RECORD_CORNER|COLOSSEUM/.test(e.dest_map)) return
-      put({ kind: 'door', name: exit ? 'Exit' : 'Door', x: e.x, y: e.y, to: go, ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.id === id ? { keep: true } : {}) }, k)
+      put({ kind: 'door', name: exit ? 'Exit' : 'Door', x: e.x, y: e.y, to: go, ...(opened ? { shut: true } : {}), ...(later ? { showIf: { kind: 'form', id: later.id } } : {}), ...(exit ? { exit } : {}), ...(b === 'MOSSDEEP_GYM_WARP' && to?.id === id ? { keep: true } : {}) }, k)
     })
     const item = (c: string) => (/^ITEM_/.test(c ?? '') && c !== 'ITEM_NONE' ? t.item(c) : '')
     ;(j.object_events || []).forEach((o: any, k: number) => {
@@ -273,15 +302,14 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (/_INVISIBLE$/.test(o.movement_type ?? '')) { const r = s.play(o.script); if (r.blocks.length && !r.fight) put({ kind: 'sign', name: 'Hidden event', x: o.x, y: o.y, script: r.blocks }, k); return }
       if (/_BERRY_TREE$/.test(o.graphics_id)) {
         const berry = trees.get(o.trainer_sight_or_berry_tree_id), sprite = berry && t.tree(berry), it = berry && item(`ITEM_${berry}_BERRY`)
-        // Bare soil at the start of the story: nothing to pick, and there is no planting.
-        if (sprite && it) put({ kind: 'character', name: `${words(berry.toLowerCase()).replace(/^./, (x) => x.toUpperCase())} Berry tree`, x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', trainer: null, script: [{ t: 'every', hours: 12, key: 'berries', then: [{ t: 'giveItem', item: it, qty: 2 }], else: [{ t: 'say', text: 'The berries are still growing.' }] }] }, k)
+        put({ kind: 'character', name: 'Berry patch', x: o.x, y: o.y, sprite: sprite || [...trees.values()].map(t.tree).find(Boolean) || '', dir: 'down', movement: 'still', trainer: null, script: [], patch: { item: sprite && it ? it : '' } }, k)
         return
       }
       const sprite = t.character(o.graphics_id)
       const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
       if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }
       if (!sprite) { note('Things on maps without a matching character', words(o.graphics_id.replace(/OBJ_EVENT_GFX_/, '').toLowerCase())); return }
-      const r = CARE.test(o.script) ? { blocks: CARER, set: [], fight: undefined } : s.play(o.script), mv = String(o.movement_type ?? '')
+      const help = helper(o.script, t), r = help ? { blocks: help, set: [], fight: undefined } : s.play(o.script), mv = String(o.movement_type ?? '')
       const dir = (/FACE_(UP|DOWN|LEFT|RIGHT)|WALK_(?:SEQUENCE_)?(UP|DOWN|LEFT|RIGHT)/.exec(mv)?.slice(1).find(Boolean) ?? 'DOWN').toLowerCase() as Dir
       const fight = r.fight && t.trainers[`ex-${toID(r.fight.id.replace('TRAINER_', ''))}`]
       if (fight && r.fight) {
@@ -300,12 +328,15 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       const { blocks } = s.play(e.script)
       if (blocks.length) put({ kind: 'sign', name: 'Sign', x: e.x, y: e.y, script: blocks }, k)
     })
+    for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'SECRET_BASE_PC') put({ kind: 'sign', name: 'Decorating computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'decorate' }] }, 700 + i)
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
     for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side) m.connections = joinUp([...joins(m), { edge: side, map: to.id, offset: Number(c.offset) }]); if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
     for (const [, how, where, x, y] of (await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*set(dive|hole)warp\s+(\w+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?/gm)) {
       const to = raw.get(where), under = j.map_type === 'MAP_TYPE_UNDERWATER', k = how === 'hole' ? 'hole' : under ? 'surface' : 'dive'
       if (to) m[k] ??= { map: to.id, ...(x ? { at: { x: Number(x), y: Number(y) } } : {}) }
     }
+    const said = await read(`data/maps/${name}/scripts.inc`), falls = raw.get(/^\s*warphole\s+(MAP_\w+)/m.exec(said)?.[1] ?? '')
+    if (/STEP_CB_(SOOTOPOLIS_ICE|ICEFALL_CAVE)/.test(said)) { if (falls) m.hole ??= { map: falls.id }; if (/VAR_ICE_STEP_COUNT\s*,\s*[2-9]/.test(said)) m.cracks = 'ex-ice-step-count' }
 
     const all = wild.get(j.id)
     /** One row per Pokémon, however many slots it fills. */
@@ -342,9 +373,24 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
 /* --------------------------------------------------------------- story */
 
 /** Whoever looks after Pokémon does it with the engine's own nursery. */
-const CARE = /EventScript_Day_?[Cc]are(Man|Woman|Lady)$/, CARER: Block[] = [{ t: 'nursery' }]
+/** People whose job is a screen of its own in the original, by the name of their script. */
+function helper(label: string, t: MapTools): Block[] | null {
+  const offer = (text: string, ...yes: Block[]): Block[] => [{ t: 'ask', text, yes, no: [{ t: 'say', text: 'Come back any time!' }] }]
+  if (/EventScript_Day_?[Cc]are(Man|Woman|Lady)$/.test(label)) return [{ t: 'nursery' }]
+  if (/_MoveRelearner$/.test(label)) return offer('I can help Pokémon remember moves they have forgotten, for one Heart Scale. Shall I?', { t: 'moves', how: 'remember', cost: t.item('ITEM_HEART_SCALE') })
+  if (/_MoveDeleter$/.test(label)) return offer('I can make a Pokémon forget a move. Shall I?', { t: 'moves', how: 'forget' })
+  if (/_NameRater$/.test(label)) return offer('I know all about names. Would you like to change a nickname?', { t: 'moves', how: 'rename' })
+  if (/BerryBlender_EventScript_Blender\d/.test(label)) return offer('Shall we blend a berry? Pokémon that like what we make do better in contests.', { t: 'blend' })
+  if (/_ContestReceptionist$/.test(label)) return [{ t: 'choose', text: 'Welcome to the Pokémon contests! Which rank would you like to enter?', options: [...['Normal', 'Super', 'Hyper', 'Master'].map((n, k) => ({ label: n, then: [{ t: 'contest', kind: '', rank: (k + 1) as 1, then: [{ t: 'say', text: 'Congratulations! What a wonderful show.' }], else: [{ t: 'say', text: 'We hope to see you again!' }] } as Block] })), { label: 'Not now', then: [] }] }]
+  return null
+}
+/** Rooms anyone can call their own: one at a time, as in the original. */
+function baseDoor(n: number, to: { map: string; x: number; y: number; dir: Dir }, back: number): Block[] {
+  const go: Block[] = [{ t: 'var', id: 'ex-way-out', op: 'set', value: back }, { t: 'warp', ...to }]
+  return [{ t: 'if', cond: { kind: 'var', id: 'ex-secret-base', op: '=', value: n }, then: go, else: [{ t: 'ask', text: 'There is room for a secret base here. Make this your base?', yes: [{ t: 'var', id: 'ex-secret-base', op: 'set', value: n }, { t: 'say', text: 'This is your secret base now! Use the computer inside to decorate it.' }, ...go], no: [] }] }]
+}
 
-type Raw = { j: any; name: string; id: string; p: Pair; grid: Uint16Array; w: number; h: number }
+type Raw = { j: any; name: string; id: string; p: Pair; grid: Uint16Array; w: number; h: number; forms: { key: string; id: string; name: string; grid: Uint16Array }[] }
 /** Reads the story of each map with the same eyes as the maps themselves; see story.ts for the scripts. */
 async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTools; story: StoryPack; shared: Scripts; raw: Map<string, Raw>; sheets: TileSheets; hidden: Set<string> }) {
   const { read, note } = t
@@ -362,10 +408,15 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
   const menus = new Map<string, string[]>(), src = clean(await read('src/data/script_menu.h')), strings = new Map([...clean(await read('src/strings.c')).matchAll(/\b(gText_\w+)\[\]\s*=\s*_\("([^"]*)"\)/g)].map((m) => [m[1], m[2]]))
   const lists = new Map([...src.matchAll(/MenuAction (\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)].map((m) => [m[1], [...m[2].matchAll(/\{\s*(?:COMPOUND_STRING\("([^"]*)"\)|(\w+))/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').replace(/\\./g, ' ').trim() || '…')]))
   for (const m of src.matchAll(/\[(MULTI_\w+)\]\s*=\s*MULTICHOICE\((\w+)\)/g)) if (lists.has(m[2])) menus.set(m[1], lists.get(m[2])!)
+  const pretty = (c: string) => c.replace('SPECIES_', '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ')
+  const trades = new Map([...(await read('src/data/trade.h')).matchAll(/\[(INGAME_TRADE_\w+)\]\s*=\s*\{([\s\S]*?)\n {4}\}/g)].flatMap(([, k, b]) => {
+    const f = (n: string) => new RegExp(`\\.${n}\\s*=\\s*(\\w+)`).exec(b)?.[1] ?? '', want = t.species(f('requestedSpecies')), species = t.species(f('species'))
+    return want && species ? [[k, { want, species, nickname: /nickname\s*=\s*_\("([^"]*)"\)/.exec(b)?.[1] ?? '', words: [pretty(f('requestedSpecies')), pretty(f('species'))] as [string, string] }] as const] : []
+  }))
   const boy = t.character('OBJ_EVENT_GFX_BRENDAN_NORMAL'), girl = t.character('OBJ_EVENT_GFX_MAY_NORMAL')
   const ways: { map: string; x: number; y: number; dir: Dir }[] = [], badges = new Map<string, Badge>(), left = new Map<string, number>()
   const temp = (name: string) => { const n = number(name); return n !== null && (/^FLAG/.test(name) ? n < 0x20 : n >= 0x4000 && n < 0x4010) }
-  const lost = new Map<string, string>()
+  const lost = new Map<string, string>(), bases = clean(await read('src/secret_base.c')), baseIds = new Map<string, number>()
 
   // Scenes that cross map edges, such as a boat trip, name people on the maps they pass through.
   const owners = new Map<string, Raw>()
@@ -383,7 +434,8 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     const events = story.events, seen = new Map<string, string>()
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
-      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item,
+      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item, move: t.move,
+      trade: (c) => trades.get(c) ?? null,
       trainer: (c) => { const k = `ex-${toID(c.replace(/^TRAINER_/, ''))}`; return /^(TRAINER|PARTNER)_/.test(c) && t.trainers[k] ? k : '' },
       sound: (c) => t.song(c),
       who: (id) => {
@@ -396,7 +448,8 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
         return k < 0 ? '' : `character${k + 1}`
       },
       flagOf: (w) => { const [m, k] = w.includes('/') ? w.split('/') : ['', w], from = m ? [...raw.values()].find((q) => q.id === m) : r, f = from?.j.object_events?.[Number(k.replace('character', '')) - 1]?.flag; return /^FLAG_/.test(f ?? '') ? f : '' },
-      tile: (name, solid) => { const n = number(name), l = n === null ? null : r.p.look(n & 0x3ff); return l ? [cell(l.slot, l.ground), 0, l.over >= 0 ? cell(l.slot, l.over) : 0, sheets.mark(r.p, l, solid)] : null },
+      // A way through is a way through, however the original marks it.
+      tile: (name, shut) => { const n = number(name), l = n === null ? null : r.p.look(n & 0x3ff), solid = shut && !(l && (opens(l.does) || exitOf(l.does))); return l ? [cell(l.slot, l.ground), 0, l.over >= 0 ? cell(l.slot, l.over) : 0, sheets.mark(r.p, l, solid)] : null },
       warp: (map, a, b) => {
         const to = raw.get(map)
         if (!to) return null
@@ -421,6 +474,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
         if (known) b.name = `${known[0]}${known.slice(1).toLowerCase()} Badge`
         return b.id
       },
+      form: (l) => (l === r.j.layout ? '' : (r.forms.find((f) => f.key === l)?.id ?? null)),
       sky: (w) => SKIES[w.replace(/^WEATHER_/, '')] ?? '',
       left: (what) => { left.set(what, (left.get(what) ?? 0) + 1) },
       loses: (k, text) => { if (text) lost.set(k, text) },
@@ -442,13 +496,22 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
 
   const map = (r: Raw, m: GameMap, s: Scripts) => {
     // Challenges that the original runs from its own code stay as they are.
-    if (/^(BattleFrontier_\w*(Room|Corridor|Lobby|Floor|Top)|\w+BattleTent(Lobby|Corridor|BattleRoom)|TrainerHill|TrainerTower|SevenIsland_TrainerTower|ContestHall|LinkContest|LilycoveCity_Contest|SecretBase)/.test(r.name)) return
-    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (CARE.test(l) ? CARER : new Story(p).event(l)), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
+    if (/^(BattleFrontier_\w*(Room|Corridor|Lobby|Floor|Top)|\w+BattleTent(Lobby|Corridor|BattleRoom)|TrainerHill|TrainerTower|SevenIsland_TrainerTower|ContestHall|LinkContest|LilycoveCity_ContestHall)/.test(r.name)) return
+    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => helper(l, t) ?? new Story(p).event(l), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
     const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
     const byId = new Map(m.objects.map((o) => [o.id, o]))
     // Doors, things lying about and wild grass are the same either way.
-    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.kind === 'gate' || o.name === 'Storage computer'))
+    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.kind === 'gate' || /^(Storage|Decorating) computer$/.test(o.name)))
     const varies: [CharacterObject, string][] = []
+    ;(j.bg_events ?? []).forEach((e: any, k: number) => {
+      const base = /^SECRET_BASE_(\w+?)_\d+$/.exec(e.secret_base_id ?? '')?.[1], room = base && raw.get(`MAP_SECRET_BASE_${base}`)
+      if (e.type !== 'secret_base' || !room || !inside(e)) return
+      const at = new RegExp(`\\[SECRET_BASE_${base}\\]\\s*=\\s*MAP_NUM\\(\\w+\\),\\s*\\d+,\\s*(\\d+),\\s*(\\d+)`).exec(bases), n = baseIds.get(e.secret_base_id) ?? baseIds.size + 1
+      if (!at) return
+      baseIds.set(e.secret_base_id, n)
+      story.variables['ex-secret-base'] = 'Secret base'
+      out.push({ kind: 'sign', id: `sign${900 + k}`, name: 'Room for a secret base', x: e.x, y: e.y, script: baseDoor(n, { map: room.id, x: Number(at[1]), y: Number(at[2]), dir: 'up' }, p.later({ map: r.id, x: e.x, y: Math.min(m.h - 1, e.y + 1), dir: 'down' })), showIf: null })
+    })
     ;(j.object_events ?? []).forEach((o: any, k: number) => {
       if (o.type === 'clone' || !o.graphics_id || !inside(o)) return
       const plain = byId.get(`character${k + 1}`) ?? byId.get(`item${k + 1}`), showIf = here(o.flag)
@@ -516,6 +579,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     const used = JSON.stringify(out), clear: Block[] = []
     for (const [k, , ] of Object.entries(story.switches)) if (forgets.has(k) && used.includes(`"${k}"`)) clear.push({ t: 'switch', id: k, on: false })
     for (const k of Object.keys(story.variables)) if (forgets.has(k) && used.includes(`"${k}"`)) clear.push({ t: 'var', id: k, op: 'set', value: 0 })
+    if (r.forms.length) clear.push({ t: 'form', id: '' })
     if (clear.length) before.push({ kind: 'trigger', id: 'fresh', name: 'Start afresh', x: 0, y: 0, w: 1, h: 1, once: false, when: 'before', script: clear, showIf: null })
 
     /* Who they are can depend on the player */
@@ -557,6 +621,6 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     }
     for (const [k] of [...left].sort((a, b) => b[1] - a[1])) note('Parts of the original story left out', k)
   }
-  return { map, finish }
+  return { map, finish, number }
 }
 const title = (x: string, c: Cpp) => { const s = c.name(c.expand([x])).replace('SPECIES_', '').toLowerCase(); return s.replace(/^./, (y) => y.toUpperCase()) }

@@ -116,13 +116,14 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
    * 'badge' one badge, 'badges', 'money' and 'owned' (kinds caught) an amount, 'species' who is in the party,
    * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character,
-   * 'facing' which way the player looks, 'team' how many Pokémon are in the party.
+   * 'facing' which way the player looks, 'team' how many Pokémon are in the party,
+   * 'form' which of its other looks this place has, 'coins' an amount, 'knows' a move someone in the party has.
    */
   kind: ConditionKind
   /** What it tests: a switch, item, trainer… */
@@ -157,6 +158,8 @@ export interface CharacterObject extends ObjectBase {
   script: Block[]
   /** Makes them battle when they spot the player. */
   trainer?: { id: string; sight: number } | null
+  /** Soft soil: berries can be planted and picked here. Holds this one, ripe, to begin with. */
+  patch?: { item: string } | null
   /** In the way until this field move clears it; Strength pushes it instead. */
   obstacle?: Obstacle | null
 }
@@ -165,6 +168,8 @@ export interface DoorObject extends ObjectBase {
   to: { map: string; x: number; y: number; dir: Dir } | null
   /** Walk onto it, or press towards it from this side (used for exit mats). */
   exit?: Dir | null
+  /** Just a wall until an event changes its tile. */
+  shut?: boolean
   /** To another spot on the same map: people and moved things stay where they are. */
   keep?: boolean
 }
@@ -236,6 +241,18 @@ export type Weather = (typeof WEATHERS)[number]['id']
 
 export interface Below { map: string; at?: { x: number; y: number } }
 
+/** Another look for a map: another map the same size to copy the ground of, or the tiles that differ (across, down, ground, detail, over, solid). */
+export interface MapForm { id: string; name: string; map?: string; cells: [number, number, number, number, number, number][] }
+/** A map in one of its other looks. */
+export function reform(p: Project, m: GameMap, id: string | undefined): GameMap {
+  const f = id ? m.forms?.find((x) => x.id === id) : undefined
+  if (!f) return m
+  const from = f.map ? p.maps[f.map] : undefined
+  if (from && from.w === m.w && from.h === m.h) return { ...m, tilesets: from.tilesets, layers: from.layers, solid: from.solid, edges: from.edges, border: from.border }
+  const { ground, detail, over } = m.layers, l = { ground: ground.slice(), detail: detail.slice(), over: over.slice() }, solid = m.solid.slice()
+  for (const [x, y, g, d, o, s] of f.cells) { const i = y * m.w + x; if (x < 0 || y < 0 || x >= m.w || y >= m.h) continue; l.ground[i] = g; l.detail[i] = d; l.over[i] = o; solid[i] = s }
+  return { ...m, layers: l, solid }
+}
 export interface GameMap {
   id: string
   name: string
@@ -252,6 +269,8 @@ export interface GameMap {
   solid: number[]
   /** Sides nobody can cross, by cell: 1 = its right side, 2 = its bottom. */
   edges?: Record<number, number>
+  /** Other ways this place can look, which events switch between. */
+  forms?: MapForm[]
   /** What fills the view beyond the edge of the map. */
   border: number
   objects: MapObject[]
@@ -278,6 +297,8 @@ export interface GameMap {
   surface?: Below
   /** Where you land when the floor gives way. */
   hole?: Below
+  /** A number that goes up by one for every thin tile cracked here. */
+  cracks?: string
   /** Replaces the wild Pokémon on land after dark. */
   night?: { rate: number; list: Encounter[] }
 }
@@ -303,7 +324,7 @@ export type Block =
   /** A Pokémon that wanders the map, keeping its wounds, until it's caught or beaten. */
   | { t: 'roam'; species: string; level: number; on: boolean }
   /** One battle after another with borrowed strength: the real party is untouched. Level 0 keeps everyone's own. */
-  | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[] }
+  | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[]; /** Everyone borrows Pokémon instead of bringing their own. */ borrow?: boolean; /** Judged after three turns, or fought by the Pokémon's own choices. */ rule?: 'judged' | 'instinct'; /** A number that keeps count of the battles won. */ wins?: string }
   /** Honours the party, and remembers it. */
   | { t: 'fame' }
   | { t: 'heal' }
@@ -334,12 +355,25 @@ export type Block =
   | { t: 'typeText'; id: string; text: string; suggest: string }
   /** Fills in a word without asking. */
   | { t: 'word'; id: string; text: string }
-  | { t: 'teach'; move: string }
+  | { t: 'teach'; move: string; then?: Block[] }
+  /** Picks a Pokémon, then: a move it could know by now, a move to forget, or a new name. */
+  | { t: 'moves'; how: 'remember' | 'forget' | 'rename'; /** Costs one of these each time. */ cost?: string }
+  | { t: 'coins'; amount: number }
+  /** A game played for coins. Higher luck pays out more often. */
+  | { t: 'arcade'; game: 'slots' | 'roulette'; luck: 1 | 2 | 3 }
+  /** A show judged on looks and moves; '' lets the player choose which kind. */
+  | { t: 'contest'; kind: ContestKind | ''; rank: 1 | 2 | 3 | 4; then: Block[]; else: Block[] }
+  /** Mixes berries into a treat that makes a Pokémon do better in contests. */
+  | { t: 'blend' }
+  /** Lets the player put things from the bag around this room, and pick them up again. */
+  | { t: 'decorate' }
   | { t: 'takePokemon'; species: string }
   | { t: 'trade'; want: string; species: string; nickname: string; then: Block[]; else: Block[] }
   | { t: 'emote'; who: string; emote: Emote }
   /** Goes away, or comes back, for the rest of the game; `brief` only until the player leaves. */
   | { t: 'vanish'; who: string; gone: boolean; brief?: boolean }
+  /** Gives this place another of its looks, until something changes it again; '' is its usual one. */
+  | { t: 'form'; id: string }
   /** Changes one tile: a cell for each layer, then the mark that says whether it's walkable. Lasts until the player leaves unless kept. */
   | { t: 'tile'; x: number; y: number; cells: [number, number, number, number]; keep?: boolean }
   /** Tiles with two looks change from one to the other, or all to one of them. */
@@ -496,6 +530,8 @@ export type ItemEffect =
   | { kind: 'tool'; move: FieldMove }
   /** Held in battle; behaves like this built-in item. */
   | { kind: 'held'; as: string }
+  /** Furniture for rooms that can be decorated. */
+  | { kind: 'decor'; sprite: string }
 
 export interface Item {
   id: string
@@ -505,7 +541,13 @@ export interface Item {
   price: number
   icon: string
   effect: ItemEffect
+  /** Can be planted; ripe after this many hours. */
+  grows?: { hours: number; crop: number; sprite?: string }
+  /** What it does for each kind of contest when blended. */
+  flavour?: Partial<Record<ContestKind, number>>
 }
+export type ContestKind = 'cool' | 'beauty' | 'cute' | 'smart' | 'tough'
+export const CONTESTS: { id: ContestKind; name: string; color: string }[] = [{ id: 'cool', name: 'Cool', color: '#e06848' }, { id: 'beauty', name: 'Beauty', color: '#5888e8' }, { id: 'cute', name: 'Cute', color: '#e878b0' }, { id: 'smart', name: 'Smart', color: '#48a858' }, { id: 'tough', name: 'Tough', color: '#c89830' }]
 
 export interface TrainerMon {
   species: string
@@ -853,6 +895,8 @@ export function nested(b: Block): Block[][] {
   switch (b.t) {
     case 'ask': return [b.yes, b.no]
     case 'if': case 'random': case 'trade': case 'every': case 'series': return [b.then, b.else]
+    case 'contest': return [b.then, b.else]
+    case 'teach': return b.then ? [b.then] : []
     case 'safari': return [b.then]
     case 'choose': return b.options.map((o) => o.then)
     default: return []
@@ -863,6 +907,8 @@ export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
   switch (b.t) {
     case 'ask': return { ...b, yes: f(b.yes), no: f(b.no) }
     case 'if': case 'random': case 'trade': case 'every': case 'series': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'contest': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'teach': return b.then ? { ...b, then: f(b.then) } : b
     case 'safari': return { ...b, then: f(b.then) }
     case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
     default: return b
@@ -927,6 +973,7 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       }
       if (o.kind === 'item' && !p.items[o.item])
         out.push({ severity: 'error', text: `${o.name} in ${m.name} holds an item that no longer exists.`, ...at(o) })
+      if (o.kind === 'character' && o.patch?.item && !p.items[o.patch.item]?.grows) out.push({ severity: 'warning', text: `${o.name} in ${m.name} starts with something that can't be planted.`, ...at(o) })
     }
   }
   const lacks = (b: Block): string | false => {
@@ -941,7 +988,9 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       case 'roam': return !p.species[b.species] && 'a Pokémon'
       case 'series': return (!b.trainers.length || b.trainers.some((x) => !p.trainers[x]?.party.length)) && 'a trainer'
       case 'trainerBattle': return [b.trainer, b.second, b.partner].some((x, i) => (x || !i) && !p.trainers[x!]?.party.length) && 'a trainer'
-            case 'shared': return !p.events?.[b.id] && 'a shared event'
+      case 'shared': return !p.events?.[b.id] && 'a shared event'
+      case 'moves': return !!b.cost && !p.items[b.cost] && 'an item'
+      case 'form': return !!b.id && !Object.values(p.maps).some((m) => m.forms?.some((f) => f.id === b.id)) && 'a look for a place'
       case 'badge': return !p.badges?.some((x) => x.id === b.id) && 'a badge'
       case 'look': return !p.characters[b.sprite] && 'a character'
       default: return false
