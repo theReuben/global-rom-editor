@@ -1,6 +1,6 @@
 /** Event editor: a list of plain-language steps that can be dragged into order. */
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { DIRS, EMOTES, freshId, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type Project } from '../../engine/project'
+import { mapNested, DIRS, EMOTES, freshId, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type Project } from '../../engine/project'
 import { edit, go, studio, useProject } from '../store'
 import { MapPoint } from './MapPoint'
 import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, toast } from '../ui'
@@ -20,6 +20,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'money', name: 'Give or take money', group: 'Player', icon: 'gift', make: () => ({ t: 'money', amount: 500 }) },
   { t: 'heal', name: 'Heal the party', group: 'Player', icon: 'plus', make: () => ({ t: 'heal' }) },
   { t: 'shop', name: 'Open a shop', group: 'Player', icon: 'bag', make: () => ({ t: 'shop', items: [] }) },
+  { t: 'nursery', name: 'Look after Pokémon and eggs', group: 'Player', icon: 'paw', make: () => ({ t: 'nursery' }) },
   { t: 'storage', name: 'Open Pokémon storage', group: 'Player', icon: 'folder', make: () => ({ t: 'storage' }) },
   { t: 'takePokemon', name: 'Take a Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'takePokemon', species: first(p.species) }) },
   { t: 'trade', name: 'Trade Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'trade', want: first(p.species), species: first(p.species), nickname: '', then: [], else: [] }) },
@@ -37,6 +38,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'if', name: 'Only if…', group: 'Story', icon: 'flag', make: () => ({ t: 'if', cond: { kind: 'switch', id: '', value: true }, then: [], else: [] }) },
   { t: 'switch', name: 'Set a story switch', group: 'Story', icon: 'flag', make: () => ({ t: 'switch', id: '', on: true }) },
   { t: 'var', name: 'Change a number', group: 'Story', icon: 'flag', make: () => ({ t: 'var', id: '', op: 'add', value: 1 }) },
+  { t: 'every', name: 'Every so often', group: 'Story', icon: 'flag', make: (p) => ({ t: 'every', hours: 24, key: Math.random().toString(36).slice(2, 8), then: [{ t: 'giveItem', item: first(p.items), qty: 1 }], else: [{ t: 'say', text: "There's nothing here yet." }] }) },
   { t: 'random', name: 'By chance', group: 'Story', icon: 'flag', make: () => ({ t: 'random', percent: 50, then: [], else: [] }) },
   { t: 'shared', name: 'Run a shared event', group: 'Story', icon: 'flag', make: (p) => ({ t: 'shared', id: first(p.events ?? {}) }) },
   { t: 'credits', name: 'End the game with credits', group: 'Story', icon: 'stop', make: () => ({ t: 'credits' }) },
@@ -57,6 +59,8 @@ interface Ctx { root: Block[]; onChange: (b: Block[]) => void; people: { id: str
 const Script = createContext<Ctx>(null!)
 type Path = (string | number)[]
 const at = (root: any, path: Path) => path.reduce((o, k) => o[k], root) as Block[]
+/** A copy whose timed steps keep their own time. */
+const afresh = (list: Block[]): Block[] => list.map((b) => ({ ...mapNested(structuredClone(b), afresh), ...(b.t === 'every' ? { key: Math.random().toString(36).slice(2, 8) } : {}) }) as Block)
 let clip: Block[] | null = null
 let moving: { path: Path; index: number } | null = null
 
@@ -91,13 +95,13 @@ function List({ path, label }: { path: Path; label: string }) {
       {list.map((b, i) => <li key={i} {...slot(i)} className={over === i ? 'before' : over === i + 1 && i === list.length - 1 ? 'after' : ''}>
         <BlockCard block={b} path={path} index={i} count={list.length}
           set={(fn) => change((l) => fn(l[i]))} remove={() => change((l) => { l.splice(i, 1) })}
-          shift={(d) => change((l) => { const [x] = l.splice(i, 1); l.splice(i + d, 0, x) })} duplicate={() => change((l) => { l.splice(i, 0, structuredClone(l[i])) })} />
+          shift={(d) => change((l) => { const [x] = l.splice(i, 1); l.splice(i + d, 0, x) })} duplicate={() => change((l) => { l.splice(i, 0, afresh([l[i]])[0]) })} />
       </li>)}
     </ol>
     <div onDragOver={(e) => { if (moving) { e.preventDefault(); e.stopPropagation(); setOver(list.length) } }} onDrop={(e) => { if (moving) { e.preventDefault(); e.stopPropagation(); drop(list.length) } }}>
       <div className="addrow"><AddStep onAdd={(make) => change((l) => { l.push(make(studio().project)) })} />
         {list.length > 0 && !path.length && <Button small look="quiet" icon="copy" onClick={() => { clip = structuredClone(list); toast('Steps copied. Paste them into any event.'); poke((n) => n + 1) }}>Copy steps</Button>}
-        {clip && <Button small look="quiet" onClick={() => change((l) => { l.push(...structuredClone(clip!)) })}>Paste steps</Button>}</div>
+        {clip && <Button small look="quiet" onClick={() => change((l) => { l.push(...afresh(clip!)) })}>Paste steps</Button>}</div>
     </div>
   </div>
 }
@@ -143,6 +147,7 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
       <Button small icon="plus" disabled={b.options.length >= 12} onClick={() => set((d) => { d.options.push({ label: '', then: [] }) })}>Add a choice</Button></>; break
     case 'typeText': body = <>{words('Question', 'text', 'e.g. What is your rival called?')}<div className="row"><span>Save as</span><Select label="Save as" value={b.id ? 'word' : ''} options={[{ id: '', name: "The player's name" }, { id: 'word', name: 'A word' }]} onChange={(v) => set((d) => { d.id = v ? (first(p.texts ?? {}) || '?') : '' })} />{b.id && <SwitchPicker kind="texts" value={b.id} onChange={(id) => set((d) => { d.id = id })} />}</div>
       {b.id && <input type="text" aria-label="Suggested answer" placeholder="Suggested answer" value={b.suggest} onChange={(e) => set((d) => { d.suggest = e.target.value })} />}</>; break
+    case 'every': body = <><div className="row">{num('Hours', 'hours', 1, 720)}<span>hours apart, by the player's clock. Good for berries, daily gifts and visitors.</span></div><h5>When it's time</h5><List path={nest('then')} label="When it's time" /><h5>Until then</h5><List path={nest('else')} label="Until then" /></>; break
     case 'random': body = <><div className="row">{num('Chance', 'percent', 1, 99)}<span>times in 100</span></div><h5>Then</h5><List path={nest('then')} label="Then" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
     case 'shared': body = <div className="row"><Picker label="Shared event" value={b.id} empty="Choose an event…" choices={Object.values(p.events ?? {}).map((e) => ({ id: e.id, name: e.name }))} onChange={(v) => set((d) => { d.id = v })} /><Button small look="quiet" onClick={() => go('story', b.id)}>Edit</Button></div>; break
     case 'badge': body = <div className="row">{p.badges?.length ? <><Picker label="Badge" value={b.id} choices={p.badges.map((x) => ({ id: x.id, name: x.name }))} onChange={(v) => set((d) => { d.id = v })} /><Select label="What to do" value={b.on ? 'on' : 'off'} options={[{ id: 'on', name: 'Give' }, { id: 'off', name: 'Take away' }]} onChange={(v) => set((d) => { d.on = v === 'on' })} /></> : <><span className="hint">There are no badges yet.</span><Button small onClick={() => go('story')}>Make badges</Button></>}</div>; break

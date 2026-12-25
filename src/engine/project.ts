@@ -235,6 +235,10 @@ export type Block =
   | { t: 'heal' }
   | { t: 'shop'; items: string[] }
   | { t: 'storage' }
+  /** Looks after Pokémon, and hands over eggs. */
+  | { t: 'nursery' }
+  /** Does `then`, and not again in this place until the hours have passed. */
+  | { t: 'every'; hours: number; key: string; then: Block[]; else: Block[] }
   | { t: 'warp'; map: string; x: number; y: number; dir: Dir }
   | { t: 'move'; who: string; steps: Dir[] }
   | { t: 'face'; who: string; dir: Dir | 'player' }
@@ -347,6 +351,10 @@ export interface Species {
   mega?: { to: string; item?: string; move?: string }[]
   evolutions: Evolution[]
   sprites: { front: string; back: string; shinyFront?: string; shinyBack?: string; icon?: string; overworld?: string }
+  /** Who it can have eggs with; left out, as in the games it comes from. */
+  eggGroups?: string[]
+  /** Character shown when it walks around; left out, the one that came with it. */
+  walk?: string
 }
 
 export type MoveCategory = 'Physical' | 'Special' | 'Status'
@@ -427,6 +435,8 @@ export interface Trainer {
   skill: 'easy' | 'normal' | 'smart'
   /** Sends out two at a time, if you can too. */
   double?: boolean
+  /** Can be challenged again after losing. */
+  rematch?: boolean
   /** Medicine they use when a Pokémon is in trouble, once each. */
   items?: string[]
   music: string
@@ -463,6 +473,8 @@ export interface Rules {
   running: boolean
   /** Chance in percent that two wild Pokémon appear at once. */
   doubleWild?: number
+  /** The first Pokémon in the party walks behind the player. */
+  follow?: boolean
   /** Lights the world by the time of day: the player's own clock, or a day of 24 minutes. */
   daylight?: 'real' | 'fast'
   /** Story switch that must be on first; left out, from the start. */
@@ -639,7 +651,7 @@ export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
 export function nested(b: Block): Block[][] {
   switch (b.t) {
     case 'ask': return [b.yes, b.no]
-    case 'if': case 'random': case 'trade': return [b.then, b.else]
+    case 'if': case 'random': case 'trade': case 'every': return [b.then, b.else]
     case 'choose': return b.options.map((o) => o.then)
     default: return []
   }
@@ -648,7 +660,7 @@ export function nested(b: Block): Block[][] {
 export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
   switch (b.t) {
     case 'ask': return { ...b, yes: f(b.yes), no: f(b.no) }
-    case 'if': case 'random': case 'trade': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'if': case 'random': case 'trade': case 'every': return { ...b, then: f(b.then), else: f(b.else) }
     case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
     default: return b
   }
@@ -751,3 +763,6 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
   }
   return out
 }
+
+/** What a Pokémon looks like out in the world, if there is a picture. */
+export const walkerOf = (p: Project, species: string): CharacterSprite | undefined => p.characters[p.species[species]?.walk ?? ''] ?? p.characters[`mon-${species}`]

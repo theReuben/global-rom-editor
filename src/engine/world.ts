@@ -52,6 +52,8 @@ const LEDGE: Partial<Record<TileKind, Dir>> = { 'ledge-down': 'down', 'ledge-lef
 export class World {
   map: GameMap
   entities: Entity[] = []
+  /** The Pokémon walking behind the player. */
+  pal: Entity | null = null
   private cache = new Map<string, Entity[]>()
 
   constructor(readonly p: Project, readonly s: GameState, readonly player: Entity) {
@@ -152,6 +154,16 @@ export class World {
   begin(e: Entity, dir: Dir, frames: number, hop = false) {
     const [dx, dy] = DELTA[dir]
     const k = hop ? 2 : 1
+    const pal = this.pal
+    if (e === this.player && pal && (pal.x !== e.x || pal.y !== e.y)) {
+      const px = e.x - pal.x, py = e.y - pal.y
+      // Left behind by a warp or an event: it catches up at once.
+      if (Math.abs(px) + Math.abs(py) > 2) Object.assign(pal, { x: e.x, y: e.y, mv: null })
+      else {
+        pal.dir = Math.abs(px) > Math.abs(py) ? (px > 0 ? 'right' : 'left') : py > 0 ? 'down' : 'up'
+        Object.assign(pal, { x: e.x, y: e.y, foot: pal.foot ? 0 : 1, mv: { dx: px, dy: py, t: 0, total: frames, hop: Math.abs(px) + Math.abs(py) > 1 } })
+      }
+    }
     e.dir = dir
     e.x += dx * k
     e.y += dy * k

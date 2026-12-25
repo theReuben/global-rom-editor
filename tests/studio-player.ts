@@ -14,6 +14,8 @@ export class Player {
   private listeners = new Map<string, ((e: any) => void)[]>()
   private now = 0
   error: unknown = null
+  /** The whole save file, once written. */
+  file: any = null
 
   constructor(p: Project, o: { fromTitle?: boolean; at?: { map: string; x: number; y: number }; random?: () => number; state?: (s: GameState) => void; save?: GameState } = {}) {
     const g = globalThis as any
@@ -26,7 +28,7 @@ export class Player {
     this.saved = o.save ?? null
     this.game = new Game(p, new Map(), new Canvas(240, 160) as any, {
       from: o.fromTitle ? undefined : (o.at ?? { map: p.start.map, x: p.start.x, y: p.start.y }), random: o.random ?? (() => 0.5),
-      save: { read: async () => this.saved, write: async (s) => { this.saved = s } }, onError: (e) => { this.error = e },
+      save: { read: async () => this.file ?? this.saved, write: async (f) => { this.file = f; this.saved = f.slots[f.last] } }, onError: (e) => { this.error = e },
     })
     const say = this.game.ui.say.bind(this.game.ui)
     this.game.ui.say = async (text: string, x?: any) => { this.said.push(this.game.fill(text)); return say(text, x) }

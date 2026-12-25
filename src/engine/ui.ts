@@ -38,6 +38,17 @@ export function badge(c: Ctx, text: string, color: string, x: number, y: number,
   c.fillStyle = color; c.fillRect(x + 1, y, w - 2, 11); c.fillRect(x, y + 1, w, 9)
   drawText(c, text, x + w / 2, y + 2, { color: '#fff', shadow: 'rgba(0,0,0,.35)', align: 'center' })
 }
+/** A speckled egg, centred on a point. */
+function egg(c: Ctx, x: number, y: number) {
+  for (let j = -10; j <= 10; j++) {
+    const half = Math.round((j < 2 ? 8 : 8.4) * Math.sqrt(Math.max(0, 1 - ((j - 2) / (j < 2 ? 12 : 9)) ** 2)))
+    if (!half) continue
+    c.fillStyle = '#6c6058'; c.fillRect(x - half - 1, y + j, half * 2 + 2, 1)
+    c.fillStyle = j > 5 ? '#e0d4b8' : '#f8f0dc'; c.fillRect(x - half, y + j, half * 2, 1)
+  }
+  c.fillStyle = '#78b868'
+  for (const [dx, dy] of [[-4, -3], [2, -5], [3, 2], [-5, 4], [-1, 6]]) c.fillRect(x + dx, y + dy, 3, 2)
+}
 export function statusBadge(c: Ctx, status: string, x: number, y: number) {
   const s = STATUS[status]
   if (s) badge(c, s[0], s[1], x, y, 22)
@@ -215,26 +226,58 @@ export class UI {
     } finally { close() }
   }
 
-  /** Typed on a keyboard; a gamepad can accept the suggestion. */
+  /** Typed on a keyboard, or picked letter by letter with a controller. */
   async typeName(prompt: string, initial: string, max = 12): Promise<string> {
-    const g = this.g
-    let text = initial, done = false
+    const g = this.g, cols = 13
+    let text = initial, done = false, letters = false, caps = true, at = 0
+    const keys = () => [...(caps ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' : 'abcdefghijklmnopqrstuvwxyz'), ...'0123456789.-\'']
+    const last = ['abc', 'Space', 'Back', 'Done'], total = 39 + last.length
+    const add = (c: string) => { if ([...text].length < max) text += c }
     g.input.onType = (e) => {
       if (e.key === 'Enter') done = true
-      else if (e.key === 'Backspace') text = text.slice(0, -1)
-      else if (e.key.length === 1 && [...text].length < max) text += e.key
+      else if (e.key === 'Backspace') text = [...text].slice(0, -1).join('')
+      else if (e.key.length === 1) add(e.key)
     }
     const close = g.overlay(() => {
       this.screen('#6890c8')
-      panel(this.c, this.W / 2 - 80, this.H / 2 - 34, 160, 68)
-      drawText(this.c, g.fill(prompt), this.W / 2, this.H / 2 - 22, { align: 'center', color: BLUE })
+      const mid = letters ? 38 : this.H / 2
+      panel(this.c, this.W / 2 - 80, mid - 34, 160, letters ? 52 : 68)
+      drawText(this.c, g.fill(prompt), this.W / 2, mid - 22, { align: 'center', color: BLUE })
       const w = textWidth(text)
-      drawText(this.c, text, this.W / 2, this.H / 2 - 3, { align: 'center' })
-      if (Math.floor(g.ticks / 20) % 2) { this.c.fillStyle = '#e06058'; this.c.fillRect(Math.round(this.W / 2 + w / 2) + 2, this.H / 2 - 4, 1, 9) }
-      this.c.fillStyle = '#c8c4d8'; this.c.fillRect(this.W / 2 - 50, this.H / 2 + 9, 100, 1)
-      drawText(this.c, 'Type, then press Enter', this.W / 2, this.H / 2 + 17, { align: 'center', color: SOFT })
+      drawText(this.c, text, this.W / 2, mid - 3, { align: 'center' })
+      if (Math.floor(g.ticks / 20) % 2) { this.c.fillStyle = '#e06058'; this.c.fillRect(Math.round(this.W / 2 + w / 2) + 2, mid - 4, 1, 9) }
+      this.c.fillStyle = '#c8c4d8'; this.c.fillRect(this.W / 2 - 50, mid + 9, 100, 1)
+      if (!letters) return drawText(this.c, 'Type, then press Enter', this.W / 2, mid + 17, { align: 'center', color: SOFT })
+      const left = this.W / 2 - 110, top = 64
+      panel(this.c, left - 4, top - 4, 228, 90)
+      const put = (k: number, t: string, x: number, y: number, wide: number) => { if (k === at) { this.c.fillStyle = '#f8c858'; this.c.fillRect(x - wide / 2, y - 4, wide, 15) } drawText(this.c, t, x, y, { align: 'center', ...(k === at ? { color: '#403c50', shadow: null } : {}) }) }
+      keys().forEach((c, k) => put(k, c, left + 11 + (k % cols) * 16.5, top + 8 + Math.floor(k / cols) * 19, 15))
+      last.forEach((t, k) => put(39 + k, k === 0 && !caps ? 'ABC' : t, left + 28 + k * 55, top + 69, 50))
     })
-    try { while (!done && !g.input.hit('a')) await g.frame() } finally { close(); g.input.onType = null; g.input.swallow() }
+    try {
+      while (!done) {
+        await g.frame()
+        const { input } = g, dx = input.hit('right') ? 1 : input.hit('left') ? -1 : 0, dy = input.hit('down') ? 1 : input.hit('up') ? -1 : 0
+        // The keyboard is busy typing, so these can only come from a controller.
+        if (!letters) { if (dx || dy || input.hit('a')) letters = true; else if (input.hit('start')) done = true; continue }
+        if (dx || dy) {
+          g.sound.play('move')
+          if (at >= 39) at = dy < 0 ? 26 + Math.min(cols - 1, Math.round((at - 39) * 3.4 + 1)) : dy > 0 ? Math.round((at - 39) * 3.4 + 1) : 39 + (at - 39 + dx + last.length) % last.length
+          else if (dx) at = at - (at % cols) + ((at % cols) + dx + cols) % cols
+          else { const n = at + dy * cols; at = n < 0 || n >= 39 ? 39 + Math.min(3, Math.floor((at % cols) / 3.4)) : n }
+          at = Math.max(0, Math.min(total - 1, at))
+        }
+        if (input.hit('b')) { text = [...text].slice(0, -1).join(''); g.sound.play('cancel') }
+        if (input.hit('start')) done = true
+        if (!input.hit('a')) continue
+        g.sound.play('text')
+        if (at < 39) add(keys()[at])
+        else if (at === 39) caps = !caps
+        else if (at === 40) add(' ')
+        else if (at === 41) text = [...text].slice(0, -1).join('')
+        else done = true
+      }
+    } finally { close(); g.input.onType = null; g.input.swallow() }
     g.sound.play('select')
     return text.trim() || initial
   }
@@ -269,7 +312,8 @@ export class UI {
         const max = monStats(g.p, m).hp
         hpBar(this.c, x + 38, y + 20, half - 48, m.hp / max)
         drawText(this.c, `Lv${m.level}`, x + 37, y + 27, { color: SOFT })
-        if (m.hp <= 0) badge(this.c, 'FNT', '#c84848', x + half - 30, y + 26, 22)
+        if (m.egg !== undefined) { this.c.fillStyle = PAPER; this.c.fillRect(x + 36, y + 17, half - 42, 20); drawText(this.c, m.egg > 1500 ? 'Not close yet' : m.egg > 600 ? 'It moves' : 'Nearly there!', x + 37, y + 24, { color: SOFT }) }
+        else if (m.hp <= 0) badge(this.c, 'FNT', '#c84848', x + half - 30, y + 26, 22)
         else if (m.status) statusBadge(this.c, m.status, x + half - 30, y + 26)
         else drawText(this.c, `${m.hp}/${max}`, x + half - 8, y + 27, { align: 'right', color: SOFT })
       })
@@ -289,10 +333,11 @@ export class UI {
         if (moving >= 0) { [list[moving], list[i]] = [list[i], list[moving]]; moving = -1; continue }
         if (pick) {
           if (!pick.ok || pick.ok(list[i], i)) return i
-          await this.say(list[i].hp <= 0 ? `${monName(g.p, list[i])} has no energy left to battle!` : `${monName(g.p, list[i])} can't be chosen.`)
+          await this.say(list[i].hp <= 0 && list[i].egg === undefined ? `${monName(g.p, list[i])} has no energy left to battle!` : `${monName(g.p, list[i])} can't be chosen.`)
           continue
         }
         const m = list[i]
+        if (m.egg !== undefined) { const k = await this.choose(['Switch', 'Cancel'], { above: this.H - 2 }); if (k === 0) moving = i; continue }
         const out = FIELD_MOVES.filter((f) => !FIELD_HINT[f.id] && m.moves.some((x) => x.id === f.id || g.p.moves[x.id]?.basedOn === f.id))
         const acts = [...out.map((f) => f.name), 'Summary', 'Switch', m.item ? 'Take item' : 'Give item', 'Rename', 'Cancel']
         const act = await this.choose(acts, { above: this.H - 2, rows: 9 })
@@ -316,6 +361,7 @@ export class UI {
   }
 
   icon(m: Mon, x: number, y: number) {
+    if (m.egg !== undefined) return egg(this.c, x + 16, y + 18)
     const s = this.g.p.species[m.species]
     const img = this.g.images.get(s.sprites.icon) ?? this.g.images.get(s.sprites.front)
     if (img) this.c.drawImage(img, 0, 0, img.width, Math.min(img.width, img.height), x, y, 32, 32)
@@ -454,6 +500,7 @@ export class UI {
     const i = await this.party({ title: `Use ${it.name} on…` })
     if (i < 0) return
     const m = g.s.party[i], name = monName(g.p, m)
+    if (m.egg !== undefined) return this.say("It won't have any effect.")
     const used = async (text: string) => { addItem(g.s, it.id, -1); g.sound.play('up'); await this.say(text) }
     if (e.kind === 'teach') {
       const mv = g.gd.move(e.move).name, able = g.p.species[m.species].teach

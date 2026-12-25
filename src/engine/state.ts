@@ -1,5 +1,6 @@
 /** Everything a save file remembers. */
 import { emptyMap, type Condition, type Dir, type Project } from './project'
+import type { Nursery } from './nursery'
 import type { Mon } from './battle/mon'
 import { timeOfDay } from './evolution'
 
@@ -27,6 +28,9 @@ export interface GameState {
   seconds: number
   /** Steps left before weak wild Pokémon come back. */
   repel?: number
+  /** When each 'every so often' step last happened, in milliseconds. */
+  timers?: Record<string, number>
+  nursery?: Nursery
   /** Where an Escape Rope leads: the way into this cave. */
   out?: { map: string; x: number; y: number; dir: Dir } | null
   /** Badges earned. */
@@ -68,6 +72,7 @@ export function adoptState(p: Project, raw: GameState): GameState {
   const ok = (m: Mon) => !!p.species[m.species]
   s.party = s.party.filter(ok)
   s.box = s.box.filter(ok)
+  if (s.nursery) { const keep = s.nursery.mons.map(ok); s.nursery = { ...s.nursery, mons: s.nursery.mons.filter(ok), steps: s.nursery.steps.filter((_, i) => keep[i]) } }
   s.bag = Object.fromEntries(Object.entries(s.bag).filter(([id]) => p.items[id]))
   if (!p.maps[s.map]) Object.assign(s, { map: p.start.map, x: p.start.x, y: p.start.y })
   if (!p.maps[s.rest.map]) s.rest = { map: p.start.map, x: p.start.x, y: p.start.y, dir: p.start.dir }
@@ -90,7 +95,7 @@ function test(s: GameState, c: Condition): boolean {
     case 'item': return is((s.bag[c.id] ?? 0) > 0)
     case 'party': return is(s.party.length > 0)
     case 'badge': return is(!!s.badges[c.id])
-    case 'species': return is(s.party.some((m) => m.species === c.id))
+    case 'species': return is(s.party.some((m) => m.species === c.id && m.egg === undefined))
     case 'beaten': return is(!!s.beaten[c.id])
     case 'time': return is(timeOfDay(hourOf(s)) === c.id)
     case 'result': return is(s.last === c.id)
@@ -117,7 +122,7 @@ export function addItem(s: GameState, id: string, n: number) {
 
 /** Adds to the party, or to storage when the party is full. */
 export function obtain(s: GameState, m: Mon): 'party' | 'box' {
-  s.seen[m.species] = s.owned[m.species] = true
+  if (m.egg === undefined) s.seen[m.species] = s.owned[m.species] = true
   m.met ??= { map: s.map, level: m.level }
   if (s.party.length < 6) { s.party.push(m); return 'party' }
   s.box.push(m)

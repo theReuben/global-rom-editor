@@ -14,8 +14,10 @@ import { Sound } from './audio'
 import { Events } from './events'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
-import { Input } from './input'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Trainer, type Weather } from './project'
+import { Input, type Button } from './input'
+import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
+import { openSaves, type SaveFile } from './saves'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, walkerOf, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
@@ -23,7 +25,7 @@ import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type Gam
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
 
-export interface SaveStore { read(): Promise<GameState | null>; write(s: GameState): Promise<void> }
+export interface SaveStore { read(): Promise<unknown>; write(s: SaveFile): Promise<void> }
 export interface PlayOptions {
   save: SaveStore | null
   /** Skips the title screen and starts here (used by "Play from here"). */
@@ -69,6 +71,8 @@ export class Game {
   readonly random: () => number
   readonly events = new Events(this)
 
+  private saves: SaveFile = openSaves(null)
+  private slot = 0
   constructor(readonly p: Project, readonly assets: Assets, private canvas: HTMLCanvasElement, private o: PlayOptions) {
     const v = VIEWS[p.view]
     this.W = v.w; this.H = v.h
@@ -182,7 +186,11 @@ export class Game {
     let fresh = false
     this.inWorld = false
     this.sound.music(musicFor(this.p, 'title'))
-    const saved = await this.o.save?.read().catch(() => null)
+    this.saves = openSaves(await this.o.save?.read().catch(() => null))
+    this.input.setKeys(this.saves.keys)
+    const { slots } = this.saves, saved = slots.some(Boolean)
+    const label = (x: GameState | null) => (x ? `${x.name}  ${Object.keys(x.owned).length ? `Pokédex ${Object.keys(x.owned).length}  ` : ''}${Math.floor(x.seconds / 3600)}:${String(Math.floor(x.seconds / 60) % 60).padStart(2, '0')}` : 'Empty')
+    const which = (disabled?: boolean[]) => ui.choose(slots.map(label), { x: 20, w: this.W - 40, y: Math.round(this.H / 2 - 30), initial: this.saves.last, disabled })
     const mons = Object.values(p.species).slice(0, 12)
     const art = p.look?.title
     await this.images.all([...mons.map((s) => s.sprites.front), art ?? ''])
@@ -214,10 +222,28 @@ export class Game {
       for (;;) {
         i = await ui.choose(items, { initial: i, x: this.W / 2 - 50, y: Math.round(this.H / 2 - items.length * 8 + 4), w: 100, cancel: false })
         if (items[i] === 'Quit') { this.o.onQuit!(); continue }
-        if (items[i] === 'Controls') { await this.page('Controls', ['Arrow keys or WASD: move', 'Z, Space or Enter: talk, choose', 'X or Backspace: go back', 'Esc or M: open the menu', ...(p.rules.running ? ['Shift: run'] : []), 'F11: full screen', '', 'A game controller works too.']); continue }
+        if (items[i] === 'Controls') { await this.controls(); continue }
         if (items[i] === 'Credits') { await this.page(p.title, [...(p.author ? [`Made by ${p.author}`, ''] : []), ...p.credits.flatMap((c) => [`{${c.what}`, c.who, ''])]); continue }
-        if (items[i] === 'Continue') { this.s = adoptState(p, saved!); break }
-        if (saved && !(await ui.ask('Start over? Saving will replace your old game.'))) continue
+        if (items[i] === 'Continue') {
+          let k = slots.findIndex(Boolean)
+          if (slots.filter(Boolean).length > 1) {
+            k = await which(slots.map((x) => !x))
+            if (k < 0) continue
+            if (!slots[k]) { await ui.say('Nothing is saved there.'); continue }
+          }
+          this.slot = k
+          this.s = adoptState(p, structuredClone(slots[k]!))
+          break
+        }
+        const free = slots.findIndex((x) => !x)
+        if (free >= 0) this.slot = free
+        else {
+          await ui.say('All three files are full. Which should the new game replace?', { hold: true })
+          const k = await which()
+          ui.drop()
+          if (k < 0 || !(await ui.ask(`Replace ${slots[k]!.name}'s game when you save?`))) continue
+          this.slot = k
+        }
         const name = await ui.typeName('What is your name?', p.start.name)
         const looks = (p.start.looks ?? []).filter((id) => p.characters[id])
         const sprite = looks.length > 1 ? looks[await ui.pickLook(looks)] : p.start.sprite
@@ -302,6 +328,7 @@ export class Game {
       return
     } else if (r.kind === 'cross') {
       world.begin(me, dir, frames)
+      if (world.pal) { world.pal.x += r.x - me.x; world.pal.y += r.y - me.y }
       me.x = r.x; me.y = r.y
       world.enter(r.map.id)
       this.arrive()
@@ -325,13 +352,15 @@ export class Game {
   private async landed() {
     const { world } = this
     const me = world.player
+    const ready = nurseryStep(this.p, this.s, this.random)
     const door = world.objectAt(me.x, me.y, 'door')
     if (door?.kind === 'door' && !door.exit && door.to) return this.scene(() => this.useDoor(door))
     const t = world.objectAt(me.x, me.y, 'trigger')
     if (t?.kind === 'trigger' && t.when !== 'arrive' && t.script.length && !this.s.done[world.key(t)]) {
       if (t.once) this.s.done[world.key(t)] = true
-      return this.scene(() => this.run(t.script, null))
+      return this.scene(() => this.run(t.script, null, world.key(t)))
     }
+    if (ready) await this.scene(() => this.hatch())
     if (this.s.repel && !--this.s.repel) await this.scene(() => this.ui.say('The repellent wore off.'))
     if (this.s.party.some((m) => m.hp > 0)) {
       const seen = world.spotted()[0]
@@ -369,8 +398,15 @@ export class Game {
     if (kindAt(this.p, world.map, x, y) === 'counter' && !world.entityAt(x, y)) { x += dx; y += dy }
     const e = world.entityAt(x, y)
     if (e?.obj && !e.mv) return this.scene(() => this.touch(e))
+    const pal = world.pal
+    if (pal && !pal.mv && pal.x === x && pal.y === y && !world.wet(me)) return this.scene(async () => {
+      const m = this.s.party.find((q) => q.hp > 0)!, name = monName(this.p, m)
+      pal.dir = OPPOSITE[me.dir]
+      this.cry(m.species)
+      await this.ui.say(m.hp < monStats(this.p, m).hp / 3 ? `${name} looks worn out.` : m.friendship > 180 ? `${name} is looking at you happily.` : m.friendship > 90 ? `${name} is enjoying the walk.` : `${name} is keeping an eye on you.`)
+    })
     const o = world.objectAt(x, y, 'sign') ?? world.objectAt(me.x + dx, me.y + dy, 'sign')
-    if (o?.kind === 'sign' && o.script.length) return this.scene(() => this.run(o.script, null))
+    if (o?.kind === 'sign' && o.script.length) return this.scene(() => this.run(o.script, null, world.key(o)))
     const hidden = world.objectAt(me.x + dx, me.y + dy, 'item')
     if (hidden?.kind === 'item' && !this.s.done[world.key(hidden)]) return this.scene(() => this.pickUp(hidden))
     const ahead = world.tryStep(me, me.dir)
@@ -401,7 +437,7 @@ export class Game {
     this.sound.play('hop')
     world.begin(me, me.dir, 18, false)
     me.mv!.hop = true
-    if (over) { me.x -= over.dx; me.y -= over.dy; world.enter(over.map.id); this.arrive() }
+    if (over) { me.x -= over.dx; me.y -= over.dy; if (world.pal) { world.pal.x -= over.dx; world.pal.y -= over.dy } world.enter(over.map.id); this.arrive() }
     this.sync()
     await this.settle(me)
   }
@@ -527,10 +563,73 @@ export class Game {
     if (o.obstacle) return this.clear(e, o.obstacle)
     e.dir = OPPOSITE[this.world.player.dir]
     if (o.trainer && this.p.trainers[o.trainer.id]) {
-      if (this.s.beaten[o.trainer.id]) { await this.ui.say(this.p.trainers[o.trainer.id].after || '…', { name: o.name }); return }
+      if (this.s.beaten[o.trainer.id]) {
+        const t = this.p.trainers[o.trainer.id]
+        await this.ui.say(t.after || '…', { name: o.name })
+        if (t.rematch && this.s.party.some((m) => m.hp > 0) && (await this.ui.ask('Battle again?'))) await this.trainerBattle(o.trainer.id)
+        return
+      }
       if (this.s.party.some((m) => m.hp > 0)) return this.challenge(e, 0)
     }
     if (o.script.length) { await this.run(o.script, e); if (o.movement === 'still' && !this.world.player.mv) e.dir = o.dir }
+  }
+
+  /* ------------------------------------------------------------ nursery */
+
+  async nursery() {
+    const { s, p, ui } = this, n = (s.nursery ??= { mons: [], steps: [] })
+    if (n.egg) {
+      if (await ui.ask('We found an egg with your Pokémon! Do you want it?')) {
+        if (s.party.length > 5) return ui.say('Your party is full. Come back when you have room.')
+        const egg = layEgg(p, n, this.gd.ppOf, this.random)
+        if (egg) { obtain(s, egg); this.sound.play('item'); await ui.say('{player} received an egg! Carry it with you until it hatches.') }
+      } else { n.egg = false; await ui.say("Then we'll look after it.") }
+    }
+    for (;;) {
+      const names = n.mons.map((m) => monName(p, m))
+      const items = [...(n.mons.length < 2 ? ['Leave a Pokémon'] : []), ...names.map((x) => `Take ${x}`), 'Nothing now']
+      const like = n.mons.length === 2 ? fondness(p, n.mons[0], n.mons[1]) : -1
+      await ui.say(!n.mons.length ? 'We look after Pokémon here, up to two at a time.' : n.mons.length === 1 ? `${names[0]} is doing well.` : like > 60 ? 'The two seem to get along very well.' : like ? 'The two seem to get along.' : 'The two prefer to play with others.', { hold: true })
+      const at = await ui.choose(items, { above: this.H - 50 })
+      ui.drop()
+      const pick = items[at]
+      if (at < 0 || pick === 'Nothing now') return ui.say('Come back any time!')
+      if (pick === 'Leave a Pokémon') {
+        const i = await ui.party({ title: 'Leave which one?', ok: (m) => m.egg === undefined && s.party.some((x) => x !== m && x.hp > 0) })
+        if (i < 0) continue
+        const [m] = s.party.splice(i, 1)
+        n.mons.push(m); n.steps.push(0)
+        await ui.say(`We'll take good care of ${monName(p, m)}.`)
+        continue
+      }
+      const i = at - (n.mons.length < 2 ? 1 : 0), m = n.mons[i], steps = n.steps[i] ?? 0, cost = careCost(p, m, steps), up = grownLevel(p, m, steps) - m.level
+      if (s.party.length > 5) { await ui.say('Your party is full.'); continue }
+      if (!(await ui.ask(`${up ? `${names[i]} grew by ${up} level${up > 1 ? 's' : ''}! ` : ''}That will be $${cost}.`))) continue
+      if (s.money < cost) { await ui.say("You don't have enough money."); continue }
+      s.money -= cost
+      n.mons.splice(i, 1); n.steps.splice(i, 1); n.egg = false
+      comeHome(p, m, steps, this.gd.ppOf)
+      healMon(p, m, this.gd.ppOf)
+      s.party.push(m)
+      this.sound.play('caught')
+      await ui.say(`{player} took back ${names[i]}.`)
+    }
+  }
+  private async hatch() {
+    const { p, s } = this
+    for (const m of s.party) {
+      if (m.egg !== 0) continue
+      const kind = p.species[m.species]
+      await this.images.load(kind.sprites.front)
+      await this.ui.say('Oh?')
+      delete m.egg
+      healMon(p, m, this.gd.ppOf)
+      m.met = { map: s.map, level: m.level }
+      s.seen[m.species] = s.owned[m.species] = true
+      const close = this.overlay(() => this.ui.showcase(kind.sprites.front))
+      try { this.sound.play('caught'); this.cry(m.species); await this.ui.say(`${kind.name} hatched from the egg!`) } finally { close() }
+      await this.offerNickname(m)
+    }
   }
 
   private async pickUp(o: MapObject & { kind: 'item' }) {
@@ -741,7 +840,7 @@ export class Game {
 
   /* ------------------------------------------------------------- events */
 
-  run(blocks: Block[], self: Entity | null) { return this.events.run(blocks, self) }
+  run(blocks: Block[], self: Entity | null, source = '') { this.events.source = source; return this.events.run(blocks, self) }
 
   /** What a cutscene has done to the screen. */
   stage = { veil: 0, color: '0,0,0', shake: 0, flash: 0, cam: [0, 0] as [number, number], picture: '' }
@@ -826,7 +925,13 @@ export class Game {
 
   private async save() {
     this.sync()
-    try { await this.o.save!.write(structuredClone(this.s)); this.sound.play('save'); await this.ui.say('{player} saved the game.') }
+    try {
+      const slots = [...this.saves.slots]
+      slots[this.slot] = structuredClone(this.s)
+      const next = { ...this.saves, slots, last: this.slot }
+      await this.o.save!.write(next)
+      this.saves = next
+      this.sound.play('save'); await this.ui.say('{player} saved the game.') }
     catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") }
   }
   /** Full-screen text that scrolls. Lines starting with { are headings. */
@@ -851,13 +956,40 @@ export class Game {
     this.input.swallow()
     this.sound.play('cancel')
   }
+  /** Shows what each button does, and lets the player change its key. */
+  private async controls() {
+    const rows: [Button, string][] = [['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'], ['a', 'Talk, choose'], ['b', 'Go back'], ['start', 'Menu'], ...(this.p.rules.running ? [['run', 'Run'] as [Button, string]] : [])]
+    const usual: Record<Button, string> = { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', a: 'KeyZ', b: 'KeyX', start: 'Escape', run: 'ShiftLeft' }
+    let at = 0
+    for (;;) {
+      const keys = this.saves.keys ?? {}
+      at = await this.ui.choose([...rows.map(([, n]) => n), 'Back to usual', 'Done'], { x: 20, w: this.W - 40, y: 4, rows: 9, initial: at, right: [...rows.map(([b]) => keyName(keys[b] ?? usual[b])), '', ''] })
+      if (at < 0 || at === rows.length + 1) break
+      if (at === rows.length) this.saves = { ...this.saves, keys: undefined }
+      else {
+        const [button, name] = rows[at]
+        await this.ui.say(`Press the new key for "${name}".`, { hold: true })
+        const code = await new Promise<string>((done, stop) => { this.input.grab = done; void (async () => { while (this.input.grab) await this.frame() })().catch(stop) })
+        this.ui.drop()
+        const next = { ...keys }
+        for (const k of Object.keys(next) as Button[]) if (next[k] === code) delete next[k]
+        next[button] = code
+        this.saves = { ...this.saves, keys: next }
+        this.sound.play('select')
+      }
+      this.input.setKeys(this.saves.keys)
+      this.input.swallow()
+    }
+    await this.o.save?.write(this.saves).catch(() => {})
+  }
   private async options() {
     let at = 0
     const o = this.s.options
     const pct = (v: number) => (v ? `${Math.round(v * 100)}%` : 'Off')
     for (;;) {
-      at = await this.ui.choose(['Text speed', 'Music', 'Sounds', 'Back'], { w: 140, y: 4, initial: at, right: [['Slow', 'Medium', 'Fast'][o.textSpeed - 1], pct(o.music), pct(o.sound), ''] })
-      if (at < 0 || at === 3) return
+      at = await this.ui.choose(['Text speed', 'Music', 'Sounds', 'Controls', 'Back'], { w: 140, y: 4, initial: at, right: [['Slow', 'Medium', 'Fast'][o.textSpeed - 1], pct(o.music), pct(o.sound), '', ''] })
+      if (at < 0 || at === 4) return
+      if (at === 3) { await this.controls(); continue }
       if (at === 0) o.textSpeed = ((o.textSpeed % 3) + 1) as 1 | 2 | 3
       const next = (v: number) => (v >= 0.95 ? 0 : Math.round((v + 0.2) * 5) / 5)
       if (at === 1) o.music = next(o.music)
@@ -868,9 +1000,19 @@ export class Game {
 
   /* --------------------------------------------------- world simulation */
 
+  /** Who walks behind the player, if anyone. */
+  private get palSprite(): CharacterSprite | undefined {
+    const m = this.p.rules.follow ? this.s.party.find((x) => x.hp > 0) : undefined
+    return m && walkerOf(this.p, m.species)
+  }
   private moveEntities() {
-    const { world } = this
-    for (const e of [world.player, ...world.entities]) {
+    const { world } = this, sprite = this.palSprite, me = world.player
+    if (!sprite) world.pal = null
+    else {
+      if (!world.pal) world.pal = entity('pal', me.x, me.y, me.dir)
+      if (!this.images.get(sprite.image)) void this.images.load(sprite.image)
+    }
+    for (const e of [me, ...(world.pal ? [world.pal] : []), ...world.entities]) {
       if (e.mv) { if (++e.mv.t >= e.mv.total) e.mv = null; continue }
       const o = e.obj
       if (this.busy || o?.kind !== 'character' || o.movement === 'still' || !world.present(e) || this.random() > 0.012) continue
@@ -928,6 +1070,9 @@ export class Game {
     this.drawBorder(world.map, camX, camY)
     for (const layer of ['ground', 'detail'] as LayerName[]) for (const q of parts) this.drawLayer(q.map, layer, q.dx * TILE - camX, q.dy * TILE - camY)
     const people = parts.flatMap((q) => world.entitiesOf(q.map.id).filter((e) => world.present(e, q.map) && !(e.obj?.kind === 'item' && e.obj.hidden)).map((e) => ({ e, q })))
+    const pal = world.pal
+    // Out of sight on the water, and until the first step after a door.
+    if (pal && !me.hidden && !world.wet(me) && !world.wet(pal) && !this.lift && (pal.x !== me.x || pal.y !== me.y)) people.push({ e: pal, q: parts[0] })
     if (!me.hidden) people.push({ e: me, q: parts[0] })
     const footY = ({ e, q }: (typeof people)[0]) => (e.y + q.dy) * TILE + this.shift(e)[1]
     people.sort((a, b) => footY(a) - footY(b))
@@ -1020,22 +1165,23 @@ export class Game {
       if (img) c.drawImage(img, x - 1, y - 3, 18, 18)
       return
     }
-    const s = this.p.characters[o?.kind === 'character' ? o.sprite : this.s.sprite]
+    const pal = e === this.world.pal, s = pal ? this.palSprite : this.p.characters[o?.kind === 'character' ? o.sprite : this.s.sprite]
     const img = s && this.images.get(s.image)
     let lift = 0
     if (e.mv?.hop) {
       lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
     }
-    if (!o) lift += Math.round(this.lift)
-    const afloat = !o && isWater(kindAt(this.p, map, e.x, e.y))
+    if (!o && !pal) lift += Math.round(this.lift)
+    const afloat = !o && !pal && isWater(kindAt(this.p, map, e.x, e.y))
     if (afloat) {
       const bob = Math.floor(this.ticks / 24) % 2
       this.raft(x + TILE / 2, y + 10 + bob, e.dir)
       lift += 5 - bob
     }
-    if (!img) { c.fillStyle = '#e06058'; c.fillRect(x + 2, y - 6, 12, 20); return }
-    const half = e.mv && e.mv.t / e.mv.total < 0.6
+    if (!s || !img) { if (pal) return; c.fillStyle = '#e06058'; c.fillRect(x + 2, y - 6, 12, 20); return }
+    // Pokémon shuffle on the spot while they wait.
+    const half = pal && !e.mv ? Math.floor(this.ticks / 16) % 2 === 1 : e.mv && e.mv.t / e.mv.total < 0.6
     const f = spriteFrame(s, e.dir, half ? ((e.foot + 1) as 1 | 2) : 0)
     const px = x + TILE / 2 - s.frameW / 2, py = y + TILE - s.frameH - lift
     if (f.flip) { c.save(); c.translate(px + s.frameW, py); c.scale(-1, 1); c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, 0, 0, s.frameW, s.frameH); c.restore() }
@@ -1047,3 +1193,6 @@ export class Game {
     }
   }
 }
+
+/** A key's name as people know it. */
+const keyName = (code: string) => ({ Escape: 'Esc', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', ArrowLeft: 'Left arrow', ArrowRight: 'Right arrow', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift' } as Record<string, string>)[code] ?? code.replace(/^Key|^Digit/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2')

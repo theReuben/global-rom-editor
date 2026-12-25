@@ -2,7 +2,7 @@
 import type { Dir } from './project'
 export type Button = Dir | 'a' | 'b' | 'start' | 'run'
 
-const KEYS: Record<string, Button> = {
+export const KEYS: Record<string, Button> = {
   ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
   KeyW: 'up', KeyS: 'down', KeyA: 'left', KeyD: 'right',
   KeyZ: 'a', Space: 'a', KeyJ: 'a', Enter: 'a', NumpadEnter: 'a',
@@ -22,6 +22,11 @@ export class Input {
   /** While set, key presses go here as typed text instead. */
   onType: ((e: KeyboardEvent) => void) | null = null
 
+  /** Keys the player chose; they win over the usual ones. */
+  private own = new Map<string, Button>()
+  setKeys(keys: Partial<Record<Button, string>> = {}) { this.own = new Map(Object.entries(keys).map(([b, code]) => [code as string, b as Button])); this.clear() }
+  /** Next key pressed, whatever it is for. */
+  grab: ((code: string) => void) | null = null
   constructor(private target: HTMLElement | Window) {
     target.addEventListener('keydown', this.down as EventListener)
     target.addEventListener('keyup', this.up as EventListener)
@@ -35,13 +40,14 @@ export class Input {
   private clear = () => { this.keys.clear(); this.order = [] }
   private down = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (this.grab) { e.preventDefault(); const f = this.grab; this.grab = null; f(e.code); return }
     if (this.onType) { this.onType(e); e.preventDefault(); return }
-    const b = KEYS[e.code]
+    const b = this.own.get(e.code) ?? KEYS[e.code]
     if (!b) return
     e.preventDefault()
     if (!e.repeat) this.press(b, this.keys)
   }
-  private up = (e: KeyboardEvent) => { const b = KEYS[e.code]; if (b) this.release(b, this.keys) }
+  private up = (e: KeyboardEvent) => { const b = this.own.get(e.code) ?? KEYS[e.code]; if (b) this.release(b, this.keys) }
 
   private press(b: Button, set: Set<Button>) {
     if (set.has(b)) return

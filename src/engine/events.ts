@@ -8,6 +8,8 @@ import type { Entity } from './world'
 export class Events {
   /** Set to leave every script that is running. */
   ended = false
+  /** Which sign, person or trigger this started from. */
+  source = ''
   private depth = 0
   constructor(private g: Game) {}
 
@@ -90,7 +92,7 @@ export class Events {
         return
       }
       case 'takePokemon': {
-        const i = s.party.findIndex((m) => m.species === b.species)
+        const i = s.party.findIndex((m) => m.species === b.species && m.egg === undefined)
         if (i >= 0) s.party.splice(i, 1)
         else { const k = s.box.findIndex((m) => m.species === b.species); if (k >= 0) s.box.splice(k, 1) }
         return
@@ -98,7 +100,7 @@ export class Events {
       case 'trade': {
         const want = p.species[b.want]
         if (!want || !p.species[b.species] || !s.party.length) return this.exec(b.else, self)
-        const i = await ui.party({ title: `Trade which ${want.name}?`, ok: (m) => m.species === b.want })
+        const i = await ui.party({ title: `Trade which ${want.name}?`, ok: (m) => m.species === b.want && m.egg === undefined })
         if (i < 0) return this.exec(b.else, self)
         const mine = s.party[i]
         const theirs = g.make(b.species, mine.level, {})
@@ -113,7 +115,7 @@ export class Events {
       }
       case 'teach': {
         if (!s.party.length) return
-        const i = await ui.party({ title: `Teach ${g.gd.move(b.move).name} to…`, ok: (m) => !m.moves.some((x) => x.id === b.move) && (p.species[m.species].teach?.includes(b.move) ?? true) })
+        const i = await ui.party({ title: `Teach ${g.gd.move(b.move).name} to…`, ok: (m) => m.egg === undefined && !m.moves.some((x) => x.id === b.move) && (p.species[m.species].teach?.includes(b.move) ?? true) })
         if (i >= 0) await g.learn(s.party[i], b.move)
         return
       }
@@ -126,6 +128,14 @@ export class Events {
         return g.wait(56)
       case 'shop': return ui.shop(b.items)
       case 'storage': return ui.storage()
+      case 'nursery': return g.nursery()
+      case 'every': {
+        const key = `${self?.obj ? world.key(self.obj) : this.source}#${b.key}`, last = s.timers?.[key] ?? 0, now = Date.now()
+        // A clock that was set back shouldn't make anyone wait for years.
+        if (last && now >= last && now - last < b.hours * 3600_000) return this.exec(b.else, self)
+        ;(s.timers ??= {})[key] = now
+        return this.exec(b.then, self)
+      }
       case 'warp': return g.warp(b)
       case 'move': {
         const e = this.who(b.who, self)

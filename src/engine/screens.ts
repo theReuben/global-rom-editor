@@ -179,6 +179,7 @@ export async function storage(g: Game) {
     panel(g.c, 2, H - 24, W - 4, 22)
     const m = mon(held ?? at)
     if (!m) return drawText(g.c, 'Empty', 12, H - 16, { color: SOFT })
+    if (m.egg !== undefined) return drawText(g.c, 'Egg', 12, H - 16)
     const name = monName(g.p, m), kind = g.p.species[m.species].name
     drawText(g.c, `${name}${name !== kind ? ` (${kind})` : ''}  Lv${m.level}${m.gender === 'M' ? ' ♂' : m.gender === 'F' ? ' ♀' : ''}${m.shiny ? ' ★' : ''}`, 12, H - 16)
     if (m.status) statusBadge(g.c, m.status, W - 92, H - 19)
@@ -230,7 +231,7 @@ export async function storage(g: Game) {
       }
       if (!m) continue
       g.sound.play('select')
-      const act = ['Move', at.side === 'box' ? 'Take out' : 'Put away', 'Summary', ...(m.item ? ['Take item'] : []), 'Let go', 'Cancel']
+      const act = ['Move', at.side === 'box' ? 'Take out' : 'Put away', ...(m.egg === undefined ? ['Summary'] : []), ...(m.item ? ['Take item'] : []), 'Let go', 'Cancel']
       const pick = act[await g.ui.choose(act, { above: H - 26 })]
       if (pick === 'Move') held = { ...at }
       if (pick === 'Take out' && !move(at, { side: 'party', i: 99 })) await g.ui.say('Your party is full.')

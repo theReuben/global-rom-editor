@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Sound } from '../../engine/audio'
 import { NATURES } from '../../engine/battle/formulas'
+import { EGG_GROUPS, eggGroups } from '../../engine/nursery'
 import { builtinMoves } from '../../engine/battle/dex'
 import { freshId, FIELD_MOVES, STATS, typesOf, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
-import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
-import { abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
+import { Select, Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
+import { characterChoices, abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
 import { AddFromLibrary, KeepButton } from '../library/Library'
 import { UsesDialog } from '../UsesDialog'
 import { entryUses } from '../uses'
@@ -119,6 +120,8 @@ export function PokemonTab() {
         <SelectField label="Levels up" value={s.growth} options={[{ id: 'fast', name: 'Fast' }, { id: 'mediumFast', name: 'Medium fast' }, { id: 'mediumSlow', name: 'Medium slow' }, { id: 'slow', name: 'Slow' }, { id: 'erratic', name: 'Erratic' }, { id: 'fluctuating', name: 'Fluctuating' }]} onChange={(v) => set('Change growth', (d) => { d.growth = v })} />
         <NumberField label="Height (m)" value={s.height} min={0.1} max={100} step={0.1} onChange={(v) => set('Change height', (d) => { d.height = v }, 'h')} /><NumberField label="Weight (kg)" value={s.weight} min={0.1} max={9999} step={0.1} onChange={(v) => set('Change weight', (d) => { d.weight = v }, 'w')} />
         <SelectField label="Gender" value={String(s.female)} options={[...new Set(['null', '0', '12.5', '25', '50', '75', '87.5', '100', String(s.female)])].map((v) => ({ id: v, name: v === 'null' ? 'None' : v === '0' ? 'Always male' : v === '100' ? 'Always female' : `${v}% female` }))} onChange={(v) => set('Change gender', (d) => { d.female = v === 'null' ? null : Number(v) })} /></div>
+        <div className="cols"><Field label="Walks around as" hint="When it follows the player">{(id) => <Picker id={id} label="Walks around as" value={s.walk ?? ''} none={p.characters[`mon-${s.id}`] ? 'Its own picture' : 'No picture'} choices={() => characterChoices(p)} onChange={(v) => set('Change walking picture', (d) => { d.walk = v || undefined })} />}</Field>
+          <Field label="Egg groups" hint="Pokémon that share one can have eggs">{(id) => <div className="row wrap" id={id}>{[0, 1].map((k) => { const g = eggGroups(p, s.id); return <Select key={k} label={k ? 'Second egg group' : 'Egg group'} value={g[k] ?? ''} options={[...(k ? [{ id: '', name: 'None' }] : []), ...EGG_GROUPS.map((x) => ({ id: x as string, name: x === 'Undiscovered' ? 'No eggs' : x }))]} onChange={(v) => set('Change egg groups', (d) => { const n = [...g]; n[k] = v; d.eggGroups = [...new Set(n.filter(Boolean))] })} /> })}</div>}</Field></div>
         <TextField label="Description" multiline wide value={s.dex} onChange={(v) => set('Change description', (d) => { d.dex = v }, 'dex')} /></section>
     </>}
   </Database>
@@ -154,6 +157,7 @@ export function TrainersTab() {
           <div className="cols"><NumberField label="Prize money" value={t.money} max={999999} onChange={(v) => set('Change prize', (d) => { d.money = v }, 'money')} /><SelectField label="How well they battle" value={t.skill} options={[{ id: 'easy', name: 'Beginner' }, { id: 'normal', name: 'Normal' }, { id: 'smart', name: 'Clever' }]} onChange={(v) => set('Change skill', (d) => { d.skill = v })} /></div>
           <Field label="Battle music">{(id) => <Picker id={id} label="Battle music" value={t.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (d) => { d.music = v })} />}</Field>
           <Check label="Double battle" hint="Two Pokémon a side, if the player has two that can fight" checked={!!t.double} onChange={(v) => set('Change battle', (d) => { d.double = v || undefined })} />
+          <Check label="Can be battled again" checked={!!t.rematch} onChange={(v) => set('Change battle', (d) => { d.rematch = v || undefined })} />
           <Field label="Medicine" hint="Used once each, when a Pokémon is nearly beaten">{(id) => <div className="row wrap">{(t.items ?? []).map((x, i) => <span key={i} className="chip">{p.items[x]?.name ?? x}<IconButton icon="x" label="Remove" onClick={() => set('Change medicine', (d) => { d.items!.splice(i, 1); if (!d.items!.length) delete d.items })} /></span>)}
             {(t.items?.length ?? 0) < 4 && <Picker id={id} label="Add medicine" value="" empty="Add medicine…" choices={() => itemChoices(p).filter((c) => p.items[c.id].effect.kind === 'heal')} onChange={(v) => set('Change medicine', (d) => { d.items = [...(d.items ?? []), v] })} />}</div>}</Field></div></section>
       <section><h2>Team <small>{t.party.length} of 6</small></h2><div className="team">{t.party.map((m, i) => <div key={i} className="mon"><header><Pic path={p.species[m.species]?.sprites.front} size={64} /><Picker label={`Pokémon ${i + 1}`} value={m.species} choices={() => speciesChoices(p)} onChange={(v) => set('Change team', (d) => { d.party[i] = { ...d.party[i], species: v, moves: [], ability: undefined } })} /><IconButton icon="up" label="Move earlier" disabled={!i} onClick={() => set('Reorder team', (d) => { const [x] = d.party.splice(i, 1); d.party.splice(i - 1, 0, x) })} /><IconButton icon="x" label="Remove from team" onClick={() => set('Change team', (d) => { d.party.splice(i, 1) })} /></header>

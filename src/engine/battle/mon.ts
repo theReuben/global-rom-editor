@@ -22,6 +22,8 @@ export interface Mon {
   friendship: number
   /** Walked at the front of the party. */
   steps?: number
+  /** Steps until this egg hatches; it has no HP until then. */
+  egg?: number
   /** Where and at what level it joined the player. */
   met?: { map: string; level: number }
 }
@@ -82,9 +84,10 @@ export function createMon(
 }
 
 export const monStats = (p: Project, m: Mon) => calcStats(p.species[m.species].stats, m.level, m.ivs, m.evs, m.nature)
-export const monName = (p: Project, m: Mon) => m.nickname || p.species[m.species]?.name || '???'
+export const monName = (p: Project, m: Mon) => m.egg !== undefined ? 'Egg' : m.nickname || p.species[m.species]?.name || '???'
 
 export function healMon(p: Project, m: Mon, ppOf: PpOf) {
+  if (m.egg !== undefined) return
   m.hp = monStats(p, m).hp
   m.status = ''
   for (const mv of m.moves) mv.pp = maxPp(ppOf, mv)

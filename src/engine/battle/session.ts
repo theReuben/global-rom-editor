@@ -76,6 +76,7 @@ export interface BattleSetup {
 /** What happens when a bag item is used on a party member, in or out of battle. */
 export function applyItem(p: Project, item: Item, m: Mon): string | null {
   const e = item.effect
+  if (m.egg !== undefined) return null
   const max = monStats(p, m).hp
   const name = monName(p, m)
   if (e.kind === 'heal') {
@@ -222,7 +223,7 @@ export class BattleSession {
   }
   get reviving(): boolean { return this.revivingAt(0) }
   canSwitchTo(i: number, slot = 0): boolean {
-    if (this.revivingAt(slot)) return !!this.party[i] && this.party[i].hp <= 0
+    if (this.revivingAt(slot)) return !!this.party[i] && this.party[i].hp <= 0 && this.party[i].egg === undefined
     return this.party[i]?.hp > 0 && !this.side('you').active.some((x: any) => x?.name === `m${i}`)
   }
 
