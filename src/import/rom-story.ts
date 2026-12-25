@@ -385,6 +385,52 @@ export function findPlanted(b: Uint8Array, op: number): Map<number, number> {
   return new Map()
 }
 
+/** Where a lost battle ends up: map, then across and down, for every town. */
+export function findRests(b: Uint8Array, there: (group: number, map: number, x: number, y: number) => boolean): Map<string, [string, string, string]> {
+  const ok = (o: number) => o + 8 <= b.length && b[o + 6] === 0 && b[o + 7] === 0 && b[o + 3] === 0 && b[o + 5] === 0 && b[o + 2] > 0 && b[o + 4] > 0 && there(b[o], b[o + 1], b[o + 2], b[o + 4])
+  for (let o = 0; o < b.length; o += 4) {
+    let n = 0
+    while (ok(o + n * 8)) n++
+    if (n < 15) continue
+    // Every town once, and at most two beds in one place.
+    const l = Array.from({ length: n }, (_, i) => o + i * 8)
+    if (new Set(l.map((q) => `${b[q]}.${b[q + 1]}`)).size >= n - 2) return new Map(l.map((q, i) => [String(i + 1), [`MAP_${b[q]}_${b[q + 1]}`, String(b[q + 2]), String(b[q + 4])]]))
+    o += n * 8 - 4
+  }
+  return new Map()
+}
+/** The ferry's stops: eleven places, seven of them harbours where you land on the same spot. */
+export function findFerry(b: Uint8Array, there: (group: number, map: number, x: number, y: number) => boolean): [string, string, string][] {
+  for (let o = 0; o + 44 <= b.length; o++) {
+    const x = b[o + 6], y = b[o + 7]
+    if (!x || !y || x > 63 || b[o + 10] !== x || b[o + 11] !== y) continue
+    let k = 1
+    while (k < 8 && b[o + k * 4 + 2] === x && b[o + k * 4 + 3] === y) k++
+    const l = Array.from({ length: 11 }, (_, i) => o + i * 4)
+    if (k === 8 && b[o + 2] !== x && new Set(l.map((q) => `${b[q]}.${b[q + 1]}`)).size === 11 && l.every((q) => there(b[q], b[q + 1], b[q + 2], b[q + 3]))) return l.map((q) => [`MAP_${b[q]}_${b[q + 1]}`, String(b[q + 2]), String(b[q + 3])])
+  }
+  return []
+}
+/** Longer menus, in a table of equal rows with room to spare at the end of most. */
+export function findLists(b: Uint8Array): Map<string, string[]> {
+  const row = (o: number, wide: number): string[] | null => {
+    let n = 0
+    while (n < wide && ptr(b, o + n * 4) !== null) n++
+    for (let i = n; i < wide; i++) if (u32(b, o + i * 4)) return null
+    if (!n) return null
+    const l = Array.from({ length: n }, (_, i) => words(b, ptr(b, o + i * 4)!, false, () => '…'))
+    return l.every((s) => s && s.length < 25 && !s.includes('\n')) ? l.map((s) => s!.trim()) : null
+  }
+  for (const [wide, least] of [[16, 10], [12, 7]]) for (let o = 0; o + wide * 4 * least <= b.length; o += 4) {
+    // Rows of one word come first in one, of nine in the other; what follows a short row is empty.
+    if ((b[o + 3] !== 8 && b[o + 3] !== 9) || u32(b, o + wide * 4 - 4)) continue
+    const out: string[][] = []
+    for (let r = row(o, wide); r; r = row(o + out.length * wide * 4, wide)) out.push(r)
+    // The way out is always the last choice.
+    if (out.length >= least && out.filter((l) => /^(exit|quit|cancel|none)$/i.test(l[l.length - 1])).length >= out.length * 0.6) return new Map(out.map((l, i) => [`scroll-${i}`, l]))
+  }
+  return new Map()
+}
 /** Trades people offer: sixty bytes each, told by their potentials, names and Pokémon. */
 export function findTrades(b: Uint8Array, known: (species: number) => boolean): { want: number; species: number; nickname: string }[] {
   const at = (o: number) => {

@@ -43,19 +43,21 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
           <NumberField label="Sees this far" value={o.trainer.sight} min={0} max={10} onChange={(v) => up<CharacterObject>('Change sight', (d) => { d.trainer!.sight = v }, 'sight')} /></div>
           <Button small icon="users" onClick={() => go('trainers', o.trainer!.id)}>Edit team and speech</Button></>}
       </section>}
-      {o.obstacle !== 'strength' && !o.patch && script(o.obstacle ? 'Once cleared' : o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
+      {!o.patch && script(o.obstacle === 'strength' ? 'When pushed onto a door or hole (needs something here to go in)' : o.obstacle ? 'Once cleared' : o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
-      <SelectField label="Happens" value={o.when ?? 'step'} options={[{ id: 'step', name: 'When stepped on' }, { id: 'arrive', name: 'On coming to this map' }, { id: 'before', name: 'Just before this map is seen' }]} onChange={(v) => up('Change trigger', (d: any) => { d.when = v })} />
-      {(o.when ?? 'step') === 'step' && <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>}
+      <SelectField label="Happens" value={o.when ?? 'step'} options={[{ id: 'step', name: 'When stepped on' }, { id: 'arrive', name: 'On coming to this map' }, { id: 'before', name: 'Just before this map is seen' }, { id: 'push', name: 'When a boulder is pushed onto it' }]} onChange={(v) => up('Change trigger', (d: any) => { d.when = v })} />
+      {/^(step|push)$/.test(o.when ?? 'step') && <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>}
       <Check label="Happens only once" checked={o.once} onChange={(v) => up('Change trigger', (d: any) => { d.once = v })} />
-      {script((o.when ?? 'step') !== 'step' ? 'What happens' : 'When stepped on', o.script)}
+      {script(o.when && o.when !== 'step' ? 'What happens' : 'When stepped on', o.script)}
     </>}
     {o.kind === 'item' && <>
       <div className="cols"><Field label="Item">{(id) => <Picker id={id} label="Item" value={o.item} choices={() => itemChoices(p)} onChange={(v) => up('Change item', (d: any) => { if (d.name === p.items[d.item]?.name) d.name = p.items[v].name; d.item = v })} />}</Field>
         <NumberField label="How many" value={o.qty} min={1} max={99} onChange={(v) => up('Change amount', (d: any) => { d.qty = v }, 'qty')} /></div>
       <Check label="Hidden" hint="Can't be seen, but can be found" checked={!!o.hidden} onChange={(v) => up('Hide item', (d: any) => { d.hidden = v })} />
+      <Check label="Turn a switch on when picked up" checked={o.sets !== undefined} onChange={(v) => up('Change item', (d: any) => { if (v) d.sets = ''; else delete d.sets })} />
+      {o.sets !== undefined && <SwitchPicker value={o.sets} onChange={(id) => up('Change item', (d: any) => { d.sets = id })} />}
     </>}
     {o.kind === 'gate' && <>
       <p className="hint">Walking into an arm pushes it round. A wall in its way stops it. The post stands on the top left corner of its tile, so leave open tiles all around.</p>
@@ -98,6 +100,8 @@ function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
       <div className="row"><Button small onClick={() => setChoosing(true)}>{dest ? 'Change' : 'Choose a place'}</Button>{!dest && p.tilesets.indoors && <Button small icon="plus" onClick={() => setRoom(true)}>New room</Button>}</div>
     </section>
     {dest && <SelectField label="Facing on arrival" value={door.to!.dir} options={DIR_NAMES} onChange={(v) => set('Change door', (d) => { d.to!.dir = v })} />}
+    <Check label="Remember that this door was used" hint="Sets a number that events can check" checked={!!door.sets} onChange={(v) => set('Change door', (d) => { if (v) d.sets = { id: '', value: 1 }; else delete d.sets })} />
+    {door.sets && <div className="row"><SwitchPicker variables value={door.sets.id} onChange={(id) => set('Change door', (d) => { d.sets!.id = id })} /><NumberField label="Set to" value={door.sets.value} min={0} max={9999} onChange={(v) => set('Change door', (d) => { d.sets!.value = v }, 'sets')} /></div>}
     <SelectField label="Used by" value={door.exit ?? ''} options={[{ id: '', name: 'Walking onto it' }, ...DIR_NAMES.map((d) => ({ id: d.id as string, name: `Standing on it and pressing ${d.name.toLowerCase()}` }))]} onChange={(v) => set('Change door', (d) => { d.exit = (v || null) as DoorObject['exit'] })} />
     <Check label="Shut at first" hint="Opens when an event changes its tile" checked={!!door.shut} onChange={(v) => set('Change door', (d) => { if (v) d.shut = true; else delete d.shut })} />
     {dest?.id === map.id && <Check label="Leave everyone where they are" hint="Otherwise people and pushed things go back to their places" checked={!!door.keep} onChange={(v) => set('Change door', (d) => { d.keep = v || undefined })} />}

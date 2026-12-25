@@ -120,7 +120,7 @@ export class Events {
         return e && this.exec(e.script, self)
       }
       case 'switch': s.switches[b.id] = b.on; return
-      case 'var': s.vars[b.id] = b.op === 'random' ? Math.floor(g.random() * Math.max(1, b.value)) : b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; return
+      case 'var': { const n = b.from ? (s.vars[b.from] ?? 0) : b.value; s.vars[b.id] = b.op === 'random' ? Math.floor(g.random() * Math.max(1, n)) : b.op === 'set' ? n : (s.vars[b.id] ?? 0) + n; return }
       case 'typeText': {
         const word = await ui.typeName(b.text || 'What will you write?', g.fill(b.id ? s.texts[b.id] || b.suggest : s.name))
         if (b.id) s.texts[b.id] = word
@@ -200,7 +200,7 @@ export class Events {
       case 'fame': return g.honour()
       case 'heal':
         for (const m of s.party) healMon(p, m, g.gd.ppOf)
-        s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }
+        if (!b.stay) s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }
         sound.play('heal')
         return g.wait(56)
       case 'shop': return ui.shop(b.items)
@@ -213,6 +213,7 @@ export class Events {
         ;(s.timers ??= {})[key] = now
         return this.exec(b.then, self)
       }
+      case 'rest': if (p.maps[b.map]) s.rest = { map: b.map, x: b.x, y: b.y, dir: b.dir }; return
       case 'warp': return p.maps[b.map] && g.warp(b)
       case 'move': {
         const e = this.who(b.who, self)

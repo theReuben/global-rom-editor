@@ -25,6 +25,8 @@ export interface StoryPlace {
   flagOf(who: string): string
   tile(name: string, solid: boolean): [number, number, number, number] | null
   warp(map: string, a: string, b?: string): { map: string; x: number; y: number; dir: Dir } | null
+  /** Where the player wakes up from then on. */
+  rest(id: string): { map: string; x: number; y: number; dir: Dir } | null
   choices(id: string): string[]
   /** The badge this flag stands for. */
   badge(flag: string): string
@@ -43,6 +45,10 @@ export interface StoryPlace {
   /** A trade someone offers. */
   trade(id: string): { want: string; species: string; nickname: string; words: [string, string] } | null
   move(c: string): string
+  /** Where the ferry calls, in the order the original counts them. */
+  ferry: { name: string; to: { map: string; x: number; y: number; dir: Dir } | null }[]
+  /** An event that hides two things in neighbouring bins. */
+  bins(one: string, two: string): string
   /** What the original's own code does to the place, when it can be told. */
   routine(name: string, arg: number | null): Block[] | null
   /** Read from a ROM: things are known by number, not by name. */
@@ -64,10 +70,10 @@ const OPS: Record<string, string> = { eq: '=', ne: '!', lt: '<', le: '<=', gt: '
 const FACING: Record<string, Dir> = { DIR_SOUTH: 'down', DIR_NORTH: 'up', DIR_WEST: 'left', DIR_EAST: 'right', 1: 'down', 2: 'up', 3: 'left', 4: 'right' }
 const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 'lose', B_OUTCOME_DREW: 'lose', B_OUTCOME_RAN: 'run', B_OUTCOME_CAUGHT: 'caught', 1: 'win', 2: 'lose', 3: 'lose', 4: 'run', 7: 'caught' }
 /** Things that only matter to the original's own workings. */
-const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor closebraillemessage incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
+const QUIET = new Set(('setworldmapflag set_gym_trainers lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor closebraillemessage incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setescapewarp setdivewarp setholewarp setwarp ' +
   'initrotatingtilepuzzle turnrotatingtileobjects freerotatingtilepuzzle ' +
   'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents setflashlevel animateflash messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
-const SPECIAL_QUIET = /^(CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
+const SPECIAL_QUIET = /^(QuestLog_\w+|HelpSystem_\w+|GetElevatorFloor|DrawElevatorCurrentFloorWindow|CloseElevatorCurrentFloorWindow|AnimateElevator|InitElevatorFloorSelectMenuPos|SetFlavorTextFlagFromSpecialVars|GetQuestLogState|CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
 
 const id = (name: string) => `ex-${name.toLowerCase().replace(/^(flag|var)_/, '').replace(/_/g, '-')}`
 /** "FLAG_RESCUED_BIRCH" reads as "Rescued birch". */
@@ -151,7 +157,7 @@ export class Story {
     const r = this.raw(env, x)
     return /^VAR_/.test(r) ? null : this.t.number(r)
   }
-  private kept = (v: string) => /^VAR_/.test(v) && !/^VAR_(0x8|RESULT$|FACING$|LAST_TALKED$|ITEM_ID$)/.test(v)
+  private kept = (v: string) => /^VAR_/.test(v) && !/^VAR_(0x8|(PREV_)?TEXT_COLOR$|RESULT$|FACING$|LAST_TALKED$|ITEM_ID$)/.test(v)
 
   /** A comparison as a condition, or already settled. `flip` swaps the two sides. */
   private compare(env: Env, name: string, how: string, value: string): { when: Condition; flip?: boolean } | boolean {
@@ -236,6 +242,8 @@ export class Story {
           }
           const [b, c] = test.flip ? [[], then] : [then, []]
           if (then.length) push({ t: 'if', cond: test.when, then: b, else: c })
+          // What the step counted or forgot isn't settled any more.
+          for (const k of [...env.keys()]) if (!e.has(k)) env.set(k, null)
           for (const [k, v] of e) if (!same(v, env.get(k))) env.set(k, env.has(k) ? null : v)
         }
         continue
@@ -276,9 +284,10 @@ export class Story {
           set(a[0], /^VAR_/.test(a[1]) ? (env.get(a[1]) ?? null) : { c: a[1] })
           continue
         case 'copyvar': {
+          const src = env.get(a[1]), other = src && 'amount' in src && src.amount.kind === 'var' && !src.amount.and ? src.amount.id : !src && this.kept(a[1]) ? this.number(a[1]) : ''
           const v = env.get(a[1]) ?? null
           set(a[0], v ?? (this.kept(a[1]) ? { amount: { kind: 'var', id: this.number(a[1]) } } : a[1] === 'VAR_FACING' ? { c: 'VAR_FACING' } : null))
-          if (this.kept(a[0])) { const n = this.num(env, a[1]); if (n !== null) push({ t: 'var', id: this.number(a[0]), op: 'set', value: n }); else this.t.left('copying a number') }
+          if (this.kept(a[0])) { const n = this.num(env, a[1]); if (n !== null) push({ t: 'var', id: this.number(a[0]), op: 'set', value: n }); else if (other) push({ t: 'var', id: this.number(a[0]), op: 'set', value: 0, from: other }); else this.t.left('copying a number') }
           continue
         }
         case 'addvar': case 'subvar': { const n = this.num(env, a[1]); if (this.kept(a[0]) && n !== null) push({ t: 'var', id: this.number(a[0]), op: 'add', value: op === 'addvar' ? n : -n }); env.delete(a[0]); continue }
@@ -350,13 +359,25 @@ export class Story {
           if (x !== null && y !== null && cells) push({ t: 'tile', x, y, cells })
           continue
         }
+        case 'setrespawn': { const to = this.t.rest(a[0]); if (to) push({ t: 'rest', ...to }); continue }
         case 'braillemsgbox': case 'braillemessage': {
           const said = this.t.text(a[0] ?? '').replace(/\n/g, ' ')
           if (said) push({ t: 'say', text: `The dots on the wall read:\n“${said}”` })
           this.carved = said
           continue
         }
-        case 'special': if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env); continue
+        case 'special': {
+          // Menus the original draws from code, with an answer like any other.
+          const found = a[0] === 'ListMenu' || a[0] === 'ShowScrollableMultichoice' ? this.t.choices(`scroll-${this.num(env, 'VAR_0x8004')}`) : [], here = this.num(env, 'VAR_0x8004')
+          const go = a[0] === 'DrawSeagallopDestinationMenu' ? this.t.ferry.slice(0, 8).map((f, k) => ({ label: f.name, k })).filter((f) => f.label && f.k !== here) : found.map((label, k) => ({ label, k }))
+          if (go.length) {
+            if (a[0] === 'DrawSeagallopDestinationMenu') go.push({ label: 'Exit', k: 127 })
+            const text = question(), outs = split(go.map((o) => withResult(o.k)), i + 1)
+            return join([...list, { t: 'choose', text, options: go.map((o, k) => ({ label: o.label, then: outs[k].list })) }], ...outs)
+          }
+          if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env)
+          continue
+        }
         case 'specialvar': this.special(a[1], a[0], push, set, env); continue
         case 'getpartysize': set(RESULT, { amount: { kind: 'team', id: '' } }); continue
         case 'checkpartymove': case 'checkfieldmove': { const m = this.t.move(this.raw(env, a[0])); set(RESULT, m ? { yes: 0, no: this.t.number('PARTY_SIZE') ?? 6, when: { kind: 'knows', id: m, value: true } } : { c: 'PARTY_SIZE' }); continue }
@@ -379,7 +400,7 @@ export class Story {
         case 'bufferitemname': case 'bufferspeciesname': case 'bufferstdstring': case 'bufferstring': case 'buffernumberstring': case 'buffermovename': case 'bufferleadmonspeciesname': case 'bufferpartymonnick': case 'bufferitemnameplural': case 'buffertrainername': case 'buffertrainerclassname': {
           const k = /^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(/\d/.exec(a[0])?.[0] ?? 0) + 1}`, v = this.raw(env, a[1] ?? '')
           const w = op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
-            : this.t.called && /^\d+$/.test(v) ? this.t.called(op, v) : /^(ITEM|SPECIES|MOVE)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
+            : this.t.called && /^\d+$/.test(v) ? this.t.called(op, v) : /^(ITEM|SPECIES|MOVE|STDSTRING)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
           set(k, w ? { c: w } : null)
           continue
         }
@@ -536,7 +557,7 @@ export class Story {
         const [first, last] = /FIRST COMES REL/i.test(this.carved) ? ['relicanth', 'wailord'] : ['wailord', 'relicanth']
         set(into, { yes: 1, no: 0, when: { kind: 'first', id: first, value: true, and: [{ kind: 'last', id: last, value: true }] } }); return
       }
-      case 'HealPlayerParty': case 'ScrSpecial_HealPlayerParty': push({ t: 'heal' }); return
+      case 'HealPlayerParty': case 'ScrSpecial_HealPlayerParty': push({ t: 'heal', stay: true }); return
       case 'ShowPokemonStorageSystemPC': push({ t: 'storage' }); return
       case 'BattleSetup_StartLegendaryBattle': case 'StartGroudonKyogreBattle': case 'StartRegiBattle': case 'BattleSetup_StartLatiBattle': case 'StartSpecialBattle': this.fightWild(push, set); return
       case 'ChooseStarter': push(...this.t.events['ex-choose-starter'] ? [{ t: 'shared', id: 'ex-choose-starter' } as Block] : []); return
@@ -551,6 +572,22 @@ export class Story {
       case 'ScriptMenu_CreateStartMenuForPokenavTutorial': set(into, { c: '3' }); return
       // Menus that can't be shown are backed out of (MULTI_B_PRESSED).
       case 'ShowScrollableMultichoice': set(into, { c: '127' }); break
+      case 'GetSelectedSeagallopDestination': set(into, env.get(RESULT) ?? null); return
+      case 'GetSeagallopNumber': set(into, { c: '7' }); return
+      case 'DoSeagallopFerryScene': { const to = this.t.ferry[this.num(env, 'VAR_0x8006') ?? -1]?.to; if (to) push({ t: 'settle' }, { t: 'warp', ...to }); return }
+      case 'SetVermilionTrashCans': {
+        // Two bins next to each other, five to a row.
+        const [one, two] = [this.number('VAR_FIRST_BIN'), this.number('VAR_SECOND_BIN')]
+        push({ t: 'shared', id: this.t.bins(one, two) })
+        set('VAR_0x8004', { amount: { kind: 'var', id: one } }); set('VAR_0x8005', { amount: { kind: 'var', id: two } }); return
+      }
+      case 'StartMarowakBattle': {
+        const it = this.t.item(this.t.bare ? '359' : 'ITEM_SILPH_SCOPE'), wild = this.wild
+        if (!wild) { set(into, { c: '1' }); return }
+        const fight: Block = { t: 'wildBattle', ...wild }
+        push({ t: 'settle' }, it ? { t: 'if', cond: { kind: 'item', id: it, value: true }, then: [fight], else: [{ t: 'say', text: "Your Pokémon are too scared to move! You can't tell what it is." }] } : fight)
+        set(into, { yes: 0, no: 1, when: it ? { kind: 'item', id: it, value: true, and: [{ kind: 'result', id: 'win', value: true }] } : { kind: 'result', id: 'win', value: true } }); return
+      }
       case 'GetWeekCount': case 'GetPlayerFacingDirection': set(into, null); return
       case 'GetPokedexCount': set(into, { amount: { kind: 'owned', id: '' } }); return
     }

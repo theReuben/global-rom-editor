@@ -1,5 +1,5 @@
 /** Where things are and where they may go. No drawing, no input. */
-import { bridgeAt, DELTA, isWater, joins, kindAt, onto, walled, type Dir, type DoorObject, type Edge, type Encounter, type FieldMove, type GameMap, type GateObject, type MapObject, type Project, type TileKind, reform } from './project'
+import { bridgeAt, DELTA, isWater, joins, kindAt, onto, walled, type Dir, type DoorObject, type Edge, type Encounter, type FieldMove, type GameMap, type GateObject, type MapObject, type Project, type TileKind, reform, type TriggerObject } from './project'
 import { armHit, canTurn, turned } from './gates'
 import { timeOfDay } from './evolution'
 import { holds, hourOf, type GameState } from './state'
@@ -165,9 +165,9 @@ export class World {
     return this.entities.find((e) => e.x === x && e.y === y && (!two || e.high === high) && this.present(e) && !(e.obj?.kind === 'item' && e.obj.hidden)) ?? null
   }
   /** Signs, doors, triggers and hidden items, which aren't drawn or solid. */
-  objectAt(x: number, y: number, kind: MapObject['kind']): MapObject | null {
+  objectAt(x: number, y: number, kind: MapObject['kind'], when: TriggerObject['when'] = 'step'): MapObject | null {
     return this.map.objects.find((o) => {
-      if (o.kind !== kind || !holds(this.s, o.showIf) || (o.kind === 'trigger' && (o.when ?? 'step') !== 'step')) return false
+      if (o.kind !== kind || !holds(this.s, o.showIf) || (o.kind === 'trigger' && (o.when ?? 'step') !== when)) return false
       const w = o.kind === 'trigger' ? o.w : 1, h = o.kind === 'trigger' ? o.h : 1
       return x >= o.x && y >= o.y && x < o.x + w && y < o.y + h
     }) ?? null
@@ -246,8 +246,8 @@ export class World {
     const there = this.entityAt(x, y, high)
     if (there?.obj?.kind === 'character' && there.obj.obstacle === 'strength' && e === this.player && !there.mv && this.can('strength')) {
       const nx = x + dx, ny = y + dy
-      const free = kindAt(this.p, m, nx, ny) === 'floor' || kindAt(this.p, m, nx, ny) === 'cave'
-      return free && nx >= 0 && ny >= 0 && nx < m.w && ny < m.h && !this.entityAt(nx, ny) && !this.objectAt(nx, ny, 'door') ? { kind: 'push', e: there } : { kind: 'blocked' }
+      const hole = this.objectAt(nx, ny, 'door'), free = kindAt(this.p, m, nx, ny) === 'floor' || kindAt(this.p, m, nx, ny) === 'cave'
+      return !walled(m, x, y, dir) && (hole ? there.obj.script.length > 0 && hole.kind === 'door' && !hole.exit && !!hole.to : free) && nx >= 0 && ny >= 0 && nx < m.w && ny < m.h && !this.entityAt(nx, ny) ? { kind: 'push', e: there } : { kind: 'blocked' }
     }
     if (there || (e !== this.player && this.player.x === x && this.player.y === y && (!bridgeAt(m, x, y) || this.player.high === high))) return { kind: 'blocked' }
     const tile = kindAt(this.p, m, x, y, high)

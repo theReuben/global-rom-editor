@@ -22,7 +22,7 @@ import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, til
 import { RomScripts, type Told } from './rom-scripts'
 import { Cpp } from './cpp'
 import { formsOf, skyOf, storyteller, waysUp, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
-import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findStarters, findTrades, findTrees, RomLines, weather } from './rom-story'
+import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findRests, findFerry, findLists, findStarters, findTrades, findTrees, RomLines, weather } from './rom-story'
 import { unstick } from './story'
 import { mapSong, romMusic } from './music'
 import { NATURES } from '../engine/battle/formulas'
@@ -582,11 +582,14 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       const rooms = [...places.values()].filter((r) => bytes[r.header + (moved ? 0x16 : 0x17)] === 9), bank = rooms[0]?.key.split('.')[0], bases = frlg ? [] : findBases(bytes, new Map(rooms.filter((r) => r.key.startsWith(`${bank}.`)).map((r) => [Number(r.key.split('.')[1]), r])))
       if (!frlg && !bases.length) note('Not found in this ROM', 'secret bases')
       const helped = new Map<string, Block[] | null>()
+      const longer = findLists(bytes), medals = (longer.get('scroll-0') ?? []).slice(0, 8).flatMap((x) => { const m = /^([A-Z]+?) ?BADGE$/i.exec(x)?.[1]; return m ? [`${m[0].toUpperCase()}${m.slice(1).toLowerCase()} Badge`] : [] })
       const given: Given = {
-        values, menus: findMenus(bytes), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
+        medals: medals.length === 8 ? medals : [],
+        rests: findRests(bytes, (g, n, x, y) => { const r = places.get(`${g}.${n}`); return !!r && x < r.w && y < r.h }),
+        values, ferry: findFerry(bytes, (g, n, x, y) => { const r = places.get(`${g}.${n}`); return !!r && x < r.w && y < r.h }), menus: new Map([...findMenus(bytes), ...longer]), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
         trainer: (c) => c === 'TRAINER_PARTNER' ? partner() : (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
         label: (l, map) => { if (!titles.has(l)) { const n = (many.get(map) ?? 0) + 1; many.set(map, n); titles.set(l, `${map || 'Scene'}: scene ${n}`) } return titles.get(l)! },
-        called: (op, n) => { const v = Number(n); return /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
+        called: (op, n) => { const v = Number(n); return op === 'bufferstdstring' ? (frlg ? (given.medals[v - 15] ?? '') : '') : /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
         helper: (l) => {
           if (!helped.has(l)) { const m = /^S_([0-9A-F]+)/.exec(l), uses = m ? new Set([...lines.all(parseInt(m[1], 16))].flatMap((c) => (c.name === 'startcontest' || c.name === 'choosecontestmon' ? ['StartContest'] : c.name === 'special' ? [F.specials[c.args[0]]] : c.name === 'specialvar' ? [F.specials[c.args[1]]] : []))) : new Set<string>(); helped.set(l, jobs.find(([re]) => [...uses].some((u) => re.test(u ?? '')))?.[1]() ?? null) }
           return structuredClone(helped.get(l) ?? null)
@@ -626,7 +629,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
             const varies = !wide && look >= 240 ? look - 240 : /^VAR_(\w)$/.test(known) ? parseInt(known.slice(4), 16) : -1
             return {
               type: bytes[o + 2] === 255 ? 'clone' : 'object', local_id: String(bytes[o]), graphics_id: varies >= 0 ? `OBJ_EVENT_GFX_VAR_${varies.toString(16).toUpperCase()}` : `OBJ_EVENT_GFX_${look}`, title: characters[cast.get(look) ?? '']?.name ?? 'Person', x, y,
-              movement_type: `MOVEMENT_TYPE_${F.movements[bytes[o + 9]] ?? ''}`, trainer_type: u16(bytes, o + 12) ? 'TRAINER_TYPE_NORMAL' : 'TRAINER_TYPE_NONE', trainer_sight_or_berry_tree_id: String(u16(bytes, o + 14)), script: lines.script(ptr(bytes, o + 16)), flag: flag ? lines.flag(flag) : '0',
+              movement_type: `MOVEMENT_TYPE_${F.movements[bytes[o + 9]] ?? ''}`, trainer_type: u16(bytes, o + 12) > 3 && F.pictures.strength.includes(look) ? lines.flag(u16(bytes, o + 12)) : u16(bytes, o + 12) ? 'TRAINER_TYPE_NORMAL' : 'TRAINER_TYPE_NONE', trainer_sight_or_berry_tree_id: String(u16(bytes, o + 14)), script: lines.script(ptr(bytes, o + 16)), flag: flag ? lines.flag(flag) : '0',
             }
           }),
           warp_events: events(r, 1).map((o) => ({ x: s16(bytes, o), y: s16(bytes, o + 2), dest_warp_id: String(bytes[o + 5]), dest_map: code2(bytes[o + 7], bytes[o + 6]) })),

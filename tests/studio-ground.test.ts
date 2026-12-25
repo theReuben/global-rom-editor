@@ -171,6 +171,50 @@ describe('gates, swapped tiles and walks across maps', () => {
   })
 })
 
+describe('things that get pushed, picked up and remembered', () => {
+  const boulder = (x: number, script: unknown[] = []) => ({ kind: 'character', id: 'rock', name: 'Boulder', x, y: 0, sprite: 'hero', dir: 'down', movement: 'still', trainer: null, obstacle: 'strength', script, showIf: null }) as never
+  const strong = (p: ReturnType<typeof room>['p']) => { p.items.arm = { ...p.items.raft, id: 'arm', effect: { kind: 'tool', move: 'strength' } }; p.startItems = [...(p.startItems ?? []), { item: 'arm', qty: 1 }]; p.switches.hit = 'Hit'; p.switches.fell = 'Fell' }
+  it('a boulder presses what it lands on; walking there does nothing', async () => {
+    const { p, m } = room(['....'])
+    strong(p)
+    const plate = { kind: 'trigger', id: 'plate', name: 'Plate', x: 2, y: 0, w: 1, h: 1, once: false, when: 'push', script: [{ t: 'switch', id: 'hit', on: true }], showIf: null } as never
+    m.objects = [plate]
+    g = new Player(p, {}); await g.run(30)
+    await tap('ArrowRight', 3); await tap('ArrowRight', 3)
+    expect([at(), g.game.s.switches.hit]).toEqual([[2, 0], undefined])
+    g.stop()
+    m.objects = [plate, boulder(1)]
+    g = new Player(p, {}); await g.run(30)
+    await tap('ArrowRight', 3)
+    expect([at(), g.game.s.switches.hit]).toEqual([[0, 0], true])
+  })
+  it('a boulder with something to do goes down a hole, and others stop short', async () => {
+    for (const script of [[], [{ t: 'switch', id: 'fell', on: true }]]) {
+      const { p, m } = room(['....'])
+      strong(p)
+      m.objects = [boulder(1, script), { kind: 'door', id: 'hole', name: 'Hole', x: 2, y: 0, to: { map: 'room', x: 0, y: 0, dir: 'down' }, exit: null, showIf: null }]
+      g = new Player(p, {}); await g.run(30)
+      await tap('ArrowRight', 3)
+      expect(g.game.s.switches.fell).toBe(script.length ? true : undefined)
+      expect(g.game.world.entityAt(1, 0) === null).toBe(script.length > 0)
+      g.stop()
+    }
+  })
+  it('doors, items and events leave word of what happened', async () => {
+    const { p, m } = room(['.....'])
+    p.variables = { way: 'Way', two: 'Two' }; p.switches.got = 'Got'
+    m.objects = [{ kind: 'item', id: 'i', name: 'Item', x: 1, y: 0, item: 'raft', qty: 1, sets: 'got', showIf: null }, { kind: 'door', id: 'd', name: 'Door', x: 2, y: 0, to: { map: 'room', x: 3, y: 0, dir: 'right' }, exit: null, sets: { id: 'way', value: 7 }, showIf: null },
+      { kind: 'trigger', id: 't', name: 'T', x: 4, y: 0, w: 1, h: 1, once: true, script: [{ t: 'var', id: 'two', op: 'set', value: 0, from: 'way' }, { t: 'rest', map: 'room', x: 4, y: 0, dir: 'up' }, { t: 'heal', stay: true }], showIf: null }]
+    g = new Player(p, {}); await g.run(30)
+    await tap('KeyZ', 3); await tap('KeyZ', 3)
+    expect(g.game.s.switches.got).toBe(true)
+    await tap('ArrowRight', 3); await tap('ArrowRight', 3); await g.run(120)
+    if (at()[0] < 4) await tap('ArrowRight', 3)
+    expect(g.game.s.vars).toMatchObject({ way: 7, two: 7 })
+    expect(g.game.s.rest).toMatchObject({ x: 4, dir: 'up' })
+  })
+})
+
 describe('puzzles read from code', () => {
   it('finds the switches, beams and gates by name', () => {
     const src = `

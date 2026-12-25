@@ -86,8 +86,8 @@ export function told(pack: Pack): Pack {
 function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, string>, maps: Iterable<GameMap>, events: Iterable<SharedEvent>) {
   const sw = new Set<string>(), vars = new Set<string>(), badges = new Set<string>(), words = new Set<string>()
   const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' ? x.id : '') }
-  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') vars.add(b.id); if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
-  for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
+  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') { vars.add(b.id); if (b.from) vars.add(b.from) } if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
+  for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'door' && o.sets) vars.add(o.sets.id); if (o.kind === 'item' && o.sets) sw.add(o.sets); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
   for (const e of events) read(e.script)
   const names = (now: Record<string, string>, ids: Set<string>, from: Record<string, string> = {}) => { const add = [...ids].filter((i) => i && now[i] === undefined); return add.length ? { ...now, ...Object.fromEntries(add.map((i) => [i, from[i] ?? i])) } : now }
   p.switches = names(p.switches, sw, pack.switches)
@@ -144,7 +144,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
 
 /** The map as it can be in this game: links to places that aren't here are left open. */
 function linked(m: GameMap, maps: Table): GameMap {
-  const { dive, surface, hole, ...rest } = m, below = Object.fromEntries(Object.entries({ dive, surface, hole }).filter(([, b]) => b && maps[b.map]))
+  const { dive, surface, hole, ...rest } = m, below = Object.fromEntries(Object.entries({ dive, surface, hole }).filter(([, b]) => b && maps[b.map]).map(([k, b]) => [k, b!.also ? { ...b!, also: b!.also.filter((x) => maps[x.map]) } : b]))
   return { ...rest, ...below, connections: joinUp(joins(m).filter((c) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
 }
 /** Joins places up again when both ends have arrived, without touching links the maker made. */

@@ -15,8 +15,8 @@ function place(src: string) {
     text: (l, fill) => (l.startsWith('T_') ? l.slice(2).replace(/\{(\w+)\}/g, (_, k) => fill?.(k) || '…') : ''), number: (n) => (/^-?\d+$/.test(n) ? Number(n) : (constants[n] ?? null)),
     species: (c) => c.replace('SPECIES_', '').toLowerCase(), item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: (c) => (c.startsWith('TRAINER_') ? c.slice(8).toLowerCase() : ''), sound: (c) => c.toLowerCase(),
     who: (i) => (i === 'PLAYER' ? 'player' : i === 'CAMERA' ? 'camera' : i === 'VAR_LAST_TALKED' ? 'self' : i.toLowerCase()), flagOf: (w) => (w === 'guard' ? 'FLAG_HIDE_GUARD' : ''), tile: () => [5, 0, 0, 1],
-    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), form: (l) => (l === 'LAYOUT_OTHER' ? 'other' : null), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, routine: () => null, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
-    events, switches: {}, numbers: {}, move: (c) => c.replace('MOVE_', '').toLowerCase(), trade: (c) => (c === 'TRADE_ONE' ? { want: 'ralts', species: 'seedot', nickname: 'Dots', words: ['Ralts', 'Seedot'] } : null),
+    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' || i === 'scroll-1' ? ['One', 'Two'] : []), form: (l) => (l === 'LAYOUT_OTHER' ? 'other' : null), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, routine: () => null, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
+    events, switches: {}, numbers: {}, move: (c) => c.replace('MOVE_', '').toLowerCase(), rest: (i) => (i === 'HEAL_TOWN' ? { map: 'town', x: 3, y: 4, dir: 'down' } : null), ferry: ['Port', 'Isle', 'Rock'].map((name, k) => ({ name, to: { map: name, x: k, y: 5, dir: 'down' } })), bins: () => 'bins', trade: (c) => (c === 'TRADE_ONE' ? { want: 'ralts', species: 'seedot', nickname: 'Dots', words: ['Ralts', 'Seedot'] } : null),
   }
   return { t, left, play: (l: string) => new Story(t).event(l) }
 }
@@ -66,6 +66,16 @@ describe('turning scripts into events', () => {
     const [b] = play('A')
     expect(b).toMatchObject({ t: 'if', cond: { kind: 'var', id: 'ex-state', and: [{ kind: 'var', id: 'ex-state' }] } })
     expect(JSON.stringify(b)).toContain('"form"')
+  })
+  it('what a step counts is asked again afterwards', () => {
+    const { play } = place('A:\nsetvar VAR_COUNT, 0\ncall_if_set FLAG_ONE, Add\ngoto_if_eq VAR_COUNT, 1, X\nend\nAdd:\naddvar VAR_COUNT, 1\nreturn\nX:\nmsgbox T_x\nend')
+    expect(play('A')[2]).toEqual({ t: 'if', cond: { kind: 'var', id: 'ex-count', op: '=', value: 1 }, then: [say('x')], else: [] })
+  })
+  it('ferries, long menus, copied numbers and places to wake up', () => {
+    const { play } = place('A:\nsetvar VAR_0x8004, 0\nmsgbox T_where\nspecial DrawSeagallopDestinationMenu\nwaitstate\nspecialvar VAR_0x8006, GetSelectedSeagallopDestination\ngoto_if_eq VAR_0x8006, 127, No\nspecial DoSeagallopFerryScene\nend\nNo:\nend\nB:\nsetvar VAR_0x8004, 1\nmsgbox T_which\nspecial ShowScrollableMultichoice\nwaitstate\nswitch VAR_RESULT\ncase 1, X\nend\nX:\nmsgbox T_x\nend\nC:\nspecial SetVermilionTrashCans\ncopyvar VAR_KEEP, VAR_0x8005\nsetrespawn HEAL_TOWN\nspecial HealPlayerParty\nend')
+    expect(play('A')).toMatchObject([{ t: 'choose', text: 'where', options: [{ label: 'Isle', then: [{ t: 'warp', map: 'Isle' }] }, { label: 'Rock', then: [{ t: 'warp', map: 'Rock' }] }, { label: 'Exit', then: [] }] }])
+    expect(play('B')).toEqual([{ t: 'choose', text: 'which', options: [{ label: 'One', then: [] }, { label: 'Two', then: [say('x')] }] }])
+    expect(play('C')).toEqual([{ t: 'shared', id: 'bins' }, { t: 'var', id: 'ex-keep', op: 'set', value: 0, from: 'ex-second-bin' }, { t: 'rest', map: 'town', x: 3, y: 4, dir: 'down' }, { t: 'heal', stay: true }])
   })
   it('loops become events that play again, and nothing runs away', () => {
     const { play, t } = place('A:\nmsgbox T_more, MSGBOX_YESNO\ngoto_if_eq VAR_RESULT, YES, A\nend')

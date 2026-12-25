@@ -161,7 +161,7 @@ export interface CharacterObject extends ObjectBase {
   trainer?: { id: string; sight: number } | null
   /** Soft soil: berries can be planted and picked here. Holds this one, ripe, to begin with. */
   patch?: { item: string } | null
-  /** In the way until this field move clears it; Strength pushes it instead. */
+  /** In the way until this field move clears it; Strength pushes it instead, and with a script it can go down a hole, which runs it. */
   obstacle?: Obstacle | null
 }
 export interface DoorObject extends ObjectBase {
@@ -171,6 +171,8 @@ export interface DoorObject extends ObjectBase {
   exit?: Dir | null
   /** Just a wall until an event changes its tile. */
   shut?: boolean
+  /** Sets a number on the way through, so the place beyond can tell which door was used. */
+  sets?: { id: string; value: number }
   /** To another spot on the same map: people and moved things stay where they are. */
   keep?: boolean
 }
@@ -183,14 +185,16 @@ export interface ItemObject extends ObjectBase {
   item: string
   qty: number
   hidden?: boolean
+  /** A switch that comes on once it's picked up. */
+  sets?: string
 }
 export interface TriggerObject extends ObjectBase {
   kind: 'trigger'
   w: number
   h: number
   once: boolean
-  /** 'arrive' runs on coming to the map, wherever the player stands; 'before' just before it's seen. */
-  when?: 'step' | 'arrive' | 'before'
+  /** 'arrive' runs on coming to the map, wherever the player stands; 'before' just before it's seen; 'push' once a boulder is on it. */
+  when?: 'step' | 'arrive' | 'before' | 'push'
   script: Block[]
 }
 /** Arms on a post that turn when someone walks into them. */
@@ -312,7 +316,8 @@ export type Block =
   | { t: 'if'; cond: Condition; then: Block[]; else: Block[] }
   | { t: 'switch'; id: string; on: boolean }
   /** 'random' picks from 0 up to one below the value. */
-  | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number }
+  /** `from` takes the amount from another number. */
+  | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number; from?: string }
   | { t: 'giveItem'; item: string; qty: number }
   | { t: 'takeItem'; item: string; qty: number }
   | { t: 'money'; amount: number }
@@ -328,7 +333,9 @@ export type Block =
   | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[]; /** Everyone borrows Pokémon instead of bringing their own. */ borrow?: boolean; /** Judged after three turns, or fought by the Pokémon's own choices. */ rule?: 'judged' | 'instinct'; /** A number that keeps count of the battles won. */ wins?: string }
   /** Honours the party, and remembers it. */
   | { t: 'fame' }
-  | { t: 'heal' }
+  | { t: 'heal'; /** Leaves where the player wakes up after losing as it was. */ stay?: boolean }
+  /** Where the player wakes up after losing, and goes on after the end of the story. */
+  | { t: 'rest'; map: string; x: number; y: number; dir: Dir }
   | { t: 'shop'; items: string[] }
   | { t: 'storage' }
   /** Looks after Pokémon, and hands over eggs. */

@@ -383,7 +383,7 @@ export class Game {
       this.sound.play('bump')
       world.begin(r.e, dir, 20)
       await this.settle(r.e)
-      return
+      return this.pushed(r.e)
     } else if (r.kind === 'cross') {
       world.begin(me, dir, frames)
       if (world.pal) { world.pal.x += r.x - me.x; world.pal.y += r.y - me.y }
@@ -408,6 +408,22 @@ export class Game {
   }
   sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir, high: m.high || undefined }) }
   async settle(e: Entity) { while (e.mv) await this.frame() }
+
+  /** A boulder has moved: it may drop down a hole, or press something. */
+  private async pushed(e: Entity) {
+    const { world, s } = this
+    if (world.objectAt(e.x, e.y, 'door') && e.obj?.kind === 'character') {
+      const o = e.obj
+      this.sound.play('hop')
+      e.shown = false; e.hidden = true
+      s.gone[world.key(o)] = true
+      return this.scene(() => this.run(o.script, null, world.key(o)))
+    }
+    const t = world.objectAt(e.x, e.y, 'trigger', 'push')
+    if (t?.kind !== 'trigger' || !t.script.length || s.done[world.key(t)]) return
+    if (t.once) s.done[world.key(t)] = true
+    return this.scene(() => this.run(t.script, null, world.key(t)))
+  }
 
   /** Everything that can happen on arriving at a new tile. */
   private async landed() {
@@ -838,6 +854,7 @@ export class Game {
     const it = this.p.items[o.item]
     if (!it) return
     this.s.done[this.world.key(o)] = true
+    if (o.sets) this.s.switches[o.sets] = true
     await this.gain(o.item, o.qty, 'found')
   }
   async gain(id: string, n: number, verb = 'received') {
@@ -858,6 +875,7 @@ export class Game {
   private async useDoor(o: MapObject & { kind: 'door' }) {
     if (!o.to || !this.p.maps[o.to.map]) return
     this.sound.play('door')
+    if (o.sets) this.s.vars[o.sets.id] = o.sets.value
     const from = this.world.map, to = this.p.maps[o.to.map], me = this.world.player
     if (from.backdrop !== 'cave' && !from.indoor && to.backdrop === 'cave') this.s.out = { map: from.id, x: me.x, y: me.y, dir: OPPOSITE[me.dir] }
     await this.warp(o.to, o.keep && to === this.p.maps[from.id])
