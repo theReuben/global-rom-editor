@@ -14,7 +14,7 @@ import { SettingsTab } from './Settings'
 import { storage, type ProjectInfo } from './storage'
 import { closeProject, flush, go, openMap, openProject, redo, studio, undo, useOpen, useStudio, type Tab } from './store'
 import { TestWindow } from './TestWindow'
-import { addFromPack, everything, MINE } from '../import/library'
+import { addFromPack, byJourney, mainland, everything, MINE } from '../import/library'
 import { GetExpansion, GetRom } from './library/Library'
 import { EXPANSION, loadPack, useLibrary } from './library/store'
 import { Button, Check, Dialog, Field, FileButton, Icon, IconButton, toast, Toasts, useDrop } from './ui'
@@ -112,8 +112,8 @@ function NewGame({ onClose }: { onClose: () => void }) {
       if (kind === 'hoenn') {
         const x = await loadPack(EXPANSION), story = x.pack.story?.start
         if (!story) throw new Error('Your copy of emerald-expansion was added before stories were supported. Add it again to get this one.')
-        const [spare] = p.mapOrder, r = addFromPack(p, x.pack, x.files, { maps: Object.keys(x.pack.maps ?? {}).filter((m) => !m.endsWith('frlg')) }, { story: true, begin: true }), { [spare]: _, ...maps } = r.project.maps
-        p = { ...r.project, maps, mapOrder: r.project.mapOrder.filter((m) => m !== spare) }
+        const [spare] = p.mapOrder, r = addFromPack(p, x.pack, x.files, { maps: mainland(x.pack) }, { story: true, begin: true }), { [spare]: _, ...maps } = r.project.maps
+        p = { ...r.project, maps, mapOrder: byJourney({ ...r.project, maps }, r.project.start.map).filter((m) => m !== spare) }
         for (const [k, v] of r.files) assets.set(k, v)
       }
       openProject(p, assets, true)

@@ -128,10 +128,25 @@ in grass and caves.
 - Choosing a map also brings its buildings and what they use. Links to maps
   that aren't in the game stay open, and join up when those maps are added.
 - "Add everything" leaves maps out: there are more than 900.
-- Long story scripts are not run. People say what they'd say at the start of
-  the story, and those who only appear later are left out.
-- Not carried over: bridges you can walk both over and under, water
-  currents, moving floors, puzzles, diving, and the rooms for playing over a cable.
+- Without the story, people say what they'd say at the start of the game, and
+  those who only appear later are left out.
+
+### The original story
+"Hoenn, with its story" on the new-game screen, or "Include the original story"
+under Maps in the library. `src/import/story.ts` turns scripts into the same
+events people make themselves: jumps become "if", the original's flags and
+variables become named switches and numbers, and several people can walk at
+once. A map's own scripts become triggers for arriving, stepping, or just
+before the map is seen.
+
+- What only the original's code can do is left out and counted in the notes:
+  contests, Secret Bases, the Battle Frontier, link play, the PokéNav's screens.
+- An event that could only ever start itself again stops instead (`unstick`),
+  so a missing menu can't trap the player.
+- Checked by playing from New Game past the first badge automatically (boy and
+  girl to the badge; the boy on to the rival battle in Rustboro), and by running
+  every script with random answers. Later chapters haven't been played through.
+- Kanto's story comes across too, but nobody has played it.
 
 A present is given once. `src/import/gifts.ts` wraps it in a story switch, and
 the same script followed again with the game's own flags set gives what the
@@ -247,7 +262,18 @@ swell once and stay below half strength; players can turn effects off.
 The test window can turn off walls or battles (`PlayOptions.testing`). Exported
 games never set it.
 
+## Special rules for events
+- *Safari:* lends balls and steps; wild Pokémon are met with balls, bait and
+  rocks. Bait and rocks shift the odds the way FireRed does. How often a
+  Pokémon flees is ours: 1 turn in 5 if it's hard to catch, else 1 in 10.
+- *Roaming:* the Pokémon moves next door when the player changes maps (1 time in
+  16 anywhere), shows up in 1 of 4 encounters where it is, and flees after a turn.
+- *Series:* fights copies of the party, so nothing is lost or gained.
+- *Eggs* know moves both parents know and it would learn anyway, plus moves only
+  parents can pass on.
+
 ## Later
-Battle-only forms besides Mega Evolution, Gigantamax and Tera, custom
+Planting berries, contests, Secret Bases, Game Corner games, story scenes from a ROM,
+battle-only forms besides Mega Evolution, Gigantamax and Tera, custom
 abilities, trading, DS-style looks, custom window icons on Windows, signed
 builds.

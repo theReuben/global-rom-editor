@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { addFromPack, emptyPack, told, updateFromPack } from '../src/import/library'
+import { addFromPack, byJourney, emptyPack, mainland, told, updateFromPack } from '../src/import/library'
 import type { Pack } from '../src/import/pack'
 import { Story, unstick, type StoryPlace } from '../src/import/story'
 import { emptyMap, type Block, type MapObject, type SharedEvent } from '../src/engine/project'
@@ -107,6 +107,14 @@ describe('adding a story to a game', () => {
     game.s.switches.gone = false
     await g.play((p.maps.a.objects[0] as { script: Block[] }).script)
     expect([game.s.vars.n, game.s.badges.b]).toEqual([1, true])
+  })
+  it('lists places in the order they are come across', () => {
+    const p = tinyProject(), m = (id: string, name: string, over = {}) => ({ ...emptyMap(id, name, 2, 2, set), ...over })
+    p.maps = { z: m('z', 'Z'), room: m('room', 'Room', { indoor: true }), a: m('a', 'A', { connections: { north: { map: 'b', offset: 0 } }, objects: [{ kind: 'door', id: 'd', name: 'D', x: 0, y: 0, to: { map: 'room', x: 0, y: 0, dir: 'up' } }] }), b: m('b', 'B') }
+    p.mapOrder = ['z', 'b', 'room', 'a']
+    expect(byJourney(p, 'a')).toEqual(['a', 'room', 'b', 'z'])
+    const x = pack(); x.maps = { a: m('a', 'A'), u: m('u', 'Unused Cave'), kfrlg: m('kfrlg', 'K') }
+    expect(mainland(x)).toEqual(['a'])
   })
   it('updates keep to the story, and to what the maker changed', () => {
     const p = addFromPack(tinyProject(), pack(), new Map(), { maps: ['a'] }, { story: true }).project, next = { ...pack(), hash: '1'.repeat(64) }

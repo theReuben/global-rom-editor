@@ -29,6 +29,32 @@ function placed<T>(o: T, pack: Pack, files: PackFiles, used: Map<string, string>
 }
 
 /** Everything a script or a condition points at. */
+/** The whole of a story's first region: every map but the other one's and the leftovers nobody can reach. */
+export const mainland = (pack: Pack) => (pack.story?.start ? Object.values(pack.maps ?? {}).filter((m) => !m.id.endsWith('frlg') && !/\b(unused|secret base)\b/i.test(m.name)).map((m) => m.id) : [])
+/** Maps in the order someone setting out from here would come across them. */
+export function byJourney(p: Project, from: string): string[] {
+  const seen = new Set([from])
+  const leads = (m: GameMap): string[] => {
+    const all = m.objects.flatMap((o) => ('script' in o ? [...walkBlocks(o.script)] : [])), sets = new Map(all.flatMap((b) => (b.t === 'var' && b.op === 'set' ? [[b.id, b.value] as const] : [])))
+    // Ways out that depend on where you came from: only the one this place asks for.
+    const out = (l: Iterable<Block>, deep = 0): string[] => [...l].flatMap((b) => (b.t === 'warp' ? [b.map] : b.t === 'if' && deep && b.cond.kind === 'var' && sets.get(b.cond.id) === b.cond.value ? out(walkBlocks(b.then), 0) : b.t === 'shared' && !deep ? out((p.events?.[b.id]?.script ?? []).flatMap(chain), 1) : []))
+    return out(all)
+  }
+  const chain = (b: Block): Block[] => (b.t === 'if' ? [b, ...b.else.flatMap(chain)] : [])
+  const queue = [from]
+  // Rooms come straight after the place they belong to, however deep; everywhere else waits its turn.
+  const enter = (id: string) => {
+    const m = p.maps[id]
+    if (!m) return
+    for (const x of [...Object.values(m.connections).map((c) => c?.map), ...m.objects.flatMap((o) => (o.kind === 'door' ? [o.to?.map] : [])), ...leads(m)]) {
+      if (!x || !p.maps[x] || seen.has(x)) continue
+      if (p.maps[x].indoor) { seen.add(x); enter(x) } else if (!queue.includes(x)) queue.push(x)
+    }
+  }
+  for (const id of queue) { seen.add(id); enter(id) }
+  return [...[...seen].filter((id) => p.maps[id]), ...p.mapOrder.filter((id) => !seen.has(id))]
+}
+
 export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
   for (const b of walkBlocks(script)) switch (b.t) {
     case 'shop': for (const i of b.items) yield ['items', i]; break

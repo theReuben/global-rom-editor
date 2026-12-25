@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Sound } from '../../engine/audio'
 import { cellSlot, cellTile, LAYERS, type GameMap, type Project } from '../../engine/project'
 import { pageUrl, type Approved } from '../../import/approved'
-import { everything, MINE, outdated, table, type Kind, type Update } from '../../import/library'
+import { everything, mainland, MINE, outdated, table, type Kind, type Update } from '../../import/library'
 import { Button, Check, Dialog, Icon, IconButton, toast } from '../ui'
 import { openMap, useOpen, useStudio } from '../store'
 import { addToProject, applyUpdate, approvedVersion, bringIn, bringInRom, bundledVersion, downloadExpansion, droppedFiles, EXPANSION, keepInLibrary, loadPack, planUpdate, removePack, sourceFrom, useLibrary, type Card, type Loaded } from './store'
@@ -161,7 +161,7 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
   if (updating && x) return <ReviewUpdate x={x} onClose={() => setUpdating(false)} />
   const old = !!card && card.id !== MINE && outdated(project, card)
   const idOf = (o: any, k: Kind) => (k === 'audio' ? Object.keys(x!.pack.audio ?? {}).find((i) => x!.pack.audio![i] === o)! : o.id)
-  const told = !!card && !!project.packs?.[card.id]?.story, hoenn = x?.pack.story?.start ? Object.keys(x.pack.maps ?? {}).filter((m) => !m.endsWith('frlg')) : []
+  const told = !!card && !!project.packs?.[card.id]?.story, hoenn = x ? mainland(x.pack) : []
   const add = (all?: boolean, whole?: boolean) => {
     const by: Partial<Record<Kind, string[]>> = whole ? { maps: hoenn } : {}
     if (!whole) for (const [key, k] of picks) (by[k] ??= []).push(key.slice(k.length + 1))
