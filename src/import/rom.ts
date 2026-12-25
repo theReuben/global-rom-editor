@@ -383,14 +383,15 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       r.grid.forEach((v, i) => { const k = r.p.look(v & 0x3ff); m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0; m.layers.detail[i] = 0; m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0; m.solid[i] = sheets.mark(r.p, k, (v & 0xc00) !== 0) })
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0
-      const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject)
+      // Some places keep people waiting beyond the edge for a scene.
+      const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => { if (o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h) m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject) }
 
       events(r, 1).forEach((o, k) => {
         const x = s16(bytes, o), y = s16(bytes, o + 2), b = does(r, x, y), exit = exitOf(b)
         if (!exit && !opens(b)) return // only somewhere to arrive
-        const to = places.get(`${bytes[o + 7]}.${bytes[o + 6]}`), at = to && events(to, 1)[bytes[o + 5]]
+        const to = places.get(`${bytes[o + 7]}.${bytes[o + 6]}`), at = to && events(to, 1)[bytes[o + 5]], inside = to && at !== undefined && s16(bytes, at) >= 0 && s16(bytes, at + 2) >= 0 && s16(bytes, at) < to.w && s16(bytes, at + 2) < to.h
         const there = to && at !== undefined ? exitOf(does(to, s16(bytes, at), s16(bytes, at + 2))) : null
-        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: to && at !== undefined ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(exit ? { exit } : {}) }, k)
+        put({ kind: 'door', name: exit ? 'Exit' : 'Door', x, y, to: inside ? { map: idOf(to.key), x: s16(bytes, at), y: s16(bytes, at + 2), dir: there ? BACK[there] : 'down' } : null, ...(exit ? { exit } : {}) }, k)
       })
       events(r, 0).forEach((o, k) => {
         const look = bytes[o + 1], x = s16(bytes, o + 4), y = s16(bytes, o + 6), script = ptr(bytes, o + 16), flag = u16(bytes, o + 20)

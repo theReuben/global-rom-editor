@@ -211,7 +211,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
 
     const s = new Scripts(t, hidden, shared)
     s.add(await read(`data/maps/${name}/scripts.inc`))
-    const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject)
+    const put = (o: Omit<MapObject, 'id' | 'showIf'> & Record<string, unknown>, k: number) => { if (o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h) m.objects.push({ id: `${o.kind}${k + 1}`, showIf: null, ...o } as MapObject) }
     ;(j.warp_events || []).forEach((e: any, k: number) => {
       const b = does(e.x, e.y), exit = exitOf(b)
       if (!exit && !opens(b)) return // only somewhere to arrive
