@@ -151,3 +151,42 @@ describe('adding a story to a game', () => {
     expect(told(next).maps!.a.objects[0].showIf).toBeTruthy()
   })
 })
+
+describe('what the original does in code', () => {
+  it('knows what a number picked at random stands for', () => {
+    const { play, t, left } = place('A:\nrandom 3\naddvar VAR_RESULT, 20\naddvar VAR_RESULT, 133\nsetorcopyvar VAR_0x8000, VAR_RESULT\ngiveitem VAR_0x8000\nend')
+    t.bare = true
+    expect(play('A')).toContainEqual({ t: 'giveItem', item: '153', qty: 1, any: ['153', '154', '155'] })
+    expect(left).toEqual([])
+  })
+  it('teaches the move a tutor counts by itself, and tells whether it was learned', () => {
+    const { play, t } = place('A:\nsetvar VAR_0x8005, 4\ncall Pick\ngoto_if_eq VAR_RESULT, 0, No\nmsgbox T_done\nend\nPick:\nspecial ChooseMonForMoveTutor\nreturn\nNo:\nmsgbox T_no\nend')
+    t.tutor = (n) => ['', '', '', '', 'swift'][n] ?? ''
+    const l = play('A')
+    expect(l).toMatchObject([{ t: 'teach', move: 'swift', then: [{ t: 'var', value: 1 }], else: [{ t: 'var', value: 0 }] }, { t: 'if', cond: { kind: 'var', op: '=', value: 0 }, then: [say('no')], else: [say('done')] }])
+  })
+  it('turns price lists into a shop or lessons', () => {
+    const { play, t, left } = place('A:\nmessage T_which\nsetvar VAR_0x8004, 9\nspecial ShowScrollableMultichoice\nswitch VAR_RESULT\ncase 0, X\ncase 127, Bye\nend\nX:\nend\nBye:\nmsgbox T_bye\nend')
+    let menu = ['SWIFT16BP', 'SNORE24BP', 'ROLLOUT24BP', 'MIMIC48BP', 'EXIT']
+    t.choices = () => menu
+    t.spelled = (l) => l.toLowerCase().replace(/ /g, '')
+    const [lessons] = play('A') as Extract<Block, { t: 'choose' }>[]
+    expect(lessons.options.map((o) => o.label)).toEqual(['SWIFT 16 BP', 'SNORE 24 BP', 'ROLLOUT 24 BP', 'MIMIC 48 BP', 'Exit'])
+    expect(lessons.options[0].then[0]).toMatchObject({ t: 'if', cond: { id: 'ex-battle-points', value: 16 }, then: [{ t: 'teach', move: 'swift', then: [{ t: 'var', value: -16 }] }] })
+    menu = ['HEAL POWDER50', 'ENERGY ROOT80', 'IRON1,000', 'ZINC1,000', 'CANCEL']
+    expect(play('A')).toMatchObject([{ t: 'ask', yes: [{ t: 'crush', id: 'ex-berry-powder' }] }, say('which'), { t: 'shop', items: ['healpowder', 'energyroot', 'iron', 'zinc'], points: { id: 'ex-berry-powder', cost: { iron: 1000 } } }, say('bye')])
+    expect(left).toEqual([])
+  })
+  it('lights up a gym by counting who is beaten', () => {
+    const { play, t } = place('A:\ncall Glow\nend\nGlow:\ncall Count\ngoto_if_eq VAR_0x8000, 0, Dark\nsetflashlevel 1\nreturn\nDark:\nsetflashlevel 7\nreturn\nCount:\nsetvar VAR_0x8000, 0\ngoto_if_not_defeated TRAINER_A, C2\naddvar VAR_0x8000, 1\nC2:\ngoto_if_not_defeated TRAINER_B, C3\naddvar VAR_0x8000, 1\nC3:\ngoto_if_not_defeated TRAINER_C, C4\naddvar VAR_0x8000, 1\nC4:\nreturn')
+    expect(play('A')).toEqual([{ t: 'shared', id: 'ex-glow' }])
+    const l = t.events['ex-glow'].script
+    expect(l.filter((b) => b.t === 'if' && b.cond.kind === 'beaten')).toHaveLength(3)
+    expect(l[l.length - 1]).toMatchObject({ t: 'if', then: [{ t: 'light', percent: 8, now: true }], else: [{ t: 'light', percent: 25, now: true }] })
+  })
+  it('shows paintings, and what there is to brag about', () => {
+    const { play } = place('A:\ngoto_if_set FLAG_CUTE_PAINTING_MADE, B\nend\nB:\nshowcontestpainting 11\nend\nC:\nspecialvar VAR_RESULT, StickerManGetBragFlags\ngoto_if_eq VAR_RESULT, 3, D\nend\nD:\nmsgbox T_wow\nend')
+    expect(play('A')).toMatchObject([{ t: 'if', cond: { kind: 'painting', id: 'cute', value: true }, then: [{ t: 'fade' }, { t: 'painting', of: 'cute' }] }])
+    expect(play('C').filter((b) => b.t === 'if' && b.cond.kind === 'tally')).toHaveLength(3)
+  })
+})

@@ -116,10 +116,11 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last' | 'type' | 'able' | 'hour' | 'friendship' | 'trained' | 'flair' | 'riding' | 'text' | 'x' | 'y' | 'size' | 'nature' | 'named' | 'ribbon' | 'talent'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'tally' | 'painting' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last' | 'type' | 'able' | 'hour' | 'friendship' | 'trained' | 'flair' | 'riding' | 'text' | 'x' | 'y' | 'size' | 'nature' | 'named' | 'ribbon' | 'talent'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
+   * 'tally' how often something happened (see TALLIES), 'painting' whether a winner of that contest was painted,
    * 'badge' one badge, 'badges', 'money' and 'owned' (kinds caught) an amount, 'species' who is in the party,
    * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character,
    * 'facing' which way the player looks, 'team' how many Pokémon are in the party,
@@ -144,7 +145,10 @@ export interface Condition {
 }
 
 /** Checks that compare an amount. */
-export const AMOUNTS = ['var', 'badges', 'owned', 'money', 'team', 'coins', 'able', 'hour', 'friendship', 'trained', 'flair', 'size', 'x', 'y', 'talent'] as const
+/** What is counted all through the game. */
+export const TALLIES = [{ id: 'fame', name: 'Hall of Fame visits' }, { id: 'eggs', name: 'Eggs hatched' }, { id: 'links', name: 'Battles won against friends' }] as const
+export type TallyKind = (typeof TALLIES)[number]['id']
+export const AMOUNTS = ['var', 'tally', 'badges', 'owned', 'money', 'team', 'coins', 'able', 'hour', 'friendship', 'trained', 'flair', 'size', 'x', 'y', 'talent'] as const
 export type Amount = (typeof AMOUNTS)[number]
 
 interface ObjectBase {
@@ -393,7 +397,7 @@ export type Block =
   | { t: 'typeText'; id: string; text: string; suggest: string; /** Room for a sentence. */ long?: boolean }
   /** Fills in a word without asking. */
   | { t: 'word'; id: string; text: string }
-  | { t: 'teach'; move: string; then?: Block[] }
+  | { t: 'teach'; move: string; then?: Block[]; else?: Block[] }
   /** Picks a Pokémon, then: a move it could know by now, a move to forget, or a new name. */
   | { t: 'moves'; how: 'remember' | 'forget' | 'rename'; /** Costs one of these each time. */ cost?: string }
   | { t: 'coins'; amount: number }
@@ -403,6 +407,12 @@ export type Block =
   | { t: 'contest'; kind: ContestKind | ''; rank: 1 | 2 | 3 | 4; then: Block[]; else: Block[] }
   /** Mixes berries into a treat that makes a Pokémon do better in contests. */
   | { t: 'blend' }
+  /** Turns berries into powder, counted in a number of the story. */
+  | { t: 'crush'; id: string }
+  /** Shows the painting of a contest winner: the last of one kind, or the latest (1), the one before it (2) and so on. */
+  | { t: 'painting'; of: ContestKind | number }
+  /** How far the player can see in a dark place, from 0 (nothing) to 100 (everything). */
+  | { t: 'light'; percent: number; /** At once, instead of slowly. */ now?: boolean }
   /** Lets the player put things from the bag around this room, and pick them up again. */
   | { t: 'decorate' }
   | { t: 'takePokemon'; species: string }
@@ -1006,7 +1016,7 @@ export function nested(b: Block): Block[][] {
     case 'if': case 'random': case 'trade': case 'every': case 'series': return [b.then, b.else]
     case 'contest': case 'pick': return [b.then, b.else]
     case 'offer': return [b.then, b.other, b.else]
-    case 'teach': return b.then ? [b.then] : []
+    case 'teach': return [...(b.then ? [b.then] : []), ...(b.else ? [b.else] : [])]
     case 'safari': return [b.then]
     case 'choose': return b.options.map((o) => o.then)
     default: return []
@@ -1019,7 +1029,7 @@ export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
     case 'if': case 'random': case 'trade': case 'every': case 'series': return { ...b, then: f(b.then), else: f(b.else) }
     case 'contest': case 'pick': return { ...b, then: f(b.then), else: f(b.else) }
     case 'offer': return { ...b, then: f(b.then), other: f(b.other), else: f(b.else) }
-    case 'teach': return b.then ? { ...b, then: f(b.then) } : b
+    case 'teach': return { ...b, ...(b.then ? { then: f(b.then) } : {}), ...(b.else ? { else: f(b.else) } : {}) }
     case 'safari': return { ...b, then: f(b.then) }
     case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
     default: return b

@@ -238,3 +238,28 @@ it('says what an unfinished piece is missing', () => {
   const text = checkProject(p).map((x) => x.text).join('\n')
   for (const x of ["can't be planted", 'an item', 'a look for a place']) expect(text).toContain(x)
 })
+
+describe('powder, paintings and light', () => {
+  it('berries become powder, and winners are painted', async () => {
+    const { s } = await start(world())
+    s.bag.oran = 3
+    const t = await g!.script([{ t: 'crush', id: 'powder' }])
+    await g!.until(() => t.done, 600, 'KeyZ')
+    expect(s.vars.powder).toBeGreaterThanOrEqual(10)
+    expect(s.bag.oran ?? 0).toBeLessThan(3)
+    expect(holds(s, { kind: 'painting', id: 'cute', value: true })).toBe(false)
+    s.paintings = [{ kind: 'cute', rank: 4, species: 'leafling', name: 'Leaf', shiny: false }]
+    expect(holds(s, { kind: 'painting', id: 'cute', value: true })).toBe(true)
+    await g!.play([{ t: 'painting', of: 'cute' }, { t: 'painting', of: 3 }])
+  })
+  it('light lasts until the player leaves', async () => {
+    const game = await start(world())
+    await g!.play([{ t: 'light', percent: 8, now: true }])
+    expect(game.s.light).toEqual({ map: game.world.map.id, percent: 8 })
+    await g!.play([{ t: 'light', percent: 50 }])
+    expect(game.s.light!.percent).toBe(50)
+    expect(holds(game.s, { kind: 'tally', id: 'fame', op: '>=', value: 1 })).toBe(false)
+    await g!.play([{ t: 'fame' }])
+    expect(holds(game.s, { kind: 'tally', id: 'fame', op: '=', value: 1 })).toBe(true)
+  })
+})

@@ -1,7 +1,7 @@
 /** Plays story events: one step of a script after another. */
 import { call, television } from './phone'
 import { healMon, idOf, monName, type Mon } from './battle/mon'
-import { blend, contest, roulette, slots } from './attractions'
+import { blend, contest, crush, painting, roulette, slots } from './attractions'
 import { HATCH } from './nursery'
 import { RUN, WALK, type Game } from './game'
 import { MAP_MUSIC, type Block, type Dir, type MoveStep } from './project'
@@ -217,14 +217,17 @@ export class Events {
       case 'teach': {
         if (!s.party.length) return
         const i = await ui.party({ title: `Teach ${g.gd.move(b.move).name} to…`, ok: (m) => m.egg === undefined && !m.moves.some((x) => x.id === b.move) && (p.species[m.species].teach?.includes(b.move) ?? true) })
-        if (i >= 0 && (await g.learn(s.party[i], b.move)) && b.then) return this.exec(b.then, self)
-        return
+        const done = i >= 0 && (await g.learn(s.party[i], b.move)) ? b.then : b.else
+        return done && this.exec(done, self)
       }
       case 'moves': return this.moves(b.how, b.cost)
       case 'coins': s.coins = Math.max(0, Math.min(99999, (s.coins ?? 0) + b.amount)); return
       case 'arcade': return b.game === 'slots' ? slots(g, b.luck) : roulette(g, b.luck)
       case 'contest': return this.exec((await contest(g, b.kind, b.rank)) ? b.then : b.else, self)
       case 'blend': return blend(g)
+      case 'crush': return crush(g, b.id)
+      case 'painting': return painting(g, b.of)
+      case 'light': return g.lighten(b.percent, b.now)
       case 'decorate': return g.decorate()
       case 'trainerBattle': return g.trainerBattle(b.trainer, b)
       case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined, demo: b.demo && p.species[b.demo.species] ? b.demo : undefined })

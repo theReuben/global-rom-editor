@@ -1,5 +1,6 @@
 /** Playing with someone on another computer: finding them, trading and battling. */
 import { monName, healMon, type Mon } from './battle/mon'
+import { count } from './state'
 import { BattleScene } from './battle/scene'
 import { evolutionFor } from './evolution'
 import type { Game } from './game'
@@ -172,7 +173,7 @@ async function battle(g: Game, t: Talk, seat: 0 | 1, double: boolean): Promise<b
   g.sound.music(musicFor(p, 'trainer'))
   try {
     const scene = new BattleScene(g)
-    await scene.run({ party: own, foes: theirs, trainer: rival, double, seed, noExp: true, friend: { seat } }, t)
+    if ((await scene.run({ party: own, foes: theirs, trainer: rival, double, seed, noExp: true, friend: { seat } }, t)) === 'win') count(s, 'links')
   } finally { s.party = kept; g.sound.music(g.world.map.music) }
   return t.wire.open
 }

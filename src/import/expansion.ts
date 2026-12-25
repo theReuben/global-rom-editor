@@ -481,6 +481,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     decor[id] = { id, name: label, desc: [...(/COMPOUND_STRING\(([\s\S]*?)\)/.exec(f)?.[1] ?? '').matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('').replace(/\\n/g, ' '), pocket: 'items', price: Number(/price\s*=\s*(\d+)/.exec(f)?.[1] ?? 0), icon: who.image, effect: { kind: 'decor', sprite: who.id, ...how } }
     return id
   }
+  const called = new Map([...clean(await read('include/constants/items.h')).matchAll(/\bITEM_[A-Z]\w+/g)].map((m) => [toID(m[0].slice(5)), m[0]]))
   const { maps, tilesets, switches, story } = await readMaps({
     badge, furnish: (a, b) => { base = [a, b] },
     scene: (c) => byMap[c],
@@ -488,6 +489,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     tree: (berry) => (characters[`ex-berry${toID(berry)}`] ? `ex-berry${toID(berry)}` : ''),
     character: (c) => { const mon = /SPECIES\w*\((\w+)\)/.exec(c)?.[1], id = mon ? `mon-${speciesId(`SPECIES_${mon.replace('SPECIES_', '')}`)}` : (cast.get(c) ?? ''); return characters[id] ? id : '' },
     move: (c) => { const m = Dex.moves.get(c.replace(/^(FIELD_)?MOVE_/, '')); return m.exists ? m.id : '' },
+    spelled: (l, what) => { if (!what) { const m = Dex.moves.get(l); return m.exists ? m.id : '' } const c = called.get(toID(l)); if (!c) return ''; const k = same(c); if (!itemsUsed.has(k)) itemsUsed.set(k, 'found'); return toID(k.slice(5)) },
     item: (by) => { if (by.startsWith('DECOR_')) return furniture(by); const c = same(by); if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
     tick: async (d) => { say('Reading maps', 0.89 + d * 0.06); await pause() },
   })

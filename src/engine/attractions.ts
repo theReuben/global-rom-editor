@@ -4,7 +4,7 @@ import { drawText, LINE } from './font'
 import type { Game } from './game'
 import { CONTESTS, type ContestKind } from './project'
 import { addItem } from './state'
-import { INK, panel, SOFT } from './ui'
+import { frameOf, INK, panel, SOFT } from './ui'
 
 type Paint = CanvasRenderingContext2D
 const purse = (g: Game) => { const t = `${g.s.coins ?? 0} coins`; panel(g.c, 4, 4, 84, 24); drawText(g.c, t, 80, 13, { align: 'right' }) }
@@ -255,6 +255,7 @@ export async function contest(g: Game, asked: ContestKind | '', rank: 1 | 2 | 3 
     if (won) sound.play('caught')
     await ui.say(`The winner is… ${best.name}!`)
     if (won) {
+      s.paintings = [{ kind: show, rank, species: mine.species, name: best.name, shiny: mine.shiny }, ...(s.paintings ?? [])].filter((x, i, l) => i < 6 || (x.rank === 4 && l.findIndex((y) => y.kind === x.kind && y.rank === 4) === i))
       const r = ribbonOf(show, rank)
       if (!mine.ribbons?.includes(r)) { (mine.ribbons ??= []).push(r); await ui.say(`${best.name} received the ${r} ribbon!`) }
     }
@@ -263,6 +264,36 @@ export async function contest(g: Game, asked: ContestKind | '', rank: 1 | 2 | 3 
 }
 
 /** Mixes one berry, stirred to the beat: the better the timing, the better the treat. */
+/** A framed picture of a Pokémon that won. */
+export async function painting(g: Game, of: ContestKind | number) {
+  const { s, p, ui } = g, x = typeof of === 'number' ? s.paintings?.[Math.max(0, of - 1)] : s.paintings?.find((y) => y.kind === of && y.rank === 4) ?? s.paintings?.find((y) => y.kind === of)
+  const kind = x && p.species[x.species]
+  if (!x || !kind) return ui.say('The frame is empty. Perhaps a contest winner will be painted one day.')
+  const pic = (x.shiny && kind.sprites.shinyFront) || kind.sprites.front
+  await g.images.load(pic)
+  const close = g.overlay(() => {
+    const c = g.c, w = 88, X = (g.W - w) / 2, Y = Math.max(4, (g.H - 60 - w) / 2), img = g.images.get(pic)
+    ui.screen('#d8c8a8')
+    c.fillStyle = '#8a5a28'; c.fillRect(X - 6, Y - 4, w + 12, w + 8); c.fillStyle = '#e0b048'; c.fillRect(X - 4, Y - 2, w + 8, w + 4); c.fillStyle = '#fbf6e6'; c.fillRect(X, Y + 2, w, w - 4)
+    if (img) { const f = frameOf(img), k = Math.min(1, (w - 8) / Math.max(f.w, f.h)); c.save(); c.filter = 'sepia(.35) saturate(.85)'; c.drawImage(img, 0, 0, f.w, f.h, Math.round(X + (w - f.w * k) / 2), Math.round(Y + (w - f.h * k) / 2), f.w * k, f.h * k); c.restore() }
+  })
+  try { await ui.say(`${x.name} the ${kind.name}, winner of the ${ribbonOf(x.kind, x.rank)} contest.`) } finally { close() }
+}
+/** Berries become powder; the rarer ones make more. */
+export async function crush(g: Game, id: string) {
+  const { ui, p, s } = g, isBerry = (x: string) => !!p.items[x]?.flavour || /berry$/i.test(p.items[x]?.name ?? '')
+  if (!Object.keys(s.bag).some(isBerry)) return ui.say('You have no berries to crush.')
+  const it = await ui.bag((i) => isBerry(i.id))
+  if (!it) return
+  const n = s.bag[it] ?? 0, each = Math.max(10, Math.round((p.items[it].price || 20) / 2)), i = n > 1 ? await ui.choose(['Crush one', `Crush all ${n}`, 'Cancel'], { above: g.H - 50 }) : 0
+  if (i < 0 || i === 2) return
+  const used = i === 1 ? n : 1
+  addItem(s, it, -used)
+  s.vars[id] = Math.min(99_999, (s.vars[id] ?? 0) + used * each)
+  for (let k = 0; k < 3; k++) { g.sound.play('bump'); await g.wait(14) }
+  g.sound.play('item')
+  await ui.say(`That made ${used * each} powder. You now have ${s.vars[id]}.`)
+}
 export async function blend(g: Game) {
   const { ui, p, s, sound, input } = g
   if (!Object.keys(s.bag).some((id) => p.items[id]?.flavour)) return ui.say('You need berries to blend.')

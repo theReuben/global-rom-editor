@@ -57,8 +57,22 @@ const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 /** One dot of a letter: writing, its shadow, the space it takes up, or nothing. Rows of eight are kept last dot first. */
 const dot = (b: Uint8Array, g: number, x: number, y: number) => (u16(b, g + (y >> 3) * 32 + (x >> 3) * 16 + (y & 7) * 2) >> (14 - (x & 7) * 2)) & 3
 /** Fonts: 512 letters of 16 × 16 in four shades, then how wide each is. */
-export function findFonts(b: Uint8Array): { at: number; widths: Uint8Array }[] {
-  const code = [...LETTERS].map((c) => gen3EncodeText(c)![0]), digits = code.slice(52), out: { at: number; widths: Uint8Array }[] = []
+interface RomFont { at: number; widths: Uint8Array; /** Ruby's: 8 × 16 in 16 colours. */ slim?: boolean }
+const code = [...LETTERS].map((c) => gen3EncodeText(c)![0])
+/** Ruby and Sapphire list fourteen fonts by how each is laid out; the eleventh is the one people talk in. */
+function findOlder(b: Uint8Array): RomFont[] {
+  const kinds = [0, 1, 2, 4, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3]
+  for (let o = 0; o + 168 <= b.length; o += 4) {
+    if (b[o] || b[o + 12] !== 1 || b[o + 24] !== 2 || !kinds.every((k, i) => u32(b, o + i * 12) === k && ptr(b, o + i * 12 + 4) !== null) || u32(b, o + 128) !== 0x200040) continue
+    const at = ptr(b, o + 124)!, ends = code.map((c) => { let far = -1; for (let y = 0; y < 16; y++) for (let x = 7; x > far; x--) if (slim(b, at + c * 64, x, y)) { far = x; break } return far + 1 })
+    // Widths are kept near the list, and have to agree with how far each letter reaches.
+    for (let w = Math.max(0, o - 0x4000); w < o + 0x4000 && w + 254 <= b.length; w++) if (b[w + code[0]] === ends[0] && b[w + code[1]] === ends[1] && code.filter((c, i) => b[w + c] === ends[i]).length >= code.length * 0.9) return [{ at, widths: b.slice(w, w + 254), slim: true }]
+  }
+  return []
+}
+const slim = (b: Uint8Array, g: number, x: number, y: number) => { const v = (b[g + y * 4 + (x >> 1)] >> ((x & 1) * 4)) & 15; return v === 15 ? 1 : v === 14 ? 2 : 0 }
+export function findFonts(b: Uint8Array): RomFont[] {
+  const digits = code.slice(52), out: RomFont[] = []
   for (let o = 0x8000; o + 512 <= b.length; o += 4) {
     const w = b[o + digits[0]]
     if (w < 4 || w > 8 || digits.some((d) => b[o + d] !== w && d !== digits[1])) continue
@@ -73,7 +87,7 @@ export function findFonts(b: Uint8Array): { at: number; widths: Uint8Array }[] {
     }
     if (fits >= code.length * 0.9) { out.push({ at: o - 0x8000, widths: b.slice(o, o + 512) }); o += 508 }
   }
-  return out
+  return out.length ? out : findOlder(b)
 }
 
 const PLACES: [string, SceneKind?][] = [['Grass', 'field'], ['Tall grass'], ['Sand'], ['Underwater'], ['Open water', 'water'], ['Pond'], ['Mountain'], ['Cave', 'cave'], ['Building', 'indoor'], ['Plain']]
@@ -96,7 +110,7 @@ export function readRomArt(b: Uint8Array, prefix: string, group: string, files: 
     const px = new Uint8Array(256 * 256), shape = b.subarray(f.at, f.at + 0x4000).join()
     if (seen.has(shape)) continue
     seen.add(shape)
-    for (let g = 0; g < 256; g++) for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = dot(b, f.at + g * 64, x, y); if (v === 1 || v === 2) px[((g >> 4) * 16 + y) * 256 + (g & 15) * 16 + x] = v }
+    for (let g = 0; g < (f.slim ? 254 : 256); g++) for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) { const v = !f.slim ? dot(b, f.at + g * 64, x, y) : x < 8 ? slim(b, f.at + g * 64, x, y) : 0; if (v === 1 || v === 2) px[((g >> 4) * 16 + y) * 256 + (g & 15) * 16 + x] = v }
     const n = seen.size, id = `${prefix}-font${n}`, file = `rom/fonts/${n}.png`
     const letters = Object.fromEntries([...LETTERS, ...MORE].flatMap((c) => { const e = gen3EncodeText(c); return e?.length === 1 && f.widths[e[0]] > 0 && f.widths[e[0]] <= 16 ? [[c, [e[0], f.widths[e[0]]] as [number, number]]] : [] }))
     files.set(file, writePng(256, 256, px, [[0, 0, 0], [56, 56, 56], [216, 216, 216]]))

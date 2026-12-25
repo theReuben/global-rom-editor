@@ -259,7 +259,7 @@ export function people(label: string, t: StoryPlace, lady: Lady | null): Block[]
   if (/CapeBrink\w*_StarterTutor$|^S_\w*_StarterTutor$/.test(label)) {
     const line = (k: string, move = '') => say(t.text(`Text_${k}`, (q) => (q === 'STR_VAR_2' ? move : '{lead}')) || (OWN[k] ?? '').replace('%', move))
     const taught = [['VENUSAUR', 'FRENZY_PLANT', 'Frenzy Plant'], ['CHARIZARD', 'BLAST_BURN', 'Blast Burn'], ['BLASTOISE', 'HYDRO_CANNON', 'Hydro Cannon']].flatMap(([sp, mv, called]) => {
-      const species = t.species(`SPECIES_${sp}`), move = t.move(`MOVE_${mv}`)
+      const species = t.species(`SPECIES_${sp}`), move = t.move(`MOVE_${mv}`) || t.spelled?.(called) || ''
       return species && move ? [{ species, move, called, done: sw(`ex-taught-${mv.toLowerCase().replace('_', '-')}`, `Taught ${called}`) }] : []
     })
     if (!taught.length) return null

@@ -1,5 +1,5 @@
 /** Everything a save file remembers. */
-import { emptyMap, type Amount, type Block, type Condition, type ContestKind, type Dir, type Project } from './project'
+import { emptyMap, type Amount, type Block, type Condition, type ContestKind, type Dir, type Project, type TallyKind } from './project'
 import type { MazeState } from './series'
 import type { Nursery } from './nursery'
 import { sizeOf, type Mon } from './battle/mon'
@@ -48,6 +48,11 @@ export interface GameState {
   maze?: MazeState
   safari?: { balls: number; steps: number; then: Block[] }
   roaming?: { mon: Mon; map: string }[]
+  tally?: Partial<Record<TallyKind, number>>
+  /** Contest winners, newest first. */
+  paintings?: { kind: ContestKind; rank: number; species: string; name: string; shiny: boolean }[]
+  /** How far one can see in a dark place that events have lit. */
+  light?: { map: string; percent: number }
   /** Every party that made it. */
   fame?: { seconds: number; party: { species: string; name: string; level: number; shiny: boolean }[] }[]
   /** Where an Escape Rope leads: the way into this cave. */
@@ -141,6 +146,7 @@ export function amountOf(s: GameState, kind: Amount, id = ''): number {
     case 'trained': return Object.values(front(s)?.evs ?? {}).reduce((a, b) => a + b, 0)
     case 'flair': return front(s)?.flair?.[id as ContestKind] ?? 0
     case 'owned': return Object.keys(s.owned).length
+    case 'tally': return id === 'fame' ? Math.max(s.tally?.fame ?? 0, s.fame?.length ?? 0) : (s.tally?.[id as TallyKind] ?? 0)
     case 'size': { const m = front(s); return m ? sizeOf(m, kinds.get(s)?.[m.species]?.height ?? 1) : 0 }
     case 'talent': return Object.values(front(s)?.ivs ?? {}).reduce((a, b) => a + b, 0)
     case 'x': return s.x
@@ -170,6 +176,7 @@ function test(s: GameState, c: Condition): boolean {
     case 'text': return is(plain(s.texts[c.id] ?? '') === plain(c.word ?? ''))
     case 'nature': return is(front(s)?.nature === c.id)
     case 'named': return is(!!front(s)?.nickname)
+    case 'painting': return is(!!s.paintings?.some((x) => x.kind === c.id && x.rank === 4))
     case 'ribbon': return is(!!front(s)?.ribbons?.includes(c.id))
   }
   const v = amountOf(s, c.kind, c.id), n = c.than ? (s.vars[c.than] ?? 0) : Number(c.value ?? 0)
@@ -186,6 +193,7 @@ export function dayTime(s: GameState): number {
   return d.getHours() + d.getMinutes() / 60
 }
 
+export const count = (s: GameState, k: TallyKind) => { (s.tally ??= {})[k] = amountOf(s, 'tally', k) + 1 }
 export function addItem(s: GameState, id: string, n: number) {
   const v = Math.max(0, Math.min(999, (s.bag[id] ?? 0) + n))
   if (v) s.bag[id] = v

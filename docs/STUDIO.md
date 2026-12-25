@@ -143,6 +143,12 @@ before the map is seen.
   `extras.ts` rebuilds the small side scenes: the fan club, reporters,
   phrase-picking and size records. Contests, coin games, Secret Bases and link play use the studio's
   own versions (`engine/attractions.ts`, `engine/friends.ts`).
+- **Tutors:** ROMs number tutor moves separately; `findTutors` finds the list by
+  who can learn them. Menus with a price on each line become a shop or lessons.
+- **Berry powder:** the original makes it with friends. Here the person who
+  wants it lends a crusher (`crush`).
+- **Light:** gyms that brighten with each win use `light`, which lasts until the
+  player leaves. Contest winners are painted for the museum by themselves.
 - **Furniture:** dolls use their sprites; everything else is drawn from the top
   layer of the Secret Base tiles (`furniturePic`). It can stand, lie flat or hang
   on a wall, and fill several squares. `rom-decor.ts` finds the list in a ROM.
@@ -318,8 +324,8 @@ and rebuilt before use (`readMon`).
 - Frames replace plain boxes only; coloured boxes, such as HP, stay as they are.
 - Own fonts: TTF, OTF, WOFF, or a sheet 16 letters across. Anything a font
   lacks falls back to the built-in letters. From a ROM,
-  `rom-screens.ts` finds all three by shape; Ruby and Sapphire keep their font
-  another way, so it isn't brought.
+  `rom-screens.ts` finds all three by shape; Ruby and Sapphire list their fonts
+  another way, which `findOlder` reads.
 
 ## Opening scene
 `engine/opening.ts` draws `project.opening`: shots of pictures that go from one

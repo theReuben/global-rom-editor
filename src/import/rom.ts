@@ -27,7 +27,7 @@ import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, til
 import { RomScripts, type Told } from './rom-scripts'
 import { Cpp } from './cpp'
 import { addCall, formsOf, skyOf, storyteller, waysUp, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
-import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findRests, findFerry, findLists, findStarters, findTrades, findTrees, RomLines, weather } from './rom-story'
+import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findRests, findFerry, findLists, findStarters, findTrades, findTrees, findTutors, RomLines, weather } from './rom-story'
 import { unstick } from './story'
 import { mapSong, romMusic } from './music'
 import { NATURES } from '../engine/battle/formulas'
@@ -113,6 +113,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     }
   }
   for (const l of g.speciesFields.find((f) => f.key === 'tmhm')?.flagLabels ?? []) { const m = /^([TH]M\d+) (.+)$/.exec(l), at = m && g.moves.find((x) => x.name === m[2]); if (m && at && moveIds.has(at.id)) machines.set(m[1], moveIds.get(at.id)!) }
+  const tutors = wide ? null : findTutors(bytes, (n) => moveIds.has(n))
   const BALLS: Record<string, number> = { pokeball: 1, greatball: 1.5, ultraball: 2, masterball: 255 }
   /** What an item does, from the flags the game itself keeps (item_effects.h). */
   const medicine = (e: Uint8Array | null | undefined): ItemEffect | null => {
@@ -189,6 +190,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       sprites: { front, back: back || front, shinyFront: shiny('speciesSprite', `${dir}/shiny-front.png`), shinyBack: shiny('speciesSpriteBack', `${dir}/shiny-back.png`), ...(icon ? { icon: draw(`${dir}/icon.png`, icon.pic, icon.colours) } : {}) },
     }
     if (machines.size && Array.isArray(r.tmhm)) { const list = [...machines.values()]; s.teach = [...new Set((r.tmhm as boolean[]).flatMap((on, k) => (on && list[k] ? [list[k]] : [])))] }
+    if (tutors && s.teach) s.teach = [...new Set([...s.teach, ...tutors.of(e.id).map((n) => moveIds.get(n)!)])]
     const learn = own?.teach(e.id)
     if (learn && machines.size) { const can = new Set(learn.map((n) => moveIds.get(n))); s.teach = [...new Set(machines.values())].filter((m) => can.has(m)) }
     const cry = cryOf(e.id)
@@ -637,7 +639,9 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         cpp: new Cpp(), have: new Set(), files, bytes: async () => null, read: async () => '', note, trainers, tree: () => '', tick: async (d) => say('Reading the story', 0.94 + d * 0.02),
         species: (c) => (/\d$/.test(c) && !/^SPECIES_[A-Z]/.test(c) ? (monIds.get(num(c)) ?? '') : ([...monIds.values()].find((k) => toID(species[k]?.name ?? '') === spelled(c)) ?? '')),
         character: (c) => cast.get(/^OBJ_EVENT_GFX_\d+$/.test(c) ? num(c) : F.looks.indexOf(c.replace('OBJ_EVENT_GFX_', ''))) ?? '',
-        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? furniture(c) : /^ITEM_(?!N\d+$)[A-Z]/.test(c) ? (items[spelled(c)] ? spelled(c) : '') : itemId(num(c))),
+        move: (c) => moveIds.get(num(c)) ?? '', ...(wide ? {} : { tutor: (n: number) => moveIds.get(tutors?.moves[n] ?? 0) ?? '' }),
+        spelled: (l, what) => (what ? Object.values(items) : [...moveIds.values()].map((id) => ({ id, name: moves[id]?.name ?? '' }))).find((x) => x.id === toID(l) || toID(x.name) === toID(l))?.id ?? '',
+        item: (c) => (/^DECOR/.test(c) ? furniture(c) : /^ITEM_(?!N\d+$)[A-Z]/.test(c) ? (items[spelled(c)] ? spelled(c) : '') : itemId(num(c))),
         song: (c) => heard.id(/^\d+$/.test(c) ? Number(c) : F.songs.indexOf(c)),
       }
       const pack: StoryPack = { objects: {}, events: {}, switches: {}, variables: {}, on: [], badges: [] }
@@ -747,11 +751,10 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
           while (todo.length) {
             const l = todo.shift()!, body = seen.has(l) ? [] : (lines.find(l)?.[0] ?? []), cost = value(body, '0x8008'), what = value(body, '0x8009')
             seen.add(l)
-            if (cost > 0 && what > 0) { const it = itemId(what); if (it && items[it] && !stock.some(([x]) => x === it)) stock.push([it, cost]); continue }
+            if (cost > 0 && what > 0) { const it = d.shelf < 2 ? furniture(`DECOR_N${what}`) : itemId(what); if (it && items[it] && !stock.some(([x]) => x === it)) stock.push([it, cost]); continue }
             for (const x of body) { const to = /^(?:goto|goto_if\w*) .*?(S_[0-9A-F]+)$/.exec(x)?.[1]; if (to) todo.push(to) }
           }
-          // The first two counters sell furniture, which has numbers of its own.
-          if (d.shelf >= 2 && stock.length) shelves.set(String(d.shelf), stock)
+          if (stock.length) shelves.set(String(d.shelf), stock)
         }
         const gift = (x: string) => (items[x] ? x : '')
         // The maze is laid from sixteen small squares that nothing leads to.
@@ -781,7 +784,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
   const screens = readRomArt(bytes, P, title, files, note)
   const pack: Pack = {
     ...(Object.keys(screens.art).length ? { art: screens.art, look: { scenes: screens.scenes } } : {}),
-    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('4')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, ...(story ? { story } : {}), audio: heard.audio, music: heard.music,
+    format: 1, id: P, name: title, version: code || 'ROM', hash: await hashOf([['rom', bytes], ['reader', new TextEncoder().encode('5')]]), species, characters, trainers, items, ...(Object.keys(moves).length ? { moves } : {}), tilesets, maps, switches, ...(story ? { story } : {}), audio: heard.audio, music: heard.music,
     credits: [{ what: `Pokémon, characters, maps and music from the ROM “${title}”`, who: 'Its original creators' }, { what: 'Pokémon', who: 'Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project.' }],
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }

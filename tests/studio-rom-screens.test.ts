@@ -45,6 +45,16 @@ describe('screens in a ROM', () => {
     expect(pixelsOf(files.get(art[s.field!].file)!)).toMatchObject({ w: 240, h: 112 })
     expect(said).toEqual(['text box frames', 'fonts'])
   })
+  it('reads the older games’ font from their list of fonts', () => {
+    const b = new Uint8Array(0x10000), at = 0x2000, w = 0x1200
+    ;[0, 1, 2, 4, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3].forEach((k, i) => b.set([k, 0, 0, 0, ...ptr(i === 10 ? at : 0x9000), 0x40, 0, 0x20, 0], 0x1000 + i * 12))
+    for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789') { const n = gen3EncodeText(c)![0], wide = c === 'i' ? 2 : 6; for (let x = 0; x < wide; x++) b[at + n * 64 + (x >> 1)] |= 15 << ((x & 1) * 4); b[w + n] = wide }
+    expect(findFonts(b)).toMatchObject([{ at, slim: true }])
+    const { art } = readRomArt(b, 'rom-x', 'Test', new Map(), () => {})
+    expect(art['rom-x-font1'].letters).toMatchObject({ A: [0xbb, 6], i: [0xdd, 2] })
+    b.fill(1, w, w + 254)
+    expect(findFonts(b)).toEqual([])
+  })
   it('believes a font only when its letters are as wide as it says', () => {
     expect(findFonts(font()).map((f) => f.at)).toEqual([0x2000])
     expect(findFonts(font(false))).toEqual([])

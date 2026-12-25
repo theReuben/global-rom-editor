@@ -30,6 +30,8 @@ const NOW: Record<string, string> = {
   StartLegendaryBattle: 'BattleSetup_StartLegendaryBattle', StartRayquazaBattle: 'BattleSetup_StartLegendaryBattle', StartSouthernIslandBattle: 'BattleSetup_StartLatiBattle',
   AreLeadMonEVsMaxedOut: 'Special_AreLeadMonEVsMaxedOut', GivLeadMonEffortRibbon: 'GiveLeadMonEffortRibbon', LeadMonNicknamed: 'IsLeadMonNicknamedOrNotEnglish', BeginCyclingRoadChallenge: 'Special_BeginCyclingRoadChallenge', ViewWallClock: 'Special_ViewWallClock', ShowDiploma: 'Special_ShowDiploma',
   GetPartyMonSpecies: 'ScriptGetPartyMonSpecies', GetStarterSpecies: 'GetStarterPokemon', DoDeoxysTriangleInteraction: 'DoDeoxysRockInteraction', ShakeScreenInElevator: 'ShakeScreen', DoSealedChamberShakingEffect1: 'DoSealedChamberShakingEffect_Long', DoSealedChamberShakingEffect2: 'DoSealedChamberShakingEffect_Short',
+  CompletedHoennPokedex: 'HasAllHoennMons', SelectMonForNPCTrade: 'ChoosePartyMon', PutZigzagoonInPlayerParty: 'LoadWallyZigzagoon', sub_80C7958: 'LookThroughPorthole', sub_80818A4: 'DoOrbEffect', sub_80818FC: 'FadeOutOrbEffect', sub_8081924: 'Script_FadeOutMapMusic', sub_807E25C: 'DoWhiteFlash',
+  SetDepartmentStoreFloorVar: 'SetDeptStoreFloor', DisplayCurrentElevatorFloor: 'DrawElevatorCurrentFloorWindow', SpawnCameraDummy: 'SpawnCameraObject', RemoveCameraDummy: 'RemoveCameraObject', DoCredits: 'CB2_StartCreditsSequence', GetContestWinnerNick: 'BufferContestWinner',
   ShouldMoveLilycoveFanClubMember: 'IsFanClubMemberFanOfPlayer', GetNumMovedLilycoveFanClubMembers: 'GetNumFansOfPlayerInTrainerFanClub', UpdateMovedLilycoveFanClubMembers: 'TryLoseFansFromPlayTime', sub_810FF48: 'UpdateTrainerFanClubGameClear', sub_810FF60: 'TryGainNewFanFromCounter',
 }
 export class RomLines implements Lines {
@@ -217,6 +219,9 @@ export class RomLines implements Lines {
         case 'compare_var_to_var': test = ['compare', variable(a[0]), variable(a[1])]; break
         case 'checkflag': test = ['flag', flag(a[0])]; break
         case 'checktrainerflag': test = ['trainer', `TRAINER_N${a[0]}`]; break
+        // Ruby and Sapphire have four lights where later games have seven.
+        case 'setflashradius': out.push(`setflashlevel ${a[0] ? a[0] * 2 - 1 : 0}`); break
+        case 'animateflash': put(a[0] && this.f.commands.some((x) => x.startsWith('setflashradius')) ? a[0] * 2 - 1 : a[0]); break
         case 'setvar': put(variable(a[0]), a[1]); break
         case 'addvar': case 'subvar': put(variable(a[0]), a[1]); break
         case 'copyvar': put(variable(a[0]), variable(a[1])); break
@@ -481,4 +486,23 @@ export function findBases(b: Uint8Array, rooms: Map<number, { w: number; h: numb
     if (out.length === 24 && new Set(out.map((x) => x.map)).size === 24) return out
   }
   return []
+}
+
+/**
+ * The moves tutors teach, which they count by themselves. Who can learn them
+ * comes right after, a bit for each move, and that is the second sign.
+ */
+export function findTutors(b: Uint8Array, known: (move: number) => boolean): { moves: number[]; of: (species: number) => number[] } | null {
+  for (let o = 0; o + 1200 < b.length; o += 2) {
+    if (b[o] !== 5 || b[o + 1] || u16(b, o + 2) !== 14 || u16(b, o + 4) !== 25 || u16(b, o + 6) !== 34) continue
+    const moves: number[] = []
+    while (moves.length < 32 && known(u16(b, o + moves.length * 2))) moves.push(u16(b, o + moves.length * 2))
+    for (let n = moves.length; n >= 8; n--) {
+      const size = n > 16 ? 4 : 2, at = (o + n * 2 + size - 1) & ~(size - 1), bits = (i: number) => (size === 4 ? u32(b, at + i * 4) : u16(b, at + i * 2))
+      let some = 0, bad = bits(0) !== 0 || new Set(moves.slice(0, n)).size !== n
+      for (let i = 1; i < 252 && !bad; i++) { if (n < size * 8 && bits(i) >= 2 ** n) bad = true; if (bits(i)) some++ }
+      if (!bad && some > 180) return { moves: moves.slice(0, n), of: (i) => moves.slice(0, n).filter((_, k) => at + i * size + size <= b.length && Math.floor(bits(i) / 2 ** k) % 2) }
+    }
+  }
+  return null
 }

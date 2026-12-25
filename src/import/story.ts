@@ -46,6 +46,10 @@ export interface StoryPlace {
   /** A trade someone offers. */
   trade(id: string): { want: string; species: string; nickname: string; words: [string, string] } | null
   move(c: string): string
+  /** The move or item this menu entry names. */
+  spelled?(label: string, what?: 'item'): string
+  /** The move a tutor counts as this one. */
+  tutor?(n: number): string
   /** What's said about each nature. */
   natures?: Record<string, string>
   kanto?: boolean
@@ -66,7 +70,7 @@ export interface StoryPlace {
 }
 
 /** `steps`: the amount only matters by which of these it has reached. `any` and `prize`: an item picked in play. */
-export type Val = { c: string } | { yes: number; no: number; when: Condition } | { amount: Condition; steps?: number[] } | { any: string[] } | { prize: string; items: string[] } | { battle: true } | null
+export type Val = { c: string } | { yes: number; no: number; when: Condition } | { amount: Condition; steps?: number[]; roll?: [number, number] } | { any: string[] } | { prize: string; items: string[] } | { battle: true } | null
 type Env = Map<string, Val>
 interface Out { list: Block[]; env: Env | null }
 
@@ -77,14 +81,18 @@ const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 
 /** Things that only matter to the original's own workings. */
 const QUIET = new Set(('setworldmapflag set_gym_trainers lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor closebraillemessage incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setescapewarp setdivewarp setholewarp setwarp ' +
   'normalmsg signmsg braillemessage_wait nop1 callnative set_gym_trainers_frlg initrotatingtilepuzzle turnrotatingtileobjects freerotatingtilepuzzle ' +
-  'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents setflashlevel animateflash messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
-const SPECIAL_QUIET = /^(QuestLog_\w+|HelpSystem_\w+|GetElevatorFloor|DrawElevatorCurrentFloorWindow|CloseElevatorCurrentFloorWindow|AnimateElevator|InitElevatorFloorSelectMenuPos|SetFlavorTextFlagFromSpecialVars|GetQuestLogState|CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState|CloseLink|SaveGame|IsWirelessAdapterConnected|\w*UnionRoom\w*|\w*WonderCard\w*|\w*WonderNews\w*|\w*Ereader\w*|IsBadEggInParty|DoesPartyHaveEnigmaBerry|IsEnigmaBerryValid|DisableMsgBoxWalkaway|SetWalkingIntoSignVars|FadeOutOrbEffect|\w*LotteryCorner\w*|TryPut\w+OnAir|\w*DeptStore\w*|(Show|Remove|Scroll|Close)\w*(Records?|Points|Icon|Vendor|Tutor)\w*(Window|Menu)|SetChampionSaveWarp|ClearLinkContestFlags|ResetHealLocationFromDewford|UpdateTrainerCardPhotoIcons|LoadWallyZigzagoon|LookThroughPorthole)$/
+  'moveobjectoffscreen setobjectpriority resetobjectpriority putitemaway vsseeker_rematchid getbraillestringwidth ' +
+  'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
+const SPECIAL_QUIET = /^(QuestLog_\w+|HelpSystem_\w+|GetElevatorFloor|DrawElevatorCurrentFloorWindow|CloseElevatorCurrentFloorWindow|AnimateElevator|InitElevatorFloorSelectMenuPos|SetFlavorTextFlagFromSpecialVars|GetQuestLogState|CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState|CloseLink|SaveGame|IsWirelessAdapterConnected|\w*UnionRoom\w*|\w*WonderCard\w*|\w*WonderNews\w*|\w*Ereader\w*|IsBadEggInParty|DoesPartyHaveEnigmaBerry|IsEnigmaBerryValid|DisableMsgBoxWalkaway|SetWalkingIntoSignVars|FadeOutOrbEffect|\w*LotteryCorner\w*|TryPut\w+OnAir|\w*DeptStore\w*|(Show|Remove|Scroll|Close)\w*(Records?|Points|Icon|Vendor|Tutor)\w*(Window|Menu)|SetChampionSaveWarp|ClearLinkContestFlags|ResetHealLocationFromDewford|UpdateTrainerCardPhotoIcons|LoadWallyZigzagoon|LookThroughPorthole|GetBattleFrontierTutorMoveIndex|Field_AskSaveTheGame|BrailleCursorToggle|DoBrailleWait|UpdatePickStateFromSpecialVar8005|\w*HelpContext\w*|ReturnToListMenu|\w*(TradeSeat|ColosseumPlayerSpot)\w*|LoopWingFlapSound|\w*EReaderTrainer\w*|Animate(Teleporter|P[Cc])\w*|\w*(Contest|Quiz|Favor)Lady\w*|\w*QuestLogEvent|CallFrontierUtilFunc|ReducePlayerPartyToSelectedMons|DoSpecialTrainerBattle)$/
 
 const id = (name: string) => `ex-${name.toLowerCase().replace(/^(flag|var)_/, '').replace(/_/g, '-')}`
 /** "FLAG_RESCUED_BIRCH" reads as "Rescued birch". */
 const plain = (name: string) => { const s = name.replace(/^(FLAG|VAR)_/, '').replace(/_/g, ' ').toLowerCase(); return s[0].toUpperCase() + s.slice(1) }
 /** ROMs only have furniture's number, and items are numbered too. */
 const furnishing = (x: string) => (/^\d+$/.test(x) ? `DECOR_N${x}` : x)
+/** How much of the screen each step of darkness leaves (sFlashLevelToRadius). */
+const LIGHTS = [200, 72, 64, 56, 48, 40, 32, 24, 0].map((r, i) => (i ? Math.round((r / 288) * 100) : 100))
+const KINDS = ['cool', 'beauty', 'cute', 'smart', 'tough'] as const
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
@@ -106,7 +114,7 @@ export function unstick(events: Record<string, SharedEvent>) {
 }
 
 /** Makes sense only between consoles, or with a card reader. */
-const FAR = /^(\w*(Wonder ?card|EonTicket|Ereader|BerryCrush|BerryPowder|DodrioBerryPicking|PokemonJump|Walda|WirelessMinigame|RecordMixing|LinkBattle|CableClub|Wireless|Union|MysteryGift|Apprentice)\w*|GetPokeNewsActive|IsTrainerRegistered|SwapRegisteredBike|StartWallClock|InitSecretBaseDecorationSprites|RotatingGate_\w+|ShouldTryGetTrainerScript|ResetSSTidalFlag|GetLilycoveSSTidalSelection|ResetTrickHouseNuggetFlag|OpenPokenavForTutorial|SetMauvilleOldManObjEventGfx|SetLilycoveLadyGfx|GetSlotMachineId|GetRandomSlotMachineId|ScriptCheckFreePokemonStorageSpace|GetFirstFreePokeblockSlot|SaveMuseumContestPainting|SetMewAboveGrass|DestroyMewEmergingGrassSprite|CheckPlayerHasSecretBase|GetSecretBaseOwnerAndState|SetSootopolisGymCrackedIceMetatiles|SetIcefallCaveCrackedIceMetatiles|ShouldDoBrailleRegicePuzzle|UpdateBattlePointsWindow|ShowContestPainting|ForcePlayerToStartSurfing|SeafoamIslandsB4F_CurrentDumpsPlayerOnLand)$/
+const FAR = /^(\w*(Wonder ?card|EonTicket|Ereader|BerryCrush|BerryPowder|DodrioBerryPicking|PokemonJump|Walda|WirelessMinigame|RecordMixing|LinkBattle|CableClub|Wireless|Union|MysteryGift|Apprentice)\w*|GetPokeNewsActive|IsTrainerRegistered|SwapRegisteredBike|StartWallClock|InitSecretBaseDecorationSprites|RotatingGate_\w+|ShouldTryGetTrainerScript|ResetSSTidalFlag|GetLilycoveSSTidalSelection|ResetTrickHouseNuggetFlag|OpenPokenavForTutorial|SetMauvilleOldManObjEventGfx|SetLilycoveLadyGfx|GetSlotMachineId|GetRandomSlotMachineId|ScriptCheckFreePokemonStorageSpace|GetFirstFreePokeblockSlot|SaveMuseumContestPainting|SetMewAboveGrass|DestroyMewEmergingGrassSprite|CheckPlayerHasSecretBase|GetSecretBaseOwnerAndState|SetSootopolisGymCrackedIceMetatiles|SetIcefallCaveCrackedIceMetatiles|ShouldDoBrailleRegicePuzzle|UpdateBattlePointsWindow|ShowContestPainting|GetNameOfEnigmaBerryInPlayerParty|sub_80(C5568|EB7C4|64EAC|64ED4|83B90|83B5C|BBDD0)|ResetTrickHouseEndRoomFlag|ForcePlayerToStartSurfing|SeafoamIslandsB4F_CurrentDumpsPlayerOnLand)$/
 
 export class Story {
   private pending = ''
@@ -127,7 +135,7 @@ export class Story {
   /** A whole script as an event. */
   event(label: string): Block[] {
     this.budget = 4000
-    this.dark = false
+    this.dark = this.crushed = false
     this.stack = []
     const { list } = this.play(label, new Map(), 0)
     return tidy(done(list))
@@ -151,6 +159,40 @@ export class Story {
     if (this.stack.includes(label)) return { list: [{ t: 'shared', id: this.share(label) }], env: null }
     this.stack.push(label)
     try { return this.from(at[0], at[1], env, depth) } finally { this.stack.pop() }
+  }
+  /** The original makes powder with friends; here whoever wants it lends a crusher. */
+  private crusher(): Block[] {
+    const powder = this.number('VAR_BERRY_POWDER')
+    if (this.crushed) return []
+    this.crushed = true
+    return [{ t: 'ask', text: `You have {var:${powder}} berry powder. Use the berry crusher?`, yes: [{ t: 'crush', id: powder }], no: [] }]
+  }
+  private crushed = false
+  /** A script that does nothing but count which trainers are beaten: where it counts, and who. */
+  private tallying(label: string): [string, string[]] | null {
+    const at = this.t.find(label)
+    if (!at) return null
+    const start = at[0].slice(at[1]).findIndex((l) => l && !/::?$/.test(l)) + at[1]
+    if (!/^setvar VAR_0x8\w+, 0$/.test(at[0][start]?.replace(/\s+/g, ' ') ?? '')) return null
+    const into = /VAR_\w+/.exec(at[0][start])![0], who: string[] = []
+    let [lines, i] = [at[0], start + 1]
+    for (let n = 0; n < 200 && i < lines.length; n++, i++) {
+      const l = lines[i].replace(/\s+/g, ' ')
+      if (!l || /::?$/.test(l) || l === `addvar ${into}, 1`) continue
+      if (l === 'return') return who.length > 2 ? [into, who] : null
+      const on = /^goto (\w+)$/.exec(l), t = /^goto_if_not_defeated (\w+), \w+$/.exec(l), k = t ? this.t.trainer(t[1]) : ''
+      if (on) { const to = this.t.find(on[1]); if (!to) return null; lines = to[0]; i = to[1] - 1; continue }
+      if (!k) return null
+      who.push(k)
+    }
+    return null
+  }
+  /** A script that only sees to how bright a place is. */
+  private lights(label: string): boolean {
+    const body = (l: string): string[] => { const at = this.t.find(l), out: string[] = []; for (let i = at?.[1] ?? 0; at && i < at[0].length && out.length < 60; i++) { const x = at[0][i]; if (/^(return|end|goto \w+)$/.test(x)) break; out.push(x) } return out }
+    const own = body(label), glows = (l: string[]) => l.some((x) => /^(setflashlevel|animateflash)\b/.test(x))
+    if (own.some((x) => /^(msgbox|message|giveitem|setflag|trainerbattle|applymovement|warp)/.test(x))) return false
+    return glows(own) || own.some((x) => { const to = /^goto_if_\w+ .*?(\w+)$/.exec(x)?.[1]; return !!to && glows(body(to)) })
   }
   /** Makes a script an event of its own. */
   private share(label: string): string {
@@ -231,6 +273,13 @@ export class Story {
       if (op === 'goto') { const r = this.play(a[0], env, depth + 1); return { list: [...list, ...r.list], env: r.env } }
       if (op === 'call') {
         if (/PkmnCenterNurse(_Frlg)?$/.test(a[0])) { push(...NURSE()); continue }
+        if (this.lights(a[0])) { push({ t: 'shared', id: this.share(a[0]) }); for (const k of [...env.keys()]) if (/^VAR_0x8/.test(k)) env.delete(k); continue }
+        const tally = this.tallying(a[0])
+        if (tally) {
+          const k = this.number('VAR_TRAINERS_BEATEN')
+          push({ t: 'var', id: k, op: 'set', value: 0 }, ...tally[1].map((x): Block => ({ t: 'if', cond: { kind: 'beaten', id: x, value: true }, then: [{ t: 'var', id: k, op: 'add', value: 1 }], else: [] })))
+          set(tally[0], { amount: { kind: 'var', id: k } }); continue
+        }
         const r = this.sub(a[0], env, depth)
         push(...r)
         continue
@@ -317,11 +366,17 @@ export class Story {
           const src = env.get(a[1]), other = src && 'amount' in src && src.amount.kind === 'var' && !src.amount.and ? src.amount.id : !src && this.kept(a[1]) ? this.number(a[1]) : ''
           const v = env.get(a[1]) ?? null
           set(a[0], v ?? (this.kept(a[1]) ? { amount: { kind: 'var', id: this.number(a[1]) } } : a[1] === 'VAR_FACING' ? { c: 'VAR_FACING' } : null))
-          if (this.kept(a[0])) { const n = this.num(env, a[1]); if (n !== null) push({ t: 'var', id: this.number(a[0]), op: 'set', value: n }); else if (other) push({ t: 'var', id: this.number(a[0]), op: 'set', value: 0, from: other }); else this.t.left('copying a number') }
+          if (this.kept(a[0])) { const n = this.num(env, a[1]); if (n !== null) push({ t: 'var', id: this.number(a[0]), op: 'set', value: n }); else if (other) push({ t: 'var', id: this.number(a[0]), op: 'set', value: 0, from: other }); else if (/^VAR_0x8/.test(a[1])) push({ t: 'var', id: this.number(a[0]), op: 'set', value: 0, from: this.number(`VAR_ASIDE_${a[1].slice(6)}`) }); else if (/^VAR_/.test(a[1])) this.t.left('copying a number') }
           continue
         }
-        case 'addvar': case 'subvar': { const n = this.num(env, a[1]); if (this.kept(a[0]) && n !== null) push({ t: 'var', id: this.number(a[0]), op: 'add', value: op === 'addvar' ? n : -n }); env.delete(a[0]); continue }
-        case 'random': { const n = this.num(env, a[0]) ?? 2, k = this.number('VAR_ROLL'); push({ t: 'var', id: k, op: 'random', value: n }); set(RESULT, { amount: { kind: 'var', id: k } }); continue }
+        case 'addvar': case 'subvar': {
+          const n = this.num(env, a[1]), was = env.get(a[0])
+          // Something picked at random is one of the numbers that follow on from here.
+          if (was && 'amount' in was && was.roll && n !== null && !this.kept(a[0])) { const by = op === 'addvar' ? n : -n; push({ t: 'var', id: was.amount.id, op: 'add', value: by }); set(a[0], { amount: was.amount, roll: [was.roll[0] + by, was.roll[1]] }); continue }
+          const settled = this.num(env, a[0])
+          if (n !== null && settled !== null && !this.kept(a[0]) && was) { set(a[0], { c: String(settled + (op === 'addvar' ? n : -n)) }); continue }
+          if (this.kept(a[0]) && n !== null) push({ t: 'var', id: this.number(a[0]), op: 'add', value: op === 'addvar' ? n : -n }); env.delete(a[0]); continue }
+        case 'random': { const n = this.num(env, a[0]) ?? 2, k = this.number('VAR_ROLL'); push({ t: 'var', id: k, op: 'random', value: n }); set(RESULT, { amount: { kind: 'var', id: k }, roll: [0, n] }); continue }
         case 'setflag': case 'clearflag': push(...this.setFlag(a[0], op === 'setflag')); continue
         case 'settrainerflag': case 'cleartrainerflag': { const k = this.t.trainer(this.raw(env, a[0])); if (k) push({ t: 'beat', trainer: k, on: op === 'settrainerflag' }); continue }
         case 'checktrainerflag': { const k = this.t.trainer(this.raw(env, a[0])); set(RESULT, k ? { yes: 1, no: 0, when: { kind: 'beaten', id: k, value: true } } : { c: '0' }); continue }
@@ -329,10 +384,13 @@ export class Story {
         case 'checkplayergender': set(RESULT, { yes: this.t.number('MALE') ?? 0, no: this.t.number('FEMALE') ?? 1, when: { kind: 'look', id: this.t.boy, value: true } }); continue
         case 'giveitem': case 'additem': case 'giveitem_msg': case 'finditem': {
           const k = op === 'giveitem_msg' ? 1 : 0, it = this.raw(env, a[k]), one = env.get(a[k])
-          if (one && 'any' in one) push({ t: 'giveItem', item: one.any[0], qty: 1, any: one.any })
+          const rolled = one && 'amount' in one && one.roll ? Array.from({ length: one.roll[1] }, (_, j) => this.t.item(String(one.roll![0] + j))).filter(Boolean) : []
+          if (rolled.length) push({ t: 'giveItem', item: rolled[0], qty: 1, any: rolled })
+          else if (one && 'any' in one) push({ t: 'giveItem', item: one.any[0], qty: 1, any: one.any })
           else if (one && 'prize' in one) push(...one.items.map((x, i): Block => ({ t: 'if', cond: { kind: 'var', id: one.prize, op: '=', value: i + 1 }, then: [{ t: 'giveItem', item: x, qty: 1 }], else: [] })))
           else if (this.isItem(it) && it !== 'ITEM_NONE') { const item = this.t.item(it); if (item) push({ t: 'giveItem', item, qty: this.num(env, a[k + 1] ?? '1') || 1 }) }
-          else this.t.left('presents chosen by code')
+          // The bag never fills up, so nothing is ever held back for later.
+          else if (!/VAR_(POKELOT|LOTTERY)_PRIZE/.test(lines.slice(Math.max(0, i - 3), i + 1).join())) this.t.left('presents chosen by code')
           set(RESULT, { c: '1' })
           continue
         }
@@ -342,6 +400,13 @@ export class Story {
           set(RESULT, { c: '1' })
           continue
         }
+        case 'setflashlevel': case 'animateflash': { const n = this.num(env, a[0]); if (n !== null) push({ t: 'light', percent: LIGHTS[n] ?? 0, ...(op === 'setflashlevel' ? { now: true } : {}) }); continue }
+        case 'showcontestpainting': case 'showcontestwinner': {
+          const n = this.num(env, a[0]) ?? 0
+          this.dark = false
+          push({ t: 'fade', to: 'clear', ms: 300 }, { t: 'painting', of: n >= 9 ? KINDS[n - 9] ?? 1 : Math.max(1, n) }); continue
+        }
+        case 'getpricereduction': set(RESULT, { c: '0' }); continue
         case 'showmonpic': { const s = this.t.species(this.raw(env, a[0])); if (s) push({ t: 'picture', species: s }); continue }
         case 'hidemonpic': push({ t: 'picture', species: '' }); continue
         case 'removeitem': { const it = this.raw(env, a[0]); if (this.isItem(it)) push({ t: 'takeItem', item: this.t.item(it), qty: this.num(env, a[1] ?? '1') || 1 }); set(RESULT, { c: '1' }); continue }
@@ -422,10 +487,28 @@ export class Story {
           // Menus the original draws from code, with an answer like any other.
           const found = a[0] === 'ListMenu' || a[0] === 'ShowScrollableMultichoice' ? this.t.choices(`scroll-${this.num(env, 'VAR_0x8004')}`) : a[0] === 'ShowGlassWorkshopMenu' ? ['Blue Flute', 'Yellow Flute', 'Red Flute', 'White Flute', 'Black Flute', 'Pretty Chair', 'Pretty Desk', 'Exit'] : [], here = this.num(env, 'VAR_0x8004')
           const go = a[0] === 'DrawSeagallopDestinationMenu' ? this.t.ferry.slice(0, 8).map((f, k) => ({ label: f.name, k })).filter((f) => f.label && f.k !== here) : found.map((label, k) => ({ label, k }))
+          /* Moves for Battle Points, and things for berry powder: a price at the end of each. */
+          const priced = a[0] === 'ShowScrollableMultichoice' ? found.flatMap((l) => { const m = /^(.*?\D)\s*([\d,]+)\s*(BP)?$/.exec(l); return m ? [{ name: m[1].trim(), cost: Number(m[2].replace(',', '')), bp: !!m[3] }] : [] }) : []
+          if (priced.length > 3 && priced.length >= found.length - 1) {
+            const moves = priced.flatMap((x) => { const m = x.bp ? this.t.spelled?.(x.name) : ''; return m ? [{ ...x, m }] : [] }), things = priced.flatMap((x) => { const m = x.bp ? '' : this.t.spelled?.(x.name, 'item'); return m ? [{ ...x, m }] : [] })
+            const leave = split([withResult(127)], i + 1)[0], text = question() || 'Which would you like?'
+            if (moves.length) {
+              const points = this.number('VAR_BATTLE_POINTS')
+              return join([...list, { t: 'choose', text, options: [...moves.map((x) => ({ label: `${x.name} ${x.cost} BP`, then: [{ t: 'if', cond: { kind: 'var', id: points, op: '>=', value: x.cost }, then: [{ t: 'teach', move: x.m, then: [{ t: 'var', id: points, op: 'add', value: -x.cost }], else: [] }], else: [{ t: 'say', text: "You don't have enough Battle Points for that." }] } as Block] })), { label: 'Exit', then: leave.list }] }], leave)
+            }
+            if (things.length) push(...this.crusher(), { t: 'say', text }, { t: 'shop', items: things.map((x) => x.m), points: { id: this.number('VAR_BERRY_POWDER'), cost: Object.fromEntries(things.map((x) => [x.m, x.cost])) } })
+            return join([...list, ...leave.list], leave)
+          }
           if (go.length) {
             if (a[0] === 'DrawSeagallopDestinationMenu') go.push({ label: 'Exit', k: 127 })
             const text = question(), outs = split(go.map((o) => withResult(o.k)), i + 1)
             return join([...list, { t: 'choose', text, options: go.map((o, k) => ({ label: o.label, then: outs[k].list })) }], ...outs)
+          }
+          if (a[0] === 'ChooseMonForMoveTutor') {
+            const v = this.raw(env, 'VAR_0x8005'), m = this.t.tutor && /^\d+$/.test(v) ? this.t.tutor(Number(v)) : this.t.move(v)
+            if (!m) { this.t.left('moves that couldn’t be told'); set(RESULT, { c: '0' }); continue }
+            const [yes, no] = split([withResult(1), withResult(0)], i + 1)
+            return join([...list, { t: 'teach', move: m, then: yes.list, else: no.list }], yes, no)
           }
           if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env)
           continue
@@ -525,6 +608,8 @@ export class Story {
   }
 
   private onFlag(name: string, on: boolean): { when: Condition } | boolean {
+    const kind = /^FLAG_(\w+)_PAINTING_MADE$/.exec(name)?.[1].toLowerCase()
+    if (kind) return { when: { kind: 'painting', id: kind, value: on } }
     if (!/^(FLAG|TRAINER_FLAG)_/.test(name)) return !on
     // The ticket itself is what counts here.
     if (/^FLAG_ENABLE_SHIP_/.test(name)) return on
@@ -532,7 +617,7 @@ export class Story {
     return { when: b ? { kind: 'badge', id: b, value: on } : { kind: 'switch', id: this.flag(name), value: on } }
   }
   private setFlag(name: string, on: boolean): Block[] {
-    if (!/^FLAG_/.test(name) || /^FLAG_(HIDE_MAP_NAME_POPUP|0x4|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_(?!\w+_(MATCH_CALL|POKENAV|FIRST_CALL)))/.test(name)) return []
+    if (!/^FLAG_/.test(name) || /^FLAG_(\w+_PAINTING_MADE|HIDE_MAP_NAME_POPUP|0x4|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_(?!\w+_(MATCH_CALL|POKENAV|FIRST_CALL)))/.test(name)) return []
     const b = this.t.badge(name)
     return [b ? { t: 'badge', id: b, on, quiet: true } : { t: 'switch', id: this.flag(name), on }]
   }
@@ -595,7 +680,7 @@ export class Story {
     const on = (f: string, value: boolean): Block => ({ t: 'switch', id: this.flag(f), on: value }), one = (id: string, op: 'set' | 'random' | 'add', value: number): Block => ({ t: 'var', id, op, value })
     const flair = /^CheckLeadMon(Cool|Beauty|Cute|Smart|Tough)$/.exec(name)?.[1]
     if (flair) return yes({ kind: 'flair', id: flair.toLowerCase(), op: '>=', value: 200 })
-    const key = /^FoundAbandonedShipRoom(\d)Key$/.exec(name)?.[1], find = key ? this.t.item(`ITEM_RM_${key}_KEY`) : name === 'FoundBlackGlasses' ? this.t.item('ITEM_BLACK_GLASSES') : ''
+    const key = /^FoundAbandonedShipRoom(\d)Key$/.exec(name)?.[1], find = key ? this.t.item(`ITEM_RM_${key}_KEY`) || this.t.item(`ITEM_ROOM_${key}_KEY`) : name === 'FoundBlackGlasses' ? this.t.item('ITEM_BLACK_GLASSES') : ''
     if (find) return yes({ kind: 'item', id: find, value: true })
     const species = () => this.t.species(this.raw(env, 'VAR_0x8004'))
     switch (name.replace(/^Script_/, '')) {
@@ -617,8 +702,30 @@ export class Story {
         const of = name[0] === 'S' ? 'gBirchDexRatingText' : 'PokedexRating_Text', marks: number[] = []
         for (let n = 10; n <= 200; n += 10) if (this.t.text(`${of}_LessThan${n}`)) marks.push(n)
         const from = (k: number): Block[] => (k >= marks.length ? [{ t: 'say', text: this.t.text(`${of}_${name[0] === 'S' ? 'DexCompleted' : 'Complete'}`) }] : [{ t: 'if', cond: { kind: 'owned', id: '', op: '<=', value: marks[k] - 1 }, then: [{ t: 'say', text: this.t.text(`${of}_LessThan${marks[k]}`) }], else: from(k + 1) }])
-        if (!marks.length) return false
+        if (!marks.length) {
+          // A ROM doesn't say which words are for how many.
+          const rate = ([n, text]: [number, string], other: Block[]): Block[] => [{ t: 'if', cond: { kind: 'owned', id: '', op: '>=', value: n }, then: [{ t: 'say', text }], else: other }]
+          const steps: [number, string][] = [[10, 'You are off to a good start. Look in tall grass everywhere you go!'], [30, 'Good going! Try fishing, too. Water hides plenty of Pokémon.'], [60, 'You are getting the hang of this. Have you tried evolving a few?'], [100, 'A hundred kinds! Few Trainers ever get that far.'], [150, 'Remarkable! Only the rarest are still missing.'], [200, 'Your Pokédex is a wonder. I am proud to have given it to you!']]
+          push(...steps.reduce((l, x) => rate(x, l), [{ t: 'say', text: 'You have only just begun. Go out and meet some Pokémon!' } as Block])); set(into, { c: '0' }); return true
+        }
         push(...from(0)); set(into, { c: '0' }); return true
+      }
+      case 'DoWhiteFlash': push({ t: 'flash' }); return true
+      case 'IsPlayerNotInTrainerTowerLobby': set(into, { c: '1' }); return true
+      case 'HasEnoughBerryPowder': {
+        const powder = this.number('VAR_BERRY_POWDER'), need = this.num(env, 'VAR_0x8004') ?? 1
+        if (need <= 1) push(...this.crusher())
+        return yes({ kind: 'var', id: powder, op: '>=', value: need })
+      }
+      case 'TakeBerryPowder': push(one(this.number('VAR_BERRY_POWDER'), 'add', -(this.num(env, 'VAR_0x8004') ?? 0))); set(into, { c: '1' }); return true
+      case 'UpdateLoreleiDollCollection':
+        for (const [i, d] of ['LORELEI_HOUSE_MEOWTH', 'LORELEI_HOUSE_CHANSEY', 'LORELEIS_HOUSE_NIDORAN_F', 'LORELEI_HOUSE_JIGGLYPUFF', 'LORELEIS_HOUSE_NIDORAN_M', 'LORELEIS_HOUSE_FEAROW', 'LORELEIS_HOUSE_PIDGEOT', 'LORELEIS_HOUSE_LAPRAS'].entries()) push({ t: 'if', cond: { kind: 'tally', id: 'fame', op: '>=', value: (i + 1) * 25 }, then: [on(`FLAG_HIDE_${d}_DOLL`, false)], else: [] })
+        return true
+      case 'StickerManGetBragFlags': {
+        const v = this.number('VAR_THINGS_TO_BRAG_ABOUT')
+        push(one(v, 'set', 0))
+        for (const [i, k] of ['fame', 'eggs', 'links'].entries()) { set(`VAR_0x800${i + 4}`, { amount: { kind: 'tally', id: k } }); push({ t: 'if', cond: { kind: 'tally', id: k, op: '>=', value: 1 }, then: [one(v, 'add', 1 << i)], else: [] }) }
+        set(into, { amount: { kind: 'var', id: v } }); return true
       }
       case 'UpdateShoalTideFlag': {
         // High from 9 to 15 and from 21 to 3.
@@ -715,7 +822,6 @@ export class Story {
       }
       case 'CreateEnemyEventMon': { const s = this.t.species(this.raw(env, 'VAR_0x8004')); this.wild = s ? { species: s, level: this.num(env, 'VAR_0x8005') ?? 5 } : null; return }
       case 'DoInGameTradeScene': return
-      case 'ChooseMonForMoveTutor': { const m = this.t.move(this.raw(env, 'VAR_0x8005')); if (m) push({ t: 'teach', move: m }); set(into, { c: '1' }); return }
       case 'EnterSafariMode': { const z = this.t.safari(''); if (z) push({ t: 'safari', balls: z.balls, steps: z.steps, then: z.exit ? [{ t: 'say', text: "Time's up! Your safari game is over." }, { t: 'warp', ...z.exit }] : [] }); return }
       case 'ExitSafariMode': push({ t: 'safari', balls: 0, steps: 0, then: [] }); return
       case 'ChooseHalfPartyForBattle': set(RESULT, { c: '1' }); return

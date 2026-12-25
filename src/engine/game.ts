@@ -24,7 +24,7 @@ import { FIELD_MOVES, isWater, joins, cellSlot, cellTile, DELTA, kindAt, LAYERS,
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
-import { addItem, adoptState, amountOf, front, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
+import { addItem, adoptState, amountOf, count, front, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { playTogether } from './friends'
 import type { Door } from './link'
 import { contacts, incoming, phoneBook } from './phone'
@@ -499,6 +499,7 @@ export class Game {
     if (!m.indoor && m.backdrop !== 'cave') { this.s.visited[m.id] = true; this.s.outside = m.id }
     this.sky = m.weather ?? ''
     if (!m.dark) { this.s.lit = undefined; this.glow = 0 }
+    if (this.s.light && this.s.light.map !== m.id) this.s.light = undefined
     this.arrived = true
     this.greeted.clear()
     if (this.s.roaming?.length) this.wander()
@@ -677,6 +678,14 @@ export class Game {
   /** How high above the ground the player is, while flying. */
   private lift = 0
   private glow = 0
+  /** How far one can see while the light is changing. */
+  private seen: number | null = null
+  async lighten(percent: number, now = false) {
+    const { s, world } = this, to = percent / 100, from = s.light?.map === world.map.id ? s.light.percent / 100 : world.map.dark ? 0.12 : 1
+    s.light = { map: world.map.id, percent }
+    if (now || from === to || !this.inWorld) return
+    try { for (let i = 1; i <= 24; i++) { this.seen = from + ((to - from) * i) / 24; await this.frame() } } finally { this.seen = null }
+  }
   private async spin() {
     const me = this.world.player, turn: Dir[] = ['down', 'left', 'up', 'right']
     for (let i = 0; i < 24; i++) { me.dir = turn[Math.floor(i / 3) % 4]; await this.frame() }
@@ -865,7 +874,7 @@ export class Game {
       m.met = { map: s.map, level: m.level }
       s.seen[m.species] = s.owned[m.species] = true
       const close = this.overlay(() => this.ui.showcase(kind.sprites.front))
-      try { this.sound.play('caught'); this.cry(m.species); await this.ui.say(`${kind.name} hatched from the egg!`) } finally { close() }
+      try { this.sound.play('caught'); this.cry(m.species); count(this.s, 'eggs'); await this.ui.say(`${kind.name} hatched from the egg!`) } finally { close() }
       await this.offerNickname(m)
     }
   }
@@ -1016,6 +1025,7 @@ export class Game {
   async honour() {
     const { s, p } = this, party = s.party.filter((m) => m.egg === undefined)
     if (!party.length) return
+    count(s, 'fame')
     ;(s.fame ??= []).push({ seconds: s.seconds, party: party.map((m) => ({ species: m.species, name: monName(p, m), level: m.level, shiny: m.shiny })) })
     if (s.fame.length > 50) s.fame.shift()
     this.sound.music(musicFor(p, 'victory'))
@@ -1411,7 +1421,7 @@ export class Game {
     draw(true)
     if (this.sunlit) multiply(c, W, H, lightAt(dayTime(this.s)))
     if (this.sky) drawWeather(c, W, H, this.sky, this.ticks, camX, camY)
-    if (world.map.dark) this.drawDark(Math.round(me.x * TILE + ox + 8 - camX), Math.round(me.y * TILE + oy - camY))
+    if (world.map.dark || this.s.light) this.drawDark(Math.round(me.x * TILE + ox + 8 - camX), Math.round(me.y * TILE + oy - camY))
     for (const { e, q } of people) if (e.emote) { const x = Math.round((e.x + q.dx) * TILE - camX), y = Math.round((e.y + q.dy) * TILE - camY); panel(c, x - 1, y - 32, 18, 18, '#e8e4f0'); drawText(c, e.emote, x + 8, y - 27, { color: e.emote === '♪' || e.emote === 'Zz' ? '#4878c8' : e.emote === '…' ? '#605c74' : '#e04848', shadow: null, align: 'center' }) }
     if (this.banner.t > 0) {
       const t = this.banner.t, y = t > 118 ? -((t - 118) * 2) : t < 12 ? -((12 - t) * 2) : 0
@@ -1434,9 +1444,9 @@ export class Game {
   private drawDark(x: number, y: number) {
     const { c, W, H } = this
     // A saved game remembers the light but not how far it had spread.
-    const k = this.s.maze ? 0.12 : this.s.lit ? this.glow || 1 : 0
+    const shown = this.s.light && !this.s.lit ? this.seen ?? this.s.light.percent / 100 : null, k = shown ?? (this.s.maze ? 0.12 : this.s.lit ? this.glow || 1 : 0)
     if (k >= 1) return
-    const rad = 30 + k * Math.max(W, H)
+    const rad = shown === null ? 30 + k * Math.max(W, H) : k * Math.hypot(W, H)
     c.fillStyle = '#080810'
     for (let j = 0; j < H; j++) {
       const d = j - y, half = Math.abs(d) < rad ? Math.round(Math.sqrt(rad * rad - d * d)) : 0

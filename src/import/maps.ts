@@ -29,6 +29,8 @@ export interface MapTools {
   species: (c: string) => string
   character: (c: string) => string
   move: (c: string) => string
+  spelled?: (label: string, what?: 'item') => string
+  tutor?: (n: number) => string
   /** The picture of a tree with these berries on it. */
   tree: (berry: string) => string
   item: (c: string) => string
@@ -482,7 +484,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   const lists = new Map([...src.matchAll(/MenuAction (\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)].map((m) => [m[1], [...m[2].matchAll(/\{\s*(?:COMPOUND_STRING\("([^"]*)"\)|(\w+))/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').replace(/\\./g, ' ').trim() || '…')]))
   for (const m of src.matchAll(/\[(MULTI_\w+)\]\s*=\s*MULTICHOICE\((\w+)\)/g)) if (lists.has(m[2])) menus.set(m[1], lists.get(m[2])!)
   const scrolls = /sScrollableMultichoiceOptions\[\]\[\w+\]\s*=\s*\{([\s\S]*?)\n\};/.exec(clean(await read('src/field_specials.c')))?.[1] ?? ''
-  for (const m of scrolls.matchAll(/\[(SCROLL_MULTI_\w+)\]\s*=\s*\{([\s\S]*?)\}/g)) { const n = number(m[1]), l = [...m[2].matchAll(/COMPOUND_STRING\("([^"]*)"\)|\b(gText_\w+)/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').trim() || '…'); if (n && l.length) menus.set(`scroll-${n}`, l) }
+  for (const m of scrolls.matchAll(/\[(SCROLL_MULTI_\w+)\]\s*=\s*\{([\s\S]*?)\n\s*\}/g)) { const n = number(m[1]), l = [...m[2].matchAll(/COMPOUND_STRING\("([^"]*)"\)|\b(gText_\w+)/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').trim() || '…'); if (n && l.length) menus.set(`scroll-${n}`, l) }
   const pretty = (c: string) => c.replace('SPECIES_', '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ')
   const trades = given?.trades ?? new Map([...(await read('src/data/trade.h')).matchAll(/\[(INGAME_TRADE_\w+)\]\s*=\s*\{([\s\S]*?)\n {4}\}/g)].flatMap(([, k, b]) => {
     const f = (n: string) => new RegExp(`\\.${n}\\s*=\\s*(\\w+)`).exec(b)?.[1] ?? '', want = t.species(f('requestedSpecies')), species = t.species(f('species'))
@@ -521,7 +523,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     const events = story.events, seen = new Map<string, string>()
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
-      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')).replace(/(\{size[^}]*\}) inches/g, '$1'), number: known, species: t.species, item: t.item, move: t.move,
+      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')).replace(/(\{size[^}]*\}) inches/g, '$1'), number: known, species: t.species, item: t.item, move: t.move, spelled: t.spelled, tutor: t.tutor,
       natures, kanto,
       trade: (c) => trades.get(c) ?? null,
       get ferry() { return ferry.map(([m, x, y]) => ({ name: (given ? String(raw.get(m)?.j.title ?? '') : m.replace(/^MAP_/, '').split('_').map((w) => w[0] + w.slice(1).toLowerCase()).join(' ')).replace(/ (Harbor|\d+)$/, ''), to: here.warp(m, x, y) })) },
