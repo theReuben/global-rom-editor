@@ -76,11 +76,15 @@ function air(s: Scene, show: string): Block[] {
   return [{ t: 'word', id: 'ex-seen-with', text: '{lead}' }, { t: 'switch', id: f, on: true }]
 }
 const LADY_PRIZES = 8
+/** Shows by the number the games give them. */
+const AIR: Record<number, string> = { 1: 'TVSHOW_FAN_CLUB_LETTER', 2: 'TVSHOW_RECENT_HAPPENINGS', 3: 'TVSHOW_PKMN_FAN_CLUB_OPINIONS', 6: 'TVSHOW_BRAVO_TRAINER_POKEMON_PROFILE', 7: 'TVSHOW_BRAVO_TRAINER_BATTLE_TOWER_PROFILE', 11: 'TVSHOW_FAN_CLUB_SPECIAL' }
+/** What a ROM's scripts give as numbers. */
+export const NUMBERS: [string, number][] = [...['PROFILE', 'BATTLE_START', 'BATTLE_WON', 'BATTLE_LOST', 'MAIL', 'INTERVIEW', 'BARD_SONG', 'FAN_CLUB', 'DUMMY_SHOW', 'TRENDY_PHRASE', 'GABBY_AND_TY', 'CONTEST_INTERVIEW', 'BATTLE_TOWER_INTERVIEW', 'GOOD_SAYING', 'FAN_QUESTION'].map((k, i): [string, number] => [`EASY_CHAT_TYPE_${k}`, i]), ['EASY_CHAT_TYPE_QUESTIONNAIRE', 20]]
 
 /** What one of these routines does, or false when it isn't one of them. */
 export function extras(name: string, into: string, s: Scene): boolean {
   const { t, push, set, get } = s, yes = (cond: Condition | null) => { set(into, cond ? { yes: 1, no: 0, when: cond } : { c: '0' }); return true }, amount = (id: string) => { set(into, { amount: { kind: 'var', id } }); return true }
-  const frlg = /^Script_/.test(name) || /Frlg$/.test(name), n4 = s.num('VAR_0x8004'), show = () => s.raw('VAR_0x8005')
+  const frlg = /^Script_/.test(name) || /Frlg$/.test(name), n4 = s.num('VAR_0x8004'), show = () => { const v = s.raw('VAR_0x8005'); return AIR[Number(v)] ?? v }
   const fan = () => { const n = n4 ?? Number(/MEMBER(\d)/.exec(s.raw('VAR_0x8004'))?.[1] ?? 1); return /MEMBER/.test(s.raw('VAR_0x8004')) ? Number(/MEMBER(\d)/.exec(s.raw('VAR_0x8004'))![1]) : n >= 8 ? n - 7 : n + 1 }
   switch (name.replace(/^Script_/, '')) {
     /* Phrases */
@@ -158,7 +162,7 @@ export function extras(name: string, into: string, s: Scene): boolean {
     case 'IsMonOTIDNotPlayers': case 'MonOTNameNotPlayer': set(into, { c: '0' }); return true
     case 'ShowNatureGirlMessage': {
       const list = Object.entries(t.natures ?? {}).map(([n, l]) => [n, t.text(l)] as const).filter(([, x]) => x)
-      if (!list.length) return false
+      if (!list.length) list.push(...TASTES.flatMap(([, l], k) => l.map((n) => [n, ['It says it wants to charge right in!', 'It says it will take any hit for you!', 'It says it likes to think before it acts!', 'It says it stays calm, whatever happens!', 'It says nobody is faster!'][k]] as const)), ...['hardy', 'docile', 'serious', 'bashful', 'quirky'].map((n) => [n, 'It says it is happy just being with you!'] as const))
       push(...list.reduceRight<Block[]>((rest, [id, text]) => [when({ kind: 'nature', id, value: true }, say(text), rest)], [])); return true
     }
     case 'GetPokeblockNameByMonNature': {
@@ -196,13 +200,12 @@ export function extras(name: string, into: string, s: Scene): boolean {
     case 'ShowFrontierManiacMessage': {
       const of = (x: string, ...l: string[]) => l.map((k) => t.text(`BattleFrontier_Lounge2_Text_${x}${k}`)), brain = (x: string) => of(x, 'IsThere', 'SilverMons', 'GoldMons')
       const v = s.number('VAR_FRONTIER_MANIAC_FACILITY'), ways = [brain('SalonMaiden'), of('DoubleBattleAdvice', '1', '2', '3'), of('MultiBattleAdvice', ''), of('LinkMultiBattleAdvice', ''), ...['DomeAce', 'FactoryHead', 'PalaceMaven', 'ArenaTycoon', 'PikeQueen', 'PyramidKing'].map(brain)].map((l) => l.filter(Boolean))
-      if (!ways.some((l) => l.length)) return false
+      if (!ways.some((l) => l.length)) ways.forEach((l, i) => { l.push(i && i < 4 ? 'Two against two is all about which Pokémon go together. Think about pairs!' : `I hear the ${['Battle Tower', '', '', '', 'Battle Dome', 'Battle Factory', 'Battle Palace', 'Battle Arena', 'Battle Pike', 'Battle Pyramid'][i]} is the talk of the day. Whoever runs it only comes out for a long winning streak!`) })
       const any = (l: string[]): Block[] => (l.length > 1 ? [{ t: 'random', percent: Math.round(100 / l.length), then: say(l[0]), else: any(l.slice(1)) }] : say(l[0] ?? ''))
       push(...byNumber(v, ways.map(any)), vars(v, 'random', ways.length)); return true
     }
     case 'ShowFrontierGamblerLookingMessage': case 'ShowFrontierGamblerGoMessage': {
-      const looking = name.includes('Looking'), v = s.number('VAR_FRONTIER_GAMBLER_CHALLENGE'), ways = GAMBLES.map((g) => say(t.text(`BattleFrontier_Lounge3_Text_${looking ? 'Challenge' : 'GetTo'}Battle${g}`)))
-      if (!ways.some((l) => l.length)) return false
+      const looking = name.includes('Looking'), v = s.number('VAR_FRONTIER_GAMBLER_CHALLENGE'), ways = GAMBLES.map((g) => say(t.text(`BattleFrontier_Lounge3_Text_${looking ? 'Challenge' : 'GetTo'}Battle${g}`) || ((where) => (looking ? `This time it's about the Battle ${where}.` : `Off you go to the Battle ${where}, then!`))(g.replace(/([a-z])([A-Z])/, '$1, $2').replace('Single', 'one against one').replace(/Double|Multi/, 'two against two'))))
       push(...(looking ? [vars(v, 'random', ways.length)] : []), ...byNumber(v, ways)); return true
     }
     /* Here and there */
@@ -228,33 +231,53 @@ export interface Lady { favors: { word: string; likes: string[]; prize: string }
 /** Who stands in for people whose looks the original only decides in play. */
 export const STAND_INS: [RegExp, string][] = [[/_MauvilleOldMan$/, 'OBJ_EVENT_GFX_BARD'], [/_LilycoveLady$/, 'OBJ_EVENT_GFX_WOMAN_2'], [/_ContestLadyMon$/, 'OBJ_EVENT_GFX_ZIGZAGOON_1']]
 
+/** Our own words, for when the original's can't be told apart. */
+const OWN: Record<string, string> = {
+  WouldYouLikeToHearMySong: 'I sing for anyone who will listen. Would you like to hear my song?', WouldYouLikeToWriteSomeLyrics: 'The tune is good, but the words! Would you write me some new ones?', LetMeSingItForYou: 'Let me try that…', IllSingThisSongForAWhile: 'Lovely! I will sing that from now on.', WishICouldPlaySongForOthers: 'I wish the whole world could hear it!', BardFeelingTheBlues1: 'Oh… Maybe next time.', BardFeelingTheBlues2: 'Oh… The old words will have to do.',
+  TeachWhatsHipAndHappening: 'Hey! I know everything that is cool right now.', HaveYouHeardOfWord: 'Have you heard about “{text:ex-trendy-phrase}”? Everyone says it!', IAlreadyTaughtYou: 'I told you all I know. Come back tomorrow!',
+  WantToTradeDecor: 'I collect things for the home. Would you like to swap something?', WeveAlreadyTraded: 'We have already made our swap. Thank you!', YouDontWantAnything: 'Nothing you like? A pity.', YouDontWantToTrade: 'No swap? A pity.', TraderFeelingTheBlues: 'Oh… Nobody wants to swap.', PickTheDecorToTrade: 'What will you give me for it?',
+  WillYouHearMyTale: 'I tell tales of great Trainers. Will you hear one?', NotWorthyOfLegend: 'Hm. That is not yet the stuff of legends.', StorytellerFeelingTheBlues: 'Oh… The tale will wait.', HearMyStory: 'I had the strangest thought! Do you want to hear it?', GiddyFeelingTheBlues: 'Oh… I will think it by myself, then.',
+  ImTheQuizLady: 'I love quizzes!', TakeQuizChallenge: 'Will you try one?', HowBoringBye: 'How dull. Bye!', WaitForAnswer: 'Let me see…', YouGotItRight: 'Correct! Here is your prize.', IGetToKeepPrize: 'So the prize stays with me!', MaybeNextTime: 'I am still thinking of a new quiz. Come back tomorrow!',
+  ImTheFavorLady: 'I have such a wish…', ObsessedWithThing: 'Lately I can only think of % things.', WillYouShareThing: 'Would you give me something %?', WhatWillYouGiveMe: 'Oh, what will you give me?', IsThatSoGoodbye: 'I see… Goodbye.', IllTryToCherishIt: 'Is that really %? Well… thank you anyway.', IWillCherishThis: 'How % it is! I will take good care of it.', IWillTreasureThis: 'I have never seen anything so %! I will treasure it.', IllGiveYouThisInReturn: 'Please take this in return.', ThankYouForLastTime: 'Thank you for last time! Come back tomorrow.',
+  ImTheContestLady: 'I adore contests!', MyFriendDisplaysQuality: 'This is my friend %. A star in the making!', AskingForOnePokeblock: 'May I have a berry for it?', WhatACheapskate: 'Not even one?', IllUseYourPokeblock: 'Thank you! Eat up, my dear.', ReallyImprovedThanks: '% loved it!', NoChangeThanks: 'Hm, no change. Thank you all the same.', ReadyToEnterContests: 'Now we are ready for the stage!', ThankForPokeblock: 'Thank you for the berry! Come back tomorrow.',
+  Greeting: 'I dive for treasure at the bottom of the sea.', HaveYouSeenAnyShards: 'Have you seen any coloured shards?', ThatsAShardIllTradeYou: 'You have one! I will swap it for a stone.', WhatDoYouWantToTrade: 'Which one will you give me?', YoullTradeShardForStone: 'A % for a %. Is that all right?', ItsADeal: 'Thank you! It is a deal.', ComeBackIfYouChangeMind: 'Come back if you change your mind.', YouHaventGotAnyShards: 'You have none of those. Bring me one if you find it!',
+}
+/** What she asks when her own lists aren't known. */
+export const ownLady = (has: (id: string) => boolean): Lady => {
+  const f = (word: string, likes: string[], prize: string) => ({ word, likes: likes.filter(has), prize }), q = (ask: string, options: string[], prize: string) => ({ ask, options, answer: options[0], prize })
+  return {
+    favors: [f('round', ['pokeball', 'greatball', 'ultraball', 'pearl', 'bigpearl', 'oranberry'], 'nugget'), f('shiny', ['nugget', 'stardust', 'starpiece', 'sunstone'], 'luxuryball'), f('sweet', ['pechaberry', 'honey', 'sodapop', 'lemonade', 'moomoomilk'], 'ppup')].filter((x) => x.likes.length && has(x.prize)),
+    quizzes: [q('Which type is strong against Water?', ['Grass', 'Fire', 'Rock'], 'maxether'), q('Which of these heals burns?', ['Rawst Berry', 'Oran Berry', 'Pecha Berry'], 'rarecandy'), q('How many Pokémon fit in a party?', ['Six', 'Five', 'Ten'], 'bigpearl')].filter((x) => has(x.prize)),
+  }
+}
+
 /** People who are someone else in every game. */
 export function people(label: string, t: StoryPlace, lady: Lady | null): Block[] | null {
   const n = (id: string, name: string) => { t.numbers[id] ??= name; return id }, sw = (id: string, name: string) => { t.switches[id] ??= name; return id }
   if (/_MauvilleOldMan$/.test(label)) {
-    const x = (k: string) => say(t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}`)), ask = (k: string, yes: Block[], no: Block[]): Block[] => [{ t: 'ask', text: t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}`) || 'Yes or no?', yes, no }]
+    const line = (k: string) => t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}`) || OWN[k] || '', x = (k: string) => say(line(k)), ask = (k: string, yes: Block[], no: Block[]): Block[] => [{ t: 'ask', text: line(k) || 'Yes or no?', yes, no }]
     const who = n('ex-mauville-man', 'Who sits in the Mauville Pokémon Center'), wrote = sw('ex-song-changed', 'Wrote the bard’s song')
     const sing: Block[] = [{ t: 'say', text: '♪ {text:ex-said-song} ♪' }], word: Condition = { kind: 'text', id: said('song'), word: '', value: true }
     const bard = ask('WouldYouLikeToHearMySong', [...sing, when({ kind: 'switch', id: wrote, value: true }, x('WishICouldPlaySongForOthers'), ask('WouldYouLikeToWriteSomeLyrics', [{ t: 'word', id: 'ex-old-song', text: '{text:ex-said-song}' }, { t: 'word', id: said('song'), text: '' }, { t: 'typeText', id: said('song'), text: 'The words of the song', suggest: '', long: true },
       when(word, [{ t: 'word', id: said('song'), text: '{text:ex-old-song}' }, ...x('BardFeelingTheBlues2')], [...x('LetMeSingItForYou'), ...sing, { t: 'switch', id: wrote, on: true }, ...x('IllSingThisSongForAWhile')])], x('BardFeelingTheBlues2')))], x('BardFeelingTheBlues1'))
-    const hip = [...x('TeachWhatsHipAndHappening'), { t: 'every', hours: 24, key: '~hip', then: say(t.text('MauvilleCity_PokemonCenter_1F_Text_HaveYouHeardOfWord', () => '{text:ex-trendy-phrase}')), else: x('IAlreadyTaughtYou') } as Block]
+    const hip = [...x('TeachWhatsHipAndHappening'), { t: 'every', hours: 24, key: '~hip', then: say(t.text('MauvilleCity_PokemonCenter_1F_Text_HaveYouHeardOfWord', () => '{text:ex-trendy-phrase}') || OWN.HaveYouHeardOfWord), else: x('IAlreadyTaughtYou') } as Block]
     const furniture = ['DECOR_BALL_POSTER', 'DECOR_BALL_CUSHION', 'DECOR_PIKACHU_DOLL', 'DECOR_RED_PLANT', 'DECOR_TV'].map((d) => ({ id: t.item(d), name: d.replace('DECOR_', '').split('_').map((w) => w[0] + w.slice(1).toLowerCase()).join(' ') })).filter((d) => d.id)
     const trader = ask('WantToTradeDecor', [when({ kind: 'switch', id: sw('ex-traded-furniture', 'Swapped with the trader'), value: true }, x('WeveAlreadyTraded'), furniture.length ? [{ t: 'choose', text: t.text('MauvilleCity_PokemonCenter_1F_Text_PickADecorItem') || 'Which one?', options: [...furniture.map((d) => ({ label: d.name, then: [{ t: 'offer', text: t.text('MauvilleCity_PokemonCenter_1F_Text_PickTheDecorToTrade'), likes: furniture.filter((o) => o.id !== d.id).map((o) => o.id), then: [{ t: 'giveItem', item: d.id, qty: 1 }, { t: 'switch', id: 'ex-traded-furniture', on: true }], other: [{ t: 'giveItem', item: d.id, qty: 1 }, { t: 'switch', id: 'ex-traded-furniture', on: true }], else: x('YouDontWantToTrade') } as Block] })), { label: 'None', then: x('YouDontWantAnything') }] }] : x('YouDontWantAnything'))], x('TraderFeelingTheBlues'))
-    const tale = (label: string, k: string, num: string, need: Condition) => ({ label, then: [when(need, say(t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}Story`, (q) => (q === 'STR_VAR_1' ? num : q === 'STR_VAR_3' ? '{player}' : k.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()))), x('NotWorthyOfLegend'))] })
+    const tale = (label: string, k: string, num: string, need: Condition) => ({ label, then: [when(need, say(t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}Story`, (q) => (q === 'STR_VAR_1' ? num : q === 'STR_VAR_3' ? '{player}' : k.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase())) || `This is the tale of {player}, a Trainer known for ${label.toLowerCase()}: ${num}!`), x('NotWorthyOfLegend'))] })
     const teller = ask('WillYouHearMyTale', [{ t: 'choose', text: t.text('MauvilleCity_PokemonCenter_1F_Text_WhichTaleToTell') || 'Which tale?', options: [tale('Pokémon caught', 'PokemonCaught', '{caught}', { kind: 'owned', id: '', op: '>=', value: 5 }), tale('Interviews given', 'Interviews', 'a few', { kind: 'text', id: said('interview'), word: '', value: false }), { label: 'None', then: x('StorytellerFeelingTheBlues') }] }], x('StorytellerFeelingTheBlues'))
-    const lines = ['ISoWantToGoOnAVacation', 'IBoughtCrayonsWith120Colors', 'WouldntItBeNiceIfWeCouldFloat', 'WhenYouWriteOnASandyBeach', 'WhatsTheBottomOfTheSeaLike', 'WhenYouSeeTheSettingSunDoesIt', 'LyingBackInTheGreenGrass', 'SecretBasesAreSoWonderful'].map((l) => t.text(`GiddyText_${l}`)).filter(Boolean), chat = n('ex-giddy-line', 'What Giddy is on about')
+    const lines = ['ISoWantToGoOnAVacation', 'IBoughtCrayonsWith120Colors', 'WouldntItBeNiceIfWeCouldFloat', 'WhenYouWriteOnASandyBeach', 'WhatsTheBottomOfTheSeaLike', 'WhenYouSeeTheSettingSunDoesIt', 'LyingBackInTheGreenGrass', 'SecretBasesAreSoWonderful'].map((l, k) => t.text(`GiddyText_${l}`) || ['Do clouds ever get tired of floating?', 'If I counted all the grains of sand, would you check?', 'What if the sea is just a very big puddle?'][k] || '').filter(Boolean), chat = n('ex-giddy-line', 'What Giddy is on about')
     const giddy = ask('HearMyStory', lines.length ? [vars(chat, 'random', lines.length), ...byNumber(chat, lines.map((l) => [{ t: 'ask', text: l, yes: [], no: [] } as Block])), ...x('GiddyFeelingTheBlues')] : [], x('GiddyFeelingTheBlues'))
     // Whoever it is stays for the whole game.
     return [when(count(who, '=', 0), [vars(who, 'random', 5), vars(who, 'add', 1)]), ...byNumber(who, [[], bard, hip, trader, teller, giddy])]
   }
   if (/_LilycoveLady$/.test(label) && lady) {
-    const text = (k: string, a = '', b = '') => t.text(`LilycoveCity_PokemonCenter_1F_Text_${k}`, (q) => (q === 'STR_VAR_1' ? a : q === 'STR_VAR_3' ? '{player}' : b)), x = (k: string, a = '', b = '') => say(text(k, a, b))
+    const text = (k: string, a = '', b = '') => t.text(`LilycoveCity_PokemonCenter_1F_Text_${k}`, (q) => (q === 'STR_VAR_1' ? a : q === 'STR_VAR_3' ? '{player}' : b)) || (OWN[k] ?? '').replace('%', a), x = (k: string, a = '', b = '') => say(text(k, a, b))
     const who = n('ex-lilycove-lady', 'Who the lady in Lilycove is'), at = n('ex-lady-wish', 'What the lady is after'), gifts = n('ex-lady-gifts', 'Gifts the lady liked')
     // She's after something new when a day has passed.
     const fresh = (size: number, then: Block[], other: Block[]): Block => ({ t: 'every', hours: 24, key: '~lady', then: [vars(at, 'random', size), ...then], else: other })
     const favor = byNumber(at, lady.favors.map((f) => [...x('ObsessedWithThing', f.word, f.word), { t: 'ask', text: text('WillYouShareThing', f.word, f.word), no: x('IsThatSoGoodbye'), yes: [{ t: 'offer', text: text('WhatWillYouGiveMe'), likes: f.likes, else: x('IsThatSoGoodbye'), other: x('IllTryToCherishIt', f.word, 'gift'),
       then: [vars(gifts, 'add', 1), when(count(gifts, '>=', 5), [...x('IWillTreasureThis', f.word, 'gift'), ...x('IllGiveYouThisInReturn'), { t: 'giveItem', item: f.prize, qty: 1 }, vars(gifts, 'set', 0)], x('IWillCherishThis', f.word, 'gift'))] }] } as Block]))
-    const quiz = byNumber(at, lady.quizzes.map((q) => [...x('WaitingForChallenger', 'lady'), { t: 'ask', text: text('TakeQuizChallenge') || 'Take the quiz?', no: x('HowBoringBye'), yes: [{ t: 'choose', text: q.ask, options: q.options.map((o) => ({ label: o, then: [...x('WaitForAnswer'), ...(o === q.answer ? [...x('YouGotItRight'), { t: 'giveItem', item: q.prize, qty: 1 } as Block] : [...say(t.text('LilycoveCity_PokemonCenter_1F_Text_WrongTheCorrectAnswerIs', () => q.answer)), ...x('IGetToKeepPrize', 'for myself')])] })) }] } as Block]))
+    const quiz = byNumber(at, lady.quizzes.map((q) => [...x('WaitingForChallenger', 'lady'), { t: 'ask', text: text('TakeQuizChallenge') || 'Take the quiz?', no: x('HowBoringBye'), yes: [{ t: 'choose', text: q.ask, options: q.options.map((o) => ({ label: o, then: [...x('WaitForAnswer'), ...(o === q.answer ? [...x('YouGotItRight'), { t: 'giveItem', item: q.prize, qty: 1 } as Block] : [...say(t.text('LilycoveCity_PokemonCenter_1F_Text_WrongTheCorrectAnswerIs', () => q.answer) || `Wrong! The answer is “${q.answer}”.`), ...x('IGetToKeepPrize', 'for myself')])] })) }] } as Block]))
     const contest: Block[] = [...x('MyFriendDisplaysQuality', 'Handsome', 'coolness'), { t: 'ask', text: text('AskingForOnePokeblock') || 'May I have a berry?', no: x('WhatACheapskate'), yes: [{ t: 'offer', text: 'Which berry shall we use?', likes: ['CHERI', 'FIGY', 'RAZZ', 'SPELON', 'TAMATO', 'LEPPA', 'PERSIM', 'POMEG'].map((b) => t.item(`ITEM_${b}_BERRY`)).filter(Boolean), else: x('WhatACheapskate'), other: [...x('IllUseYourPokeblock'), ...x('NoChangeThanks')],
       then: [...x('IllUseYourPokeblock'), ...x('ReallyImprovedThanks', 'Handsome', 'coolness'), vars(gifts, 'add', 1), when(count(gifts, '>=', 5), [...x('ReadyToEnterContests'), vars(gifts, 'set', 0)])] }] }]
     return [when(count(who, '=', 0), [vars(who, 'random', 3), vars(who, 'add', 1)]), ...byNumber(who, [[],
@@ -263,13 +286,13 @@ export function people(label: string, t: StoryPlace, lady: Lady | null): Block[]
       [...x('ImTheContestLady'), fresh(1, contest, x('ThankForPokeblock'))]])]
   }
   if (/_TreasureHunter$/.test(label)) {
-    const x = (k: string, a = '', b = '') => t.text(`Route124_DivingTreasureHuntersHouse_Text_${k}`, (q) => (q === 'STR_VAR_1' ? a : b)), swaps = [['Red Shard', 'Fire Stone'], ['Yellow Shard', 'Thunder Stone'], ['Blue Shard', 'Water Stone'], ['Green Shard', 'Leaf Stone']].map(([a, b]) => ({ a, b, give: t.item(`ITEM_${a.toUpperCase().replace(' ', '_')}`), get: t.item(`ITEM_${b.toUpperCase().replace(' ', '_')}`) })).filter((w) => w.give && w.get)
+    const x = (k: string, a = '', b = '') => t.text(`Route124_DivingTreasureHuntersHouse_Text_${k}`, (q) => (q === 'STR_VAR_1' ? a : b)) || (OWN[k] ?? '').replace('%', a).replace('%', b), swaps = [['Red Shard', 'Fire Stone'], ['Yellow Shard', 'Thunder Stone'], ['Blue Shard', 'Water Stone'], ['Green Shard', 'Leaf Stone']].map(([a, b]) => ({ a, b, give: t.item(`ITEM_${a.toUpperCase().replace(' ', '_')}`), get: t.item(`ITEM_${b.toUpperCase().replace(' ', '_')}`) })).filter((w) => w.give && w.get)
     if (!swaps.length) return null
     const has = (id: string): Condition => ({ kind: 'item', id, value: true }), met = sw('ex-met-diving-treasure-hunter', 'Met the treasure hunter')
     const menu: Block = { t: 'choose', text: x('WhatDoYouWantToTrade') || 'What would you like to swap?', options: [...swaps.map((w) => ({ label: w.a, then: [when(has(w.give), [{ t: 'ask', text: x('YoullTradeShardForStone', w.a, w.b) || 'Swap it?', yes: [{ t: 'takeItem', item: w.give, qty: 1 }, { t: 'giveItem', item: w.get, qty: 1 }, ...say(x('ItsADeal'))], no: say(x('ComeBackIfYouChangeMind')) }], say(x('YouHaventGotAnyShards')))] })), { label: 'None', then: say(x('ComeBackIfYouChangeMind')) }] }
     return [when({ kind: 'switch', id: met, value: false }, [...say(x('Greeting')), { t: 'switch', id: met, on: true }]), ...say(x('HaveYouSeenAnyShards')), ...swaps.reduceRight<Block[]>((rest, w) => [when(has(w.give), [...say(x('ThatsAShardIllTradeYou')), menu], rest)], say(x('YouHaventGotAnyShards')))]
   }
-  if (/_ContestLadyMon$/.test(label)) return [{ t: 'cry', species: t.species('SPECIES_ZIGZAGOON') }, ...say(t.text('LilycoveCity_PokemonCenter_1F_Text_Zigzagoon', () => 'Handsome'))]
+  if (/_ContestLadyMon$/.test(label)) return [{ t: 'cry', species: t.species('SPECIES_ZIGZAGOON') }, ...say(t.text('LilycoveCity_PokemonCenter_1F_Text_Zigzagoon', () => 'Handsome') || 'It looks proud of its fur.')]
   if (/CapeBrink_House_EventScript_StarterTutor$/.test(label)) {
     const teach = ([sp, mv]: string[]): [Condition, Block[]] | null => { const a = t.species(`SPECIES_${sp}`), m = t.move(`MOVE_${mv}`); return a && m ? [{ kind: 'first', id: a, value: true }, [{ t: 'ask', text: t.text('Text_AllowMeToTeachMonUltimateMove', () => '{lead}') || 'Shall I teach it?', yes: [{ t: 'teach', move: m, then: say(t.text('Text_MakeBestUseOfMove')) } as Block], no: [] }]] : null }
     const ways = [['VENUSAUR', 'FRENZY_PLANT'], ['CHARIZARD', 'BLAST_BURN'], ['BLASTOISE', 'HYDRO_CANNON']].map(teach).filter((w): w is [Condition, Block[]] => !!w)

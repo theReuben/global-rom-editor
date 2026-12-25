@@ -26,9 +26,27 @@ export interface FrontierTools {
   variables: Record<string, string>
   switches: Record<string, string>
 }
-type Kind = 'tower' | 'dome' | 'palace' | 'arena' | 'factory' | 'pike' | 'pyramid'
+/** Who is in charge of a place, and when they show up. */
+export interface Head { flags: [string, string]; at: [number, number]; leader?: Trainer; walk: string; party: TrainerMon[]; said: string[] }
+export interface Frontier {
+  /** Everyone who fights there, from the easiest. */
+  everyone: string[]
+  heads: Map<Kind, Head>
+  /** Points for each run in a row. */
+  award(kind: Kind, double: boolean): number[]
+  /** Pieces the maze is laid from. */
+  pieces: string[]
+  /** What tents and the hill give away. */
+  gifts: Record<string, string>
+  shelves: Map<string, [string, number][]>
+  /** Gives the people at a counter their new job. False when there's nobody. */
+  desk(where: Desk, make: () => Block[]): boolean
+}
+export type Desk = { kind: Kind; double: boolean } | { stop: string } | { shelf: string }
+export type Kind = 'tower' | 'dome' | 'palace' | 'arena' | 'factory' | 'pike' | 'pyramid'
 type Series = Extract<Block, { t: 'series' }>
 const POINTS = 'ex-battle-points'
+export const KINDS: Kind[] = ['tower', 'dome', 'palace', 'arena', 'factory', 'pike', 'pyramid']
 const PLACES: { kind: Kind; name: string; symbol: string; blurb: string; how: Partial<Series> & Pick<Series, 'battles' | 'team'> }[] = [
   { kind: 'tower', name: 'Battle Tower', symbol: 'Ability', blurb: 'Seven battles in a row, with three Pokémon of your choice.', how: { battles: 7, team: 3 } },
   { kind: 'dome', name: 'Battle Dome', symbol: 'Tactics', blurb: 'A knockout tournament. Enter with three Pokémon, and pick two for each match.', how: { battles: 4, team: 2, bring: 3, shape: 'bracket' } },
@@ -100,30 +118,56 @@ export async function readFrontier(t: FrontierTools): Promise<void> {
   const util = clean(await t.read('src/frontier_util.c')), heads = util.split(/gFrontierBrainInfo\[\w*\]\s*=/)[1]?.split(/^\};/m)[0] ?? '', teams = util.split(/sFrontierBrainsMons\[\][^=]*=/)[1]?.split(/^\};/m)[0] ?? '', awards = util.split(/sBattlePointAwards\[[^=]*=/)[1]?.split(/^\};/m)[0] ?? ''
   const of = (text: string) => new Map(entries(text).filter(([k]) => k.startsWith('FRONTIER_FACILITY_')).map(([k, b]) => [k.replace('FRONTIER_FACILITY_', '').toLowerCase(), b]))
   const head = of(heads), team = of(teams), award = of(awards)
-  t.variables[POINTS] = 'Battle Points'
   const pieces = Object.keys(t.maps).filter((k) => /^ex-battlepyramidsquare\d+$/.test(k)).sort()
+  const leaders = new Map<Kind, Head>()
+  for (const kind of KINDS) {
+    const info = head.get(kind) ?? '', [silver, gold] = list(field(info, 'streakAppearances')).map(Number)
+    leaders.set(kind, {
+      flags: [field(info, 'silverSymbolFlag'), field(info, 'goldSymbolFlag')].map((x) => `ex-${x.replace('FLAG_', '').toLowerCase().replace(/_/g, '-')}`) as [string, string], at: [silver || 0, gold || 0],
+      leader: t.trainers[`ex-${field(info, 'trainerId').replace('TRAINER_', '').toLowerCase().replace(/[^a-z0-9]/g, '')}`], walk: t.character(field(info, 'objEventGfx')),
+      party: [...(team.get(kind) ?? '').matchAll(/\{([^{}]*\.species(?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => mon(m[1], list(field(m[1], 'evs')))).filter((m): m is TrainerMon => !!m),
+      said: (info.split(/\.lostTexts/)[1]?.split(/\.wonTexts/)[0] ?? '').split('COMPOUND_STRING').slice(1).map((x) => [...x.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('').replace(/\\[nlp]/g, ' ')),
+    })
+  }
+  const tents = clean(await t.read('src/battle_tent.c')), hill = clean(await t.read('src/trainer_hill.c')), first = (re: RegExp, x: string) => { const c = re.exec(x)?.[1]; return c ? t.prize(c) : '' }
+  const gifts = { slateport: first(/sSlateportTentRewards\[\]\s*=\s*\{\s*(\w+)/, tents), verdanturf: first(/sVerdanturfTentRewards\[\]\s*=\s*\{\s*(\w+)/, tents), fallarbor: first(/sFallarborTentRewards\[\]\s*=\s*\{\s*(\w+)/, tents), hill: first(/sPrizeList\w*\[\w*\]\s*=\s*\{\s*(\w+)/, hill) }
+  const shelves = new Map<string, [string, number][]>()
+  let shelf = ''
+  for (const l of (await t.read('data/maps/BattleFrontier_ExchangeServiceCorner/scripts.inc')).split('\n')) {
+    shelf = /EventScript_Choose(\w+)::/.exec(l)?.[1] ?? shelf
+    const m = /^\s*setitemandprice\s+(\w+)\s*,\s*(\d+)/.exec(l), id = m && t.prize(m[1])
+    if (m && id) shelves.set(shelf, [...(shelves.get(shelf) ?? []), [id, Number(m[2])]])
+  }
+  const STOPS: Record<string, string> = { slateport: 'SlateportCity_BattleTentLobby', verdanturf: 'VerdanturfTown_BattleTentLobby', fallarbor: 'FallarborTown_BattleTentLobby', hill: 'TrainerHill_Entrance' }
+  layFrontier(t, {
+    everyone, heads: leaders, pieces, gifts, shelves, award: (kind, double) => list(new RegExp(`\\[FRONTIER_MODE_${double ? 'DOUBLES' : 'SINGLES'}\\]\\s*=\\s*\\{([^}]*)\\}`).exec(award.get(kind) ?? '')?.[1] ?? '').map(Number),
+    desk: (d, make) => 'kind' in d ? patch(t, mapId(`BattleFrontier_Battle${d.kind.slice(0, 1).toUpperCase()}${d.kind.slice(1)}Lobby`), d.double ? /_EventScript_DoublesAttendant$/ : /_EventScript_(?:Singles)?Attendant$/, make)
+      : 'stop' in d ? patch(t, mapId(STOPS[d.stop]), /_EventScript_Attendant$/, make) : patch(t, mapId('BattleFrontier_ExchangeServiceCorner'), new RegExp(`_EventScript_${d.shelf.replace(/(\d)$/, 'Clerk$1').replace(/([a-z])$/, '$1Clerk')}$`), make),
+  })
+}
 
+/** Events for everyone at a counter. */
+export function layFrontier(t: Pick<FrontierTools, 'trainers' | 'variables' | 'switches'>, d: Frontier): void {
+  const { everyone, pieces, gifts } = d
+  t.variables[POINTS] = 'Battle Points'
   PLACES.forEach(({ kind, name, symbol, blurb, how }, f) => {
-    const map = mapId(`BattleFrontier_Battle${kind.slice(0, 1).toUpperCase()}${kind.slice(1)}Lobby`)
-    if (!t.maps[map] || (kind === 'pyramid' && !pieces.length)) return
-    const info = head.get(kind) ?? '', [silver, gold] = list(field(info, 'streakAppearances')).map(Number), leader = t.trainers[`ex-${field(info, 'trainerId').replace('TRAINER_', '').toLowerCase().replace(/[^a-z0-9]/g, '')}`]
-    const flags = [field(info, 'silverSymbolFlag'), field(info, 'goldSymbolFlag')].map((x) => `ex-${x.replace('FLAG_', '').toLowerCase().replace(/_/g, '-')}`)
+    if (kind === 'pyramid' && !pieces.length) return
+    const h = d.heads.get(kind), leader = h?.leader, flags = h?.flags ?? ['', ''], [silver, gold] = h?.at ?? [0, 0]
     // Tournaments are counted whole, everything else battle by battle.
     const at = [silver, gold].map((n) => (kind === 'dome' ? (n + 1) * how.battles : n))
     const bosses: { trainer: string; at: number }[] = []
-    const members = [...(team.get(kind) ?? '').matchAll(/\{([^{}]*\.species(?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => mon(m[1], list(field(m[1], 'evs')))).filter((m): m is TrainerMon => !!m)
+    const members = [...(h?.party ?? [])]
     // One place lends its leader Pokémon too, so there's no team to find: they get the strongest on loan.
     if (kind === 'factory') members.splice(0, 6, ...everyone.slice(-2).flatMap((x) => structuredClone(t.trainers[x].party.slice(0, 3))))
-    if (leader && silver && gold && members.length === 6) [members.slice(0, 3), members.slice(3)].forEach((party, i) => {
-      const id = `ex-frontier-${kind}-${i ? 'gold' : 'silver'}`, said = (info.split(/\.lostTexts/)[1]?.split(/\.wonTexts/)[0] ?? '').split('COMPOUND_STRING').slice(1).map((x) => [...x.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join('').replace(/\\[nlp]/g, ' '))
-      const walk = t.character(field(info, 'objEventGfx'))
-      t.trainers[id] = { ...structuredClone(leader), id, party, money: 0, before: i ? 'You came back! This time I will hold nothing back.' : 'So you made it this far. Show me what you can do!', defeat: said[i] ?? leader.defeat, skill: 'smart', ...(walk ? { walk } : {}) }
+    if (leader && silver && gold && members.length === 6 && !flags.includes('ex-')) [members.slice(0, 3), members.slice(3)].forEach((party, i) => {
+      const id = `ex-frontier-${kind}-${i ? 'gold' : 'silver'}`, walk = h?.walk
+      t.trainers[id] = { ...structuredClone(leader), id, party, money: 0, before: i ? 'You came back! This time I will hold nothing back.' : 'So you made it this far. Show me what you can do!', defeat: h?.said[i] || leader.defeat, skill: 'smart', ...(walk ? { walk } : {}) }
       bosses.push({ trainer: id, at: at[i] })
     })
     // Everybody fights somewhere, and each place sees the whole range.
     const trainers = everyone.filter((_, i) => i % 4 === f % 4)
     const script = (double: boolean): Block[] => {
-      const wins = `ex-${kind}-wins${double ? '-double' : ''}`, tier = list(new RegExp(`\\[FRONTIER_MODE_${double ? 'DOUBLES' : 'SINGLES'}\\]\\s*=\\s*\\{([^}]*)\\}`).exec(award.get(kind) ?? '')?.[1] ?? '').map(Number)
+      const wins = `ex-${kind}-wins${double ? '-double' : ''}`, tier = d.award(kind, double)
       t.variables[wins] = `${name}: wins in a row${double ? ' (doubles)' : ''}`
       const points = (n: number): Block => ({ t: 'var', id: POINTS, op: 'add', value: tier[n - 1] ?? Math.min(15, 2 + n) })
       // More for each run, up to a point.
@@ -140,39 +184,34 @@ export async function readFrontier(t: FrontierTools): Promise<void> {
         then: [...bet(2), { t: 'say', text: 'Congratulations! Here are your Battle Points.' }, ...pay, ...medal, { t: 'heal' }], else: [...bet(3), { t: 'var', id: wins, op: 'set', value: 0 }, { t: 'heal' }, { t: 'say', text: 'What a shame! Please try again soon.' }] }
       return [{ t: 'say', text: `Welcome to the ${name}! ${double ? 'Here, everyone battles two against two. ' : ''}${blurb}${double && kind !== 'dome' ? ' Doubles need four.' : ''}` }, { t: 'ask', text: 'All Pokémon are set to level 50. Would you like to take part?', yes: [play], no: [{ t: 'say', text: 'We hope to see you another time.' }] }]
     }
-    patch(t, map, /_EventScript_(?:Singles)?Attendant$/, () => script(false))
-    patch(t, map, /_EventScript_DoublesAttendant$/, () => script(true))
+    d.desk({ kind, double: false }, () => script(false))
+    d.desk({ kind, double: true }, () => script(true))
   })
 
   /* Smaller places along the way */
-  const tents = clean(await t.read('src/battle_tent.c')), hill = clean(await t.read('src/trainer_hill.c')), beginners = everyone.slice(0, 60)
-  const stops: { map: string; name: string; blurb: string; prize: string; who: string[]; how: Partial<Series> & Pick<Series, 'battles' | 'team' | 'level'> }[] = [
-    { map: 'SlateportCity_BattleTentLobby', name: 'Slateport Battle Tent', blurb: 'Three battles with borrowed Pokémon.', prize: /sSlateportTentRewards\[\]\s*=\s*\{\s*(\w+)/.exec(tents)?.[1] ?? '', who: beginners, how: { battles: 3, team: 3, level: 30, borrow: true } },
-    { map: 'VerdanturfTown_BattleTentLobby', name: 'Verdanturf Battle Tent', blurb: 'Three battles in which your Pokémon choose their own moves.', prize: /sVerdanturfTentRewards\[\]\s*=\s*\{\s*(\w+)/.exec(tents)?.[1] ?? '', who: beginners, how: { battles: 3, team: 3, level: 30, rule: 'instinct' } },
-    { map: 'FallarborTown_BattleTentLobby', name: 'Fallarbor Battle Tent', blurb: 'Three short battles, settled by judges when time runs out.', prize: /sFallarborTentRewards\[\]\s*=\s*\{\s*(\w+)/.exec(tents)?.[1] ?? '', who: beginners, how: { battles: 3, team: 3, level: 30, rule: 'judged' } },
-    { map: 'TrainerHill_Entrance', name: 'Trainer Hill', blurb: 'Eight Trainers wait between here and the roof.', prize: /sPrizeList\w*\[\w*\]\s*=\s*\{\s*(\w+)/.exec(hill)?.[1] ?? '', who: everyone.slice(100, 240), how: { battles: 8, team: 3, level: 50 } },
+  const beginners = everyone.slice(0, 60)
+  const stops: { at: string; name: string; blurb: string; who: string[]; how: Partial<Series> & Pick<Series, 'battles' | 'team' | 'level'> }[] = [
+    { at: 'slateport', name: 'Slateport Battle Tent', blurb: 'Three battles with borrowed Pokémon.', who: beginners, how: { battles: 3, team: 3, level: 30, borrow: true } },
+    { at: 'verdanturf', name: 'Verdanturf Battle Tent', blurb: 'Three battles in which your Pokémon choose their own moves.', who: beginners, how: { battles: 3, team: 3, level: 30, rule: 'instinct' } },
+    { at: 'fallarbor', name: 'Fallarbor Battle Tent', blurb: 'Three short battles, settled by judges when time runs out.', who: beginners, how: { battles: 3, team: 3, level: 30, rule: 'judged' } },
+    { at: 'hill', name: 'Trainer Hill', blurb: 'Eight Trainers wait between here and the roof.', who: everyone.slice(100, 240), how: { battles: 8, team: 3, level: 50 } },
   ]
-  for (const s of stops) if (t.maps[mapId(s.map)]) {
-    const prize = s.prize && t.prize(s.prize)
-    patch(t, mapId(s.map), /_EventScript_Attendant$/, () => [{ t: 'say', text: `Welcome to ${s.name.startsWith('Trainer') ? '' : 'the '}${s.name}! ${s.blurb}` }, { t: 'ask', text: `All Pokémon are set to level ${s.how.level}. Would you like to take part?`, no: [{ t: 'say', text: 'We hope to see you another time.' }],
+  for (const s of stops) {
+    const prize = gifts[s.at]
+    d.desk({ stop: s.at }, () => [{ t: 'say', text: `Welcome to ${s.name.startsWith('Trainer') ? '' : 'the '}${s.name}! ${s.blurb}` }, { t: 'ask', text: `All Pokémon are set to level ${s.how.level}. Would you like to take part?`, no: [{ t: 'say', text: 'We hope to see you another time.' }],
       yes: [{ t: 'series', trainers: s.who, ...s.how, then: [{ t: 'heal' }, { t: 'say', text: 'Congratulations! You beat them all.' }, ...(prize ? [{ t: 'giveItem', item: prize, qty: 1 } as Block] : [])], else: [{ t: 'heal' }, { t: 'say', text: 'What a shame! Please try again soon.' }] }] }])
   }
 
   /* What Battle Points buy */
-  const corner = mapId('BattleFrontier_ExchangeServiceCorner'), shelves = new Map<string, [string, number][]>()
-  let shelf = ''
-  for (const l of (await t.read('data/maps/BattleFrontier_ExchangeServiceCorner/scripts.inc')).split('\n')) {
-    shelf = /EventScript_Choose(\w+)::/.exec(l)?.[1] ?? shelf
-    const m = /^\s*setitemandprice\s+(\w+)\s*,\s*(\d+)/.exec(l), id = m && t.prize(m[1])
-    if (m && id) shelves.set(shelf, [...(shelves.get(shelf) ?? []), [id, Number(m[2])]])
-  }
-  for (const [name, stock] of shelves) patch(t, corner, new RegExp(`_EventScript_${name.replace(/(\d)$/, 'Clerk$1').replace(/([a-z])$/, '$1Clerk')}$`), () => [{ t: 'say', text: 'Welcome! We swap Battle Points for prizes.' }, { t: 'shop', items: stock.map((x) => x[0]), points: { id: POINTS, cost: Object.fromEntries(stock) } }])
+  for (const [shelf, stock] of d.shelves) d.desk({ shelf }, () => [{ t: 'say', text: 'Welcome! We swap Battle Points for prizes.' }, { t: 'shop', items: stock.map((x) => x[0]), points: { id: POINTS, cost: Object.fromEntries(stock) } }])
 }
 
+
 /** Gives whoever has this script another one, in both tellings of a place. */
-function patch(t: FrontierTools, map: string, script: RegExp, make: () => Block[]) {
+function patch(t: FrontierTools, map: string, script: RegExp, make: () => Block[]): boolean {
   const who = t.maps[map]?.objects.filter((o) => o.kind === 'character' && script.test(ORIGIN.get(o) ?? '')) ?? []
   for (const o of who) for (const x of [o, ...(t.objects[map] ?? []).filter((x) => x.kind === 'character' && x.id === o.id)]) if (x.kind === 'character') { x.script = make(); x.trainer = null; x.name = 'Attendant' }
+  return who.length > 0
 }
 /** Which script each person came with. */
 export const ORIGIN = new WeakMap<MapObject, string>()

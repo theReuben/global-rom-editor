@@ -18,10 +18,13 @@ import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
 import { writePng } from './png'
+import { NUMBERS, ownLady } from './extras'
+import { layFrontier, KINDS, type Head, type Kind } from './frontier'
+import { findCalls, readRomFrontier } from './rom-frontier'
 import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, tilesToPic, trainerPics, expansionExtras, u16, u32, unpack, type Pic } from './rom-bytes'
 import { RomScripts, type Told } from './rom-scripts'
 import { Cpp } from './cpp'
-import { formsOf, skyOf, storyteller, waysUp, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
+import { addCall, formsOf, skyOf, storyteller, waysUp, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
 import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findRests, findFerry, findLists, findStarters, findTrades, findTrees, RomLines, weather } from './rom-story'
 import { unstick } from './story'
 import { mapSong, romMusic } from './music'
@@ -552,7 +555,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       // Scripts are read by command number, so an odd table of them gives nonsense; most should end properly.
       const from = [...new Set([...starts.values()].flat())], fine = from.filter((s) => { for (let o = s, n = 0; n < 500; n++) { const c = lines.read(o); if (!c) return false; if (/^(end|return|goto|gotostd|returnram|endram|killscript)$/.test(c.name)) return true; o = c.next } return false }).length
       if (!from.length || fine < from.length * 0.9 || !flags.size) { note('Not found in this ROM', 'the story (its scripts don’t work the way the original game’s do)'); return undefined }
-      const values = new Map<string, number>([['MALE', 0], ['FEMALE', 1], ['TRUE', 1], ['FALSE', 0], ['PARTY_SIZE', 6], ['MON_GIVEN_TO_PARTY', 0]])
+      const values = new Map<string, number>([['MALE', 0], ['FEMALE', 1], ['TRUE', 1], ['FALSE', 0], ['PARTY_SIZE', 6], ['MON_GIVEN_TO_PARTY', 0], ...NUMBERS])
       for (let n = 1; n < 0x20; n++) values.set(lines.flag(n), n)
       for (let n = 0; n < 0x10; n++) values.set(lines.variable(0x4000 + n), 0x4000 + n)
       for (const n of cast.keys()) values.set(`OBJ_EVENT_GFX_${n}`, n)
@@ -585,7 +588,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       const helped = new Map<string, Block[] | null>()
       const longer = findLists(bytes), medals = (longer.get('scroll-0') ?? []).slice(0, 8).flatMap((x) => { const m = /^([A-Z]+?) ?BADGE$/i.exec(x)?.[1]; return m ? [`${m[0].toUpperCase()}${m.slice(1).toLowerCase()} Badge`] : [] })
       const given: Given = {
-        medals: medals.length === 8 ? medals : [],
+        medals: medals.length === 8 ? medals : [], lady: ownLady((i) => !!items[i]),
         rests: findRests(bytes, (g, n, x, y) => { const r = places.get(`${g}.${n}`); return !!r && x < r.w && y < r.h }),
         values, ferry: findFerry(bytes, (g, n, x, y) => { const r = places.get(`${g}.${n}`); return !!r && x < r.w && y < r.h }), menus: new Map([...findMenus(bytes), ...longer]), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
         trainer: (c) => c === 'TRAINER_PARTNER' ? partner() : (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
@@ -610,8 +613,8 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       const t: MapTools = {
         cpp: new Cpp(), have: new Set(), files, bytes: async () => null, read: async () => '', note, trainers, tree: () => '', tick: async (d) => say('Reading the story', 0.94 + d * 0.02),
         species: (c) => (/\d$/.test(c) && !/^SPECIES_[A-Z]/.test(c) ? (monIds.get(num(c)) ?? '') : ([...monIds.values()].find((k) => toID(species[k]?.name ?? '') === spelled(c)) ?? '')),
-        character: (c) => cast.get(/^OBJ_EVENT_GFX_\d+$/.test(c) ? num(c) : -1) ?? '',
-        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? '' : itemId(num(c))),
+        character: (c) => cast.get(/^OBJ_EVENT_GFX_\d+$/.test(c) ? num(c) : F.looks.indexOf(c.replace('OBJ_EVENT_GFX_', ''))) ?? '',
+        move: (c) => moveIds.get(num(c)) ?? '', item: (c) => (/^DECOR/.test(c) ? '' : /^ITEM_(?!N\d+$)[A-Z]/.test(c) ? (items[spelled(c)] ? spelled(c) : '') : itemId(num(c))),
         song: (c) => heard.id(/^\d+$/.test(c) ? Number(c) : F.songs.indexOf(c)),
       }
       const pack: StoryPack = { objects: {}, events: {}, switches: {}, variables: {}, on: [], badges: [] }
@@ -619,6 +622,14 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         const s = ptr(bytes, o + 16)
         if (s === null || !F.pictures.nurse.includes(bytes[o + 1])) continue
         for (const c of lines.all(s)) if (c.name === 'call') { const to = c.args[0] - 0x08000000; if ([...lines.all(to)].some((x) => x.name === 'yesnobox' || (x.name === 'callstd' && x.args[0] === 5))) lines.nurse.add(to); break }
+      }
+      // Others who are more than their script says, told by the routines or things in it.
+      for (const r of places.values()) if (!frlg) for (const o of events(r, 0)) {
+        const s = ptr(bytes, o + 16)
+        if (s === null) continue
+        const own = [...lines.all(s)], uses = own.map((c) => (c.name === 'special' ? F.specials[c.args[0]] : c.name === 'specialvar' ? F.specials[c.args[1]] : '') ?? ''), checks = own.filter((c) => c.name === 'checkitem').map((c) => itemId(c.args[0]))
+        const job = uses.some((u) => /GetCurrentMauvilleMan$/.test(u)) ? 'MauvilleOldMan' : uses.includes('Script_GetLilycoveLadyId') ? 'LilycoveLady' : ['redshard', 'yellowshard', 'blueshard', 'greenshard'].every((i) => checks.includes(i)) ? 'TreasureHunter' : ''
+        if (job) lines.jobs.set(s, job)
       }
       const raw = new Map<string, StoryRaw>(), code2 = (b: number, n: number) => (b === 127 && n === 127 ? 'MAP_DYNAMIC' : `MAP_${b}_${n}`)
       for (const r of places.values()) {
@@ -646,8 +657,96 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       for (const r of raw.values()) { if (++n % 20 === 0) await t.tick(n / raw.size); teller.map(r, out[r.id], lines.at(starts.get(r.id.slice(P.length + 4).replace('-', '.'))!)) }
       await teller.finish()
       unstick(pack.events)
+      const id = (f: string) => `ex-${f.replace(/^FLAG_/, '').toLowerCase().replace(/_/g, '-')}`, frontier = familyName === 'emerald' && !wide
+      if (frontier) phones(id)
+      if (frontier) arena(id)
+      return own(pack)
+
       // Everything from this ROM goes by the ROM's own name, so two of them can share a game.
-      return JSON.parse(JSON.stringify(pack).replace(/(?<!\\)"ex-(?=[a-z0-9])/g, `"${P}-`).replace(/\{(var|text):ex-/g, `{$1:${P}-`)) as StoryPack
+      function own<X>(x: X): X { return JSON.parse(JSON.stringify(x).replace(/(?<!\\)"ex-(?=[a-z0-9])/g, `"${P}-`).replace(/\{(var|text|size):ex-/g, `{$1:${P}-`)) as X }
+
+      function phones(id: (f: string) => string) {
+        const calls = findCalls(bytes), known = (n: number) => !!pack.switches[id(lines.flag(n))]
+        if (!calls.length) { note('Not found in this ROM', 'the people you can ring'); return }
+        calls.forEach((c, k) => {
+          const got = c.flag === 0xffff ? 'FLAG_SYS_POKENAV_GET' : lines.flag(c.flag), said: [string, string][] = []
+          if (!pack.switches[id(got)]) return
+          for (const [at, flag] of c.lines) {
+            const text = lines.text(`T_${at.toString(16).toUpperCase()}`, false, () => '…'), always = flag === 0xffff || flag === c.flag
+            // What comes after is about battles over again, which work in their own way here.
+            if (flag === 0xfffe) { if (!said.length && text) said.push([text, '']); break }
+            if (text && (always || known(flag))) said.push([text, always ? '' : id(lines.flag(flag))])
+          }
+          // Those listed without a name are named by the switch that lets you ring them.
+          addCall(pack, String(k), calm(c.name) || /(?:ENABLE|REGISTERED)_([A-Z_]+?)(?:_MATCH_CALL|_POKENAV)?$/.exec(got)?.[1] || 'Someone', c.about, id(got), said, c.type === 4 ? (c.who ? girl : boy) : undefined)
+        })
+      }
+
+      function arena(id: (f: string) => string) {
+        /* Who stands at which counter, told by what their script sets first. */
+        const desks: { r: Place; k: number; kind?: Kind; double?: boolean; stop?: string; shelf?: number; start: number }[] = []
+        const value = (l: string[], v: string) => { const m = l.map((x) => new RegExp(`^setvar VAR_${v}, (\\d+)$`).exec(x)).find(Boolean); return m ? Number(m[1]) : -1 }
+        for (const r of places.values()) events(r, 0).forEach((o, k) => {
+          const s = ptr(bytes, o + 16)
+          if (s === null) return
+          const l = lines.find(lines.script(s))?.[0] ?? [], place = value(l, 'FRONTIER_FACILITY'), mode = value(l, 'FRONTIER_BATTLE_MODE'), clerk = value(l, 'TEMP_2')
+          const uses = [...lines.all(s)].map((c) => (c.name === 'special' ? (F.specials[c.args[0]] ?? '') : '')), stop = uses.map((u) => /^Call(Slateport|Verdanturf|Fallarbor)Tent|^Call(Trainer)Hill/.exec(u)).find(Boolean)
+          // Tents borrow the rules of the bigger places, so they're looked at first.
+          if (stop) desks.push({ r, k, stop: stop[2] ? 'hill' : stop[1].toLowerCase(), start: s })
+          else if (place >= 0 && place < 7 && (mode === 0 || mode === 1)) desks.push({ r, k, kind: KINDS[place], double: mode === 1, start: s })
+          else if (clerk >= 0 && uses.includes('TakeFrontierBattlePoints')) desks.push({ r, k, shelf: clerk, start: s })
+        })
+        if (!desks.some((d) => d.kind)) return
+        const moveName = (n: number) => (moves[moveIds.get(n) ?? '']?.name ?? Dex.moves.get(moveIds.get(n) ?? '').name).toLowerCase()
+        const found = readRomFrontier(bytes, {
+          species: (n) => monIds.get(n) ?? '', move: (n) => (n ? (moveIds.get(n) ?? '') : ''), held: (n) => { const it = itemId(n); return it && items[it] && Dex.items.get(it).exists && !items[it].effect?.kind.startsWith('ball') ? it : '' }, speciesName: name, moveName,
+          pairs: new Set((T?.entries ?? []).map((e) => { const t = T!.read(e.id); return `${t.trainerClass}.${t.pic}` })),
+        })
+        if (!found) { note('Not found in this ROM', 'who fights in the Battle Frontier'); return }
+        const made: Record<string, Trainer> = {}, job = (n: number) => calm(T!.classOptions?.find((c) => c.value === n)?.label ?? '').replace(/^Pkmn|^Pok[eé]mon/i, 'Pokémon'), everyone: string[] = []
+        found.fighters.forEach((f, n) => {
+          if (f.team.length < 3) return
+          const key = `ex-frontier-${n}`, walk = cast.get(f.walk)
+          made[key] = { id: key, name: calm(f.name), title: f.cls < 0 ? '' : job(f.cls), sprite: f.pic < 0 ? '' : portrait(f.pic), party: f.team, money: 0, before: f.before || "Let's battle!", defeat: f.defeat || 'I lost!', after: '', skill: n > 199 ? 'smart' : n > 79 ? 'normal' : 'easy', music: heard.against(f.cls) || heard.music.trainer || 'chip:trainer', ...(walk ? { walk } : {}) }
+          everyone.push(key)
+        })
+        const heads = new Map<Kind, Head>()
+        for (const [kind, h] of found.heads ?? []) {
+          const e = T!.entries.find((x) => x.id === h.trainer), t = e && T!.read(e.id), flags = ['SILVER', 'GOLD'].map((m) => `FLAG_SYS_${kind.toUpperCase()}_${m}`), who = e?.name.trim().toUpperCase() ?? ''
+          if (!e || !t || !who || flags.some((f) => !F.flags.includes(f.slice(5)))) continue
+          heads.set(kind, { flags: flags.map(id) as [string, string], at: h.at, party: h.party, said: h.said, walk: person(who), leader: { id: '', name: calm(e.name), title: job(t.trainerClass), sprite: portrait(t.pic), party: [], money: 0, before: '', defeat: 'I lost!', after: '', skill: 'smart', music: heard.against(t.trainerClass) || heard.music.trainer || 'chip:trainer' } })
+        }
+        if (heads.size < 7) note('Not found in this ROM', 'some of the people in charge of the Battle Frontier')
+        /* What each prize costs is said right where it's sold. */
+        const shelves = new Map<string, [string, number][]>()
+        for (const d of desks) if (d.shelf !== undefined) {
+          const seen = new Set<string>(), todo = [lines.script(d.start)], stock: [string, number][] = []
+          while (todo.length) {
+            const l = todo.shift()!, body = seen.has(l) ? [] : (lines.find(l)?.[0] ?? []), cost = value(body, '0x8008'), what = value(body, '0x8009')
+            seen.add(l)
+            if (cost > 0 && what > 0) { const it = itemId(what); if (it && items[it] && !stock.some(([x]) => x === it)) stock.push([it, cost]); continue }
+            for (const x of body) { const to = /^(?:goto|goto_if\w*) .*?(S_[0-9A-F]+)$/.exec(x)?.[1]; if (to) todo.push(to) }
+          }
+          // The first two counters sell furniture, which has numbers of its own.
+          if (d.shelf >= 2 && stock.length) shelves.set(String(d.shelf), stock)
+        }
+        const gift = (x: string) => (items[x] ? x : '')
+        // The maze is laid from sixteen small squares that nothing leads to.
+        const small = new Map<string, Place[]>()
+        for (const r of places.values()) if (r.w === 8 && r.h === 8 && !events(r, 1).length && events(r, 0).length > 4 && out[idOf(r.key)]) { const bank = r.key.split('.')[0]; small.set(bank, [...(small.get(bank) ?? []), r]) }
+        const squares = [...small.values()].find((l) => l.length === 16) ?? [], mazes = squares.map((r) => idOf(r.key))
+        mazes.forEach((m, i) => { out[m].name = `Battle Pyramid: piece ${i + 1}` })
+        if (!mazes.length) note('Not found in this ROM', 'the floors of the Battle Pyramid')
+        layFrontier({ trainers: made, variables: pack.variables, switches: pack.switches }, {
+          everyone, heads, pieces: mazes, shelves, award: found.award, gifts: { slateport: gift('fullheal'), verdanturf: gift('nestball'), fallarbor: gift('hyperpotion'), hill: '' },
+          desk: (d, make) => {
+            const who = desks.filter((x) => ('kind' in d ? x.kind === d.kind && x.double === d.double : 'stop' in d ? x.stop === d.stop : x.shelf === Number(d.shelf)))
+            for (const w of who) for (const l of [out[idOf(w.r.key)]?.objects, pack.objects[idOf(w.r.key)]]) { const o = l?.find((x) => x.id === `character${w.k + 1}`); if (o?.kind === 'character') { o.script = l === out[idOf(w.r.key)]?.objects ? own(make()) : make(); o.trainer = null; o.name = 'Attendant' } }
+            return who.length > 0
+          },
+        })
+        for (const t of Object.values(own(made))) trainers[t.id] = t
+      }
     }
   }
 

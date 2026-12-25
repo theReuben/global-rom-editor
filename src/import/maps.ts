@@ -452,6 +452,7 @@ export interface Given {
   trips: Record<string, [string, string, string][]>
   start: { map: string; x: number; y: number } | null
   rests: Map<string, [map: string, x: string, y: string]>
+  lady: Lady | null
   /** What each badge is called, where a menu lists them. */
   medals: string[]
   /** Where the ferry calls. */
@@ -517,7 +518,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     const events = story.events, seen = new Map<string, string>()
     const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
-      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number: known, species: t.species, item: t.item, move: t.move,
+      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')).replace(/(\{size[^}]*\}) inches/g, '$1'), number: known, species: t.species, item: t.item, move: t.move,
       natures, kanto,
       trade: (c) => trades.get(c) ?? null,
       get ferry() { return ferry.map(([m, x, y]) => ({ name: (given ? String(raw.get(m)?.j.title ?? '') : m.replace(/^MAP_/, '').split('_').map((w) => w[0] + w.slice(1).toLowerCase()).join(' ')).replace(/ (Harbor|\d+)$/, ''), to: here.warp(m, x, y) })) },
@@ -597,13 +598,13 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
 
   /* A few people's tastes are lists of their own */
   const natures: Record<string, string> = given ? {} : Object.fromEntries([...clean(await read('src/pokemon.c')).matchAll(/\[NATURE_(\w+)\]\s*=\s*\{([\s\S]*?)\n\s*\},/g)].map((m) => [m[1].toLowerCase(), /natureGirlMessage\s*=\s*(\w+)/.exec(m[2])?.[1] ?? '']).filter(([, l]) => l))
-  const lady = given ? null : ladyOf(clean(await read('src/data/lilycove_lady.h')), t.item)
+  const lady = given ? given.lady : ladyOf(clean(await read('src/data/lilycove_lady.h')), t.item)
 
   const map = (r: Raw, m: GameMap, s: Lines) => {
     // Challenges that the original runs from its own code stay as they are.
     if (/^(BattleFrontier_\w*(Room|Corridor|Lobby|Floor|Top)|\w+BattleTent(Lobby|Corridor|BattleRoom)|TrainerHill|TrainerTower|SevenIsland_TrainerTower|ContestHall|LinkContest|LilycoveCity_ContestHall)/.test(r.name)) return
     if (given?.skip(r.id)) return
-    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (given ? given.helper(l) : helper(l, t) ?? people(l, p, lady)) ?? new Story(p).event(l), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
+    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (given ? given.helper(l) : helper(l, t)) ?? people(l, p, lady) ?? new Story(p).event(l), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
     const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
     const byId = new Map(m.objects.map((o) => [o.id, o]))
     // Doors, things lying about and wild grass are the same either way.
@@ -763,13 +764,16 @@ async function phoneBook(story: StoryPack, read: (p: string) => Promise<string>,
     const lines: [string, string][] = []
     // The rest of a list is about battles over again, which work in their own way here.
     for (const [label, f] of rows) { if (f === 'REMATCH_CALL_START') { const say = !lines.length && text(label); if (say) lines.push([say, 'ALWAYS_AVAILABLE']); break } const say = text(label); if (say && (f === 'ALWAYS_AVAILABLE' || f === own || known(f))) lines.push([say, f === own ? 'ALWAYS_AVAILABLE' : f]) }
-    if (!lines.length) continue
-    // The last thing that has come true decides.
-    const script = lines.reduce<Block[]>((before, [say, f]) => (f === 'ALWAYS_AVAILABLE' ? [{ t: 'say', text: say }] : [{ t: 'if', cond: { kind: 'switch', id: flag(f), value: true }, then: [{ t: 'say', text: say }], else: before }]), [])
-    const name = (field('name')?.[1] ?? '') || words(id), about = (field('desc')?.[1] ?? '').replace(/\{PKMN\}/g, 'Pokémon'), nice = (s: string) => s.toLowerCase().replace(/(^|[\s.])([a-zé])/g, (_, a, b) => a + b.toUpperCase())
-    const key = `ex-phone-${toID(id)}`, as = only[id]
-    story.events[key] = { id: key, name: nice(name.replace(/_/g, ' ')), script, phone: { ...(about ? { about: nice(about) } : {}), when: { kind: 'switch', id: flag(when), value: true, ...(as ? { and: [{ kind: 'look', id: as, value: true }] } : {}) }, rings: true } }
+    const name = (field('name')?.[1] ?? '') || words(id)
+    addCall(story, toID(id), name, field('desc')?.[1] ?? '', flag(when), lines.map(([l, f]) => [l, f === 'ALWAYS_AVAILABLE' ? '' : flag(f)]), only[id])
   }
+}
+/** Someone to ring: the last thing that has come true decides what they say. */
+export function addCall(story: Pick<StoryPack, 'events'>, id: string, name: string, about: string, when: string, lines: [text: string, flag: string][], look?: string) {
+  if (!lines.length) return
+  const script = lines.reduce<Block[]>((before, [text, f]) => (!f ? [{ t: 'say', text }] : [{ t: 'if', cond: { kind: 'switch', id: f, value: true }, then: [{ t: 'say', text }], else: before }]), [])
+  const nice = (s: string) => s.replace(/\{PKMN\}/g, 'Pokémon').replace(/_/g, ' ').toLowerCase().replace(/(^|[\s.])([a-zé])/g, (_, a, b) => a + b.toUpperCase()), key = `ex-phone-${id}`
+  story.events[key] = { id: key, name: nice(name), script, phone: { ...(about ? { about: nice(about) } : {}), when: { kind: 'switch', id: when, value: true, ...(look ? { and: [{ kind: 'look', id: look, value: true }] } : {}) }, rings: true } }
 }
 const title = (x: string, c: Cpp) => { const s = c.name(c.expand([x])).replace('SPECIES_', '').toLowerCase(); return s.replace(/^./, (y) => y.toUpperCase()) }
 

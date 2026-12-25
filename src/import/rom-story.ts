@@ -31,13 +31,15 @@ export class RomLines implements Lines {
   private lengths = new Map<number, number>()
   /** Where the counter where Pokémon are healed begins, once known. */
   nurse = new Set<number>()
+  /** People whose job only shows in what their script does. */
+  jobs = new Map<number, string>()
   constructor(readonly b: Uint8Array, readonly f: RomFamily, readonly wide: boolean, private readonly names: string[]) {
     this.sizes = f.commands.map((c) => { const [name, ...a] = c.split(' '); return name ? { name, args: a[0] === '?' ? [] : a.map(Number) } : null })
   }
   private to = (v: number) => (v >= 0x08000000 && v < 0x08000000 + this.b.length ? v - 0x08000000 : null)
   private label = (kind: 'S' | 'T' | 'M' | 'I' | 'B', v: number): string => {
     const p = this.to(v)
-    return p === null ? 'NULL' : `${kind}_${hex(p)}${kind === 'S' && this.nurse.has(p) ? '_PkmnCenterNurse' : ''}`
+    return p === null ? 'NULL' : `${kind}_${hex(p)}${kind === 'S' && this.nurse.has(p) ? '_PkmnCenterNurse' : kind === 'S' && this.jobs.has(p) ? `_EventScript_${this.jobs.get(p)}` : ''}`
   }
   script = (at: number | null) => (at === null ? '0x0' : this.label('S', at + 0x08000000))
   flag = (n: number) => `FLAG_${this.f.flags[n] && this.f.flags[n] !== '-' ? this.f.flags[n] : `0x${hex(n)}`}`
