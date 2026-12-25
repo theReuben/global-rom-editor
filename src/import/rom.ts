@@ -512,6 +512,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         const s = kind <= 4 ? ptr(bytes, o + 8) : null, blocks = s === null ? [] : told.play(s).blocks
         if (blocks.length) put({ kind: 'sign', name: 'Sign', x, y, script: blocks }, k)
       })
+      for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'TELEVISION') put({ kind: 'sign', name: 'Television', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'tv' }] }, 900 + i)
       for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
       for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'SECRET_BASE_PC') put({ kind: 'sign', name: 'Decorating computer', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'decorate' }] }, 700 + i)
       const sides = ptr(bytes, r.header + 12), list = sides === null ? null : ptr(bytes, sides + 4)

@@ -225,7 +225,7 @@ export class RomLines implements Lines {
         }
         case 'message': case 'messageinstant': case 'messageautoscroll': out.push(`message ${label('T', a[0] || loaded)}`); break
         case 'braillemessage': put(label('B', a[0])); break
-        case 'pokenavcall': out.push(`message ${label('T', a[0])}`); break
+        case 'pokenavcall': out.push(`pokenavcall ${label('T', a[0])}`); break
         case 'special': {
           const pair = this.special(a[0]) === 'DoSpecialTrainerBattle' ? this.pair(o) : null
           if (pair) out.push(`multi_2_vs_2 ${pair.map(([n, t]) => `TRAINER_N${n}, ${label('T', t)}`).join(', ')}, TRAINER_PARTNER`)

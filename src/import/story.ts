@@ -260,6 +260,7 @@ export class Story {
         return join([...list, branch(test, yes, no)], yes, no)
       }
 
+      if (op === 'pokenavcall') { const text = this.t.text(a[0], words); if (text) list.push({ t: 'call', name: '', text }); continue }
       if (op === 'msgbox' || op === 'message') {
         if (a[1] !== 'MSGBOX_YESNO') { say(a[0]); continue }
         say(a[0])
@@ -475,7 +476,7 @@ export class Story {
     return { when: b ? { kind: 'badge', id: b, value: on } : { kind: 'switch', id: this.flag(name), value: on } }
   }
   private setFlag(name: string, on: boolean): Block[] {
-    if (!/^FLAG_/.test(name) || /^FLAG_(HIDE_MAP_NAME_POPUP|0x4|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_)/.test(name)) return []
+    if (!/^FLAG_/.test(name) || /^FLAG_(HIDE_MAP_NAME_POPUP|0x4|SPECIAL_FLAG|DONT_|SAFE_FOLLOWER|SYS_(TV|CTRL|USE_FLASH|STORAGE|GAME_CLEAR_|MYSTERY)|ENABLE_(?!\w+_(MATCH_CALL|POKENAV|FIRST_CALL)))/.test(name)) return []
     const b = this.t.badge(name)
     return [b ? { t: 'badge', id: b, on, quiet: true } : { t: 'switch', id: this.flag(name), on }]
   }

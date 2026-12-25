@@ -340,6 +340,8 @@ export type Block =
   | { t: 'rest'; map: string; x: number; y: number; dir: Dir }
   | { t: 'shop'; items: string[]; /** Paid for with points kept in a number, at these prices. */ points?: { id: string; cost: Record<string, number> } }
   | { t: 'storage' }
+  | { t: 'call'; name: string; text: string }
+  | { t: 'tv' }
   /** Looks after Pokémon, and hands over eggs. */
   | { t: 'nursery' }
   /** Does `then`, and not again in this place until the hours have passed. */
@@ -415,7 +417,13 @@ export type BlockType = Block['t']
 export const EMOTES = ['!', '?', '…', '♥', '♪', 'Zz'] as const
 export type Emote = (typeof EMOTES)[number]
 /** A piece of story used from more than one place. */
-export interface SharedEvent { id: string; name: string; script: Block[] }
+export interface SharedEvent {
+  id: string; name: string; script: Block[]
+  /** Someone the player can call once this holds. Some also call the player now and then. */
+  phone?: { about?: string; when: Condition | null; rings?: boolean; /** Not in the list: calls once, this many steps after it comes true. */ soon?: number }
+  /** A television show, on whenever this holds. */
+  tv?: { when: Condition | null }
+}
 export interface Badge { id: string; name: string; icon: string }
 
 /* ------------------------------------------------------------- database */

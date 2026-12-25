@@ -329,6 +329,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (blocks.length) put({ kind: 'sign', name: 'Sign', x: e.x, y: e.y, script: blocks }, k)
     })
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'SECRET_BASE_PC') put({ kind: 'sign', name: 'Decorating computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'decorate' }] }, 700 + i)
+    for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'TELEVISION') put({ kind: 'sign', name: 'Television', x: i % w, y: Math.floor(i / w), script: [{ t: 'tv' }] }, 900 + i)
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
     for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side) m.connections = joinUp([...joins(m), { edge: side, map: to.id, offset: Number(c.offset) }]); if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
     for (const [, how, where, x, y] of (await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*set(dive|hole)warp\s+(\w+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?/gm)) {
@@ -475,6 +476,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   const outdoors = (r: Raw) => (r.j.connections ?? []).length > 0
 
   const fields = clean(await read('src/field_specials.c'))
+  const soonCalls = [...clean(await read('src/field_control_avatar.c')).matchAll(/if \((ShouldDo\w+Call)\(\) == TRUE\)\s*\{\s*ScriptContext_SetupScript\((\w+)\)/g)].map((m) => [m[1], m[2]])
   const puzzles = given?.puzzles ?? puzzlesOf(fields, '', number)
   /** The one place where breaking rocks is part of the story. */
   const tunnel = /\bu8 TryUpdate\w+State\(void\)\s*\{([\s\S]*?)\n\}/.exec(fields)?.[1] ?? ''
@@ -571,12 +573,17 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
     const byId = new Map(m.objects.map((o) => [o.id, o]))
     // Doors, things lying about and wild grass are the same either way.
-    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.kind === 'gate' || /^(Storage|Decorating) computer$/.test(o.name)))
+    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.kind === 'gate' || /^(Storage|Decorating) computer$/.test(o.name) || o.name === 'Television'))
     // Somewhere with a moving way out opens again where you came in, until something there says otherwise.
     ;(j.warp_events ?? []).forEach((e: any, k: number) => {
       const i = out.findIndex((o) => o.kind === 'door' && o.id === `door${k + 1}`), d = out[i], to = raw.get(e.dest_map)?.j.warp_events?.[number(String(e.dest_warp_id)) ?? -1], back = d && to?.dest_map === 'MAP_DYNAMIC' ? p.warp(j.id, String(k)) : null
       if (back && d.kind === 'door') out[i] = { ...d, sets: { id: new Story(p).number('VAR_WAY_OUT'), value: p.later(back) } }
     })
+    // A few calls come some steps after a scene, which the original counts in code.
+    for (const [ask, label] of given ? [] : soonCalls) if (label.startsWith(`${r.name}_`)) {
+      const body = new RegExp(`\\b${ask}\\(void\\)\\s*\\{([\\s\\S]*?)\\n\\}`).exec(fields)?.[1] ?? '', f = /FlagGet\((FLAG_\w+)\)/.exec(body)?.[1], n = Number(/<\s*(\d+)/.exec(body)?.[1] ?? 0), script = f && n ? play(label) : []
+      if (f && script.length) { const id = `ex-call-${toID(ask.replace(/^ShouldDo|Call$/g, ''))}`; story.events[id] = { id, name: `Call: ${words(ask.replace(/^ShouldDo|Call$/g, ''))}`, script, phone: { when: { kind: 'switch', id: new Story(p).flag(f), value: true }, soon: n } } }
+    }
     const varies: [CharacterObject, string][] = []
     ;(j.bg_events ?? []).forEach((e: any, k: number) => {
       const base = /^SECRET_BASE_(\w+?)_\d+$/.exec(e.secret_base_id ?? '')?.[1], room = e.base ? raw.get(e.base.map) : base && raw.get(`MAP_SECRET_BASE_${base}`)
@@ -690,6 +697,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     for (const e of Object.values(story.events)) reads(e.script)
     for (const f of hidden) told.add(`ex-${f.toLowerCase().replace(/^flag_/, '').replace(/_/g, '-')}`)
     for (const l of Object.values(story.objects)) for (const o of l) if (o.kind === 'item' && o.sets && !told.has(o.sets)) { delete story.switches[o.sets]; if (o.showIf?.kind === 'switch' && o.showIf.id === o.sets) o.showIf = null; delete o.sets }
+    if (!given) await phoneBook(story, read, (l) => shared.text(l, false, () => ''), { May: boy, Brendan: girl })
     for (const [k, text] of lost) if (/^I lost!$/.test(t.trainers[k].defeat)) t.trainers[k].defeat = text
     const name = (f: string) => `ex-${f.toLowerCase().replace(/^flag_/, '').replace(/_/g, '-')}`
     for (const f of hidden) if (story.switches[name(f)]) story.on.push(name(f))
@@ -709,6 +717,25 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
     for (const [k] of [...left].sort((a, b) => b[1] - a[1])) note('Parts of the original story left out', k)
   }
   return { map, finish, number }
+}
+/** Who can be called, and what they say as the story goes on. */
+async function phoneBook(story: StoryPack, read: (p: string) => Promise<string>, text: (label: string) => string, only: Record<string, string>) {
+  const src = clean(await read('src/pokenav_match_call_data.c')), flag = (f: string) => `ex-${f.toLowerCase().replace(/^flag_/, '').replace(/_/g, '-')}`, known = (f: string) => /^FLAG_/.test(f) && !!story.switches[flag(f)]
+  const tables = new Map([...src.matchAll(/match_call_text_data_t (\w+)\[\]\s*=\s*\{([\s\S]*?)\n\};/g)].map((m) => [m[1], m[2]]))
+  for (const [, id, body] of src.matchAll(/\bs(\w+)MatchCallHeader\s*=\s*\{([\s\S]*?)\n\};/g)) {
+    const field = (k: string) => new RegExp(`\\.${k}\\s*=\\s*(?:COMPOUND_STRING\\("([^"]*)"\\)|(\\w+))`).exec(body), own = field('flag')?.[2] ?? '', when = own === '0xFFFF' ? 'FLAG_SYS_POKENAV_GET' : own
+    if (!known(when)) continue
+    const rows = [...(/\.textData\s*=\s*\(/.test(body) ? body : (tables.get(field('textData')?.[2] ?? '') ?? '')).matchAll(/\{\s*(MatchCall_Text_\w+)\s*,\s*(\w+)\s*,\s*(\w+)\s*\}/g)].map((m) => [m[1], m[2]])
+    const lines: [string, string][] = []
+    // The rest of a list is about battles over again, which work in their own way here.
+    for (const [label, f] of rows) { if (f === 'REMATCH_CALL_START') { const say = !lines.length && text(label); if (say) lines.push([say, 'ALWAYS_AVAILABLE']); break } const say = text(label); if (say && (f === 'ALWAYS_AVAILABLE' || f === own || known(f))) lines.push([say, f === own ? 'ALWAYS_AVAILABLE' : f]) }
+    if (!lines.length) continue
+    // The last thing that has come true decides.
+    const script = lines.reduce<Block[]>((before, [say, f]) => (f === 'ALWAYS_AVAILABLE' ? [{ t: 'say', text: say }] : [{ t: 'if', cond: { kind: 'switch', id: flag(f), value: true }, then: [{ t: 'say', text: say }], else: before }]), [])
+    const name = (field('name')?.[1] ?? '') || words(id), about = (field('desc')?.[1] ?? '').replace(/\{PKMN\}/g, 'Pokémon'), nice = (s: string) => s.toLowerCase().replace(/(^|[\s.])([a-zé])/g, (_, a, b) => a + b.toUpperCase())
+    const key = `ex-phone-${toID(id)}`, as = only[id]
+    story.events[key] = { id: key, name: nice(name.replace(/_/g, ' ')), script, phone: { ...(about ? { about: nice(about) } : {}), when: { kind: 'switch', id: flag(when), value: true, ...(as ? { and: [{ kind: 'look', id: as, value: true }] } : {}) }, rings: true } }
+  }
 }
 const title = (x: string, c: Cpp) => { const s = c.name(c.expand([x])).replace('SPECIES_', '').toLowerCase(); return s.replace(/^./, (y) => y.toUpperCase()) }
 

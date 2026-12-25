@@ -1,4 +1,5 @@
 /** Plays story events: one step of a script after another. */
+import { call, television } from './phone'
 import { healMon, monName, type Mon } from './battle/mon'
 import { blend, contest, roulette, slots } from './attractions'
 import { HATCH } from './nursery'
@@ -205,6 +206,8 @@ export class Events {
         sound.play('heal')
         return g.wait(56)
       case 'shop': return ui.shop(b.items, b.points)
+      case 'call': return call(g, b.name, b.text)
+      case 'tv': { const show = await television(g); return show ? this.exec(show, self) : undefined }
       case 'storage': return ui.storage()
       case 'nursery': return g.nursery()
       case 'every': {

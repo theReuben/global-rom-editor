@@ -27,6 +27,7 @@ import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { playTogether } from './friends'
 import type { Door } from './link'
+import { contacts, incoming, phoneBook } from './phone'
 import { enterMaze, leaveMaze, nextFloor, series, atLevel, type SeriesBlock } from './series'
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, World, type Entity } from './world'
@@ -445,6 +446,8 @@ export class Game {
     const z = this.s.maze
     if (z && me.x === z.exit.x && me.y === z.exit.y) return this.scene(() => nextFloor(this))
     if (this.s.safari && --this.s.safari.steps <= 0) return this.scene(() => this.leaveSafari())
+    const caller = incoming(this)
+    if (caller) return this.scene(caller)
     if (await this.giveWay()) return
     if ((this.pull = world.pull())) return
     if (ready) await this.scene(() => this.hatch())
@@ -1136,7 +1139,7 @@ export class Game {
     let at = 0
     for (;;) {
       const { rules } = this.p, me = this.s.name.trim() || 'You'
-      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.door && !rules.noFriends && !this.s.maze && this.s.party.length ? ['Friends'] : []), ...(this.o.save && !this.s.maze ? ['Save'] : []), ...(this.s.maze ? ['Give up'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
+      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), ...(contacts(this).length && !this.s.maze ? ['Phone'] : []), me, ...(this.o.door && !rules.noFriends && !this.s.maze && this.s.party.length ? ['Friends'] : []), ...(this.o.save && !this.s.maze ? ['Save'] : []), ...(this.s.maze ? ['Give up'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
       at = await this.ui.choose(items, { initial: at, y: 2, rows: 11 })
       const pick = items[at]
       if (at < 0 || pick === 'Close') return
@@ -1148,6 +1151,7 @@ export class Game {
         await this.ui.bag()
         if (await this.follow()) return
       }
+      if (pick === 'Phone') { const go = await phoneBook(this); if (go) return go() }
       if (pick === 'Friends') await this.friends()
       if (pick === 'Give up' && (await this.ui.ask('Give up and go back?'))) return leaveMaze(this, false)
       if (pick === 'Save') await this.save()

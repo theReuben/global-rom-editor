@@ -3,7 +3,7 @@ import { createContext, useContext, useRef, useState, type ReactNode } from 'rea
 import { CONTESTS, mapNested, DIRS, EMOTES, freshId, MAP_MUSIC, WEATHERS, type Block, type BlockType, type Condition, type ConditionKind, type Dir, type MoveStep, type Project } from '../../engine/project'
 import { edit, go, studio, useProject } from '../store'
 import { MapPoint } from './MapPoint'
-import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, toast } from '../ui'
+import { Button, Check, Icon, IconButton, NumberInput, Picker, Popover, Select, TextField, toast } from '../ui'
 import { characterChoices, itemChoices, mapChoices, moveChoices, musicChoices, soundChoices, speciesChoices, trainerChoices } from '../lists'
 
 export const DIR_NAMES: { id: Dir; name: string }[] = [{ id: 'down', name: 'Down' }, { id: 'up', name: 'Up' }, { id: 'left', name: 'Left' }, { id: 'right', name: 'Right' }]
@@ -22,6 +22,8 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'rest', name: 'Set where the player wakes up', group: 'Player', icon: 'flag', make: (p) => ({ t: 'rest', map: p.start.map, x: p.start.x, y: p.start.y, dir: 'down' }) },
   { t: 'shop', name: 'Open a shop', group: 'Player', icon: 'bag', make: () => ({ t: 'shop', items: [] }) },
   { t: 'nursery', name: 'Look after Pokémon and eggs', group: 'Player', icon: 'paw', make: () => ({ t: 'nursery' }) },
+  { t: 'call', name: 'Get a phone call', group: 'Talking', icon: 'sign', make: () => ({ t: 'call', name: '', text: '' }) },
+  { t: 'tv', name: 'Watch television', group: 'Talking', icon: 'sign', make: () => ({ t: 'tv' }) },
   { t: 'storage', name: 'Open Pokémon storage', group: 'Player', icon: 'folder', make: () => ({ t: 'storage' }) },
   { t: 'takePokemon', name: 'Take a Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'takePokemon', species: first(p.species) }) },
   { t: 'friends', name: 'Play with a friend', group: 'Player', icon: 'paw', make: () => ({ t: 'friends' }) },
@@ -156,6 +158,8 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
   const facing = <Select label="Facing" value={(b as any).dir} options={DIR_NAMES} onChange={(v) => set((d) => { d.dir = v })} />
   let body: ReactNode = null
   switch (b.t) {
+    case 'call': body = <><TextField label="Who is calling" value={b.name} onChange={(v) => set((d) => { d.name = v })} />{words('What they say', 'text', 'What do they say?')}</>; break
+    case 'tv': body = <p className="hint">Shows one of the television shows made in Story, or something about the player when there are none.</p>; break
     case 'say': body = <>{words('What is said', 'text', 'What do they say?')}
       <input type="text" aria-label="Speaker's name" placeholder="Speaker's name (optional)" value={b.name ?? ''} onChange={(e) => set((d) => { if (e.target.value) d.name = e.target.value; else delete d.name })} /></>; break
     case 'ask': body = <>{words('Question', 'text', 'What do they ask?')}
@@ -377,6 +381,6 @@ export function ConditionEditor({ value: c, onChange, inner }: { value: Conditio
     {!inner && <Button small look="quiet" icon="plus" onClick={() => onChange({ ...c, and: [...(c.and ?? []), { kind: 'switch', id: '', value: true }] })}>And…</Button>}
   </div>
 }
-export function ShowIf({ value, onChange }: { value: Condition | null | undefined; onChange: (c: Condition | null) => void }) {
-  return <><Check label="Only appears sometimes" hint="For example, after a story switch is on" checked={!!value} onChange={(v) => onChange(v ? { kind: 'switch', id: '', value: true } : null)} />{value && <ConditionEditor value={value} onChange={onChange} />}</>
+export function ShowIf({ value, onChange, label = 'Only appears sometimes' }: { value: Condition | null | undefined; onChange: (c: Condition | null) => void; label?: string }) {
+  return <><Check label={label} hint="For example, after a story switch is on" checked={!!value} onChange={(v) => onChange(v ? { kind: 'switch', id: '', value: true } : null)} />{value && <ConditionEditor value={value} onChange={onChange} />}</>
 }

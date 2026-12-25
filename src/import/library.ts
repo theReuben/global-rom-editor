@@ -88,7 +88,7 @@ function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, stri
   const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' ? x.id : '') }
   const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') { vars.add(b.id); if (b.from) vars.add(b.from) } if (b.t === 'series' && b.wins) vars.add(b.wins); if (b.t === 'shop' && b.points) vars.add(b.points.id); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
   for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'door' && o.sets) vars.add(o.sets.id); if (o.kind === 'item' && o.sets) sw.add(o.sets); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
-  for (const e of events) read(e.script)
+  for (const e of events) { look(e.phone?.when); look(e.tv?.when); read(e.script) }
   const names = (now: Record<string, string>, ids: Set<string>, from: Record<string, string> = {}) => { const add = [...ids].filter((i) => i && now[i] === undefined); return add.length ? { ...now, ...Object.fromEntries(add.map((i) => [i, from[i] ?? i])) } : now }
   p.switches = names(p.switches, sw, pack.switches)
   const { story } = pack
@@ -177,6 +177,17 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
   if (story) pack = told(pack)
   const begin = story && how.begin ? pack.story!.start : undefined
   if (begin) picks = { ...picks, maps: [...(picks.maps ?? []), begin.map!], events: [...(picks.events ?? []), begin.intro!] }
+  if (story && picks.maps) {
+    // People who can be called come along with whatever makes them callable.
+    const on = new Set<string>()
+    const needs = withNeeds(pack, picks), scan = (l: Block[]) => { for (const b of walkBlocks(l)) if (b.t === 'switch' && b.on) on.add(b.id) }
+    for (const m of needs.get('maps')!) for (const o of pack.maps![m]?.objects ?? []) if ('script' in o) scan(o.script)
+    for (const e of needs.get('events')!) scan(pack.events?.[e]?.script ?? [])
+    // One call may lead to the next.
+    const calls = new Set<string>()
+    for (let n = -1; n < calls.size; ) { n = calls.size; for (const e of Object.values(pack.events ?? {})) if (e.phone?.when && !calls.has(e.id) && on.has(e.phone.when.id)) { calls.add(e.id); scan(e.script) } }
+    if (calls.size) picks = { ...picks, events: [...(picks.events ?? []), ...calls] }
+  }
   const p = { ...project, credits: [...project.credits], packs: { ...project.packs } }
   const used = new Map<string, string>(), kept: string[] = []
   // A game's first places bring its battle music, unless the maker has chosen some.

@@ -36,6 +36,12 @@ export interface GameState {
   timers?: Record<string, number>
   nursery?: Nursery
   /** Visiting a safari: what's left, and what happens when it's over. */
+  /** Steps since someone last called, who that was, and what was last on television. */
+  quiet?: number
+  /** Steps until calls that are on their way, and -1 for those that have been. */
+  due?: Record<string, number>
+  caller?: string
+  watched?: string
   /** Climbing through a maze. */
   maze?: MazeState
   safari?: { balls: number; steps: number; then: Block[] }
