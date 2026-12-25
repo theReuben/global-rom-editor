@@ -1,5 +1,6 @@
 /** Plays a project without a screen: presses buttons, runs frames, reads the game's state. */
 import { Game } from '../src/engine/game'
+import type { Door } from '../src/engine/link'
 import type { Block, Project } from '../src/engine/project'
 import type { GameState } from '../src/engine/state'
 
@@ -17,7 +18,7 @@ export class Player {
   /** The whole save file, once written. */
   file: any = null
 
-  constructor(p: Project, o: { fromTitle?: boolean; at?: { map: string; x: number; y: number }; random?: () => number; state?: (s: GameState) => void; save?: GameState; testing?: { ghost: boolean; calm: boolean } } = {}) {
+  constructor(p: Project, o: { fromTitle?: boolean; at?: { map: string; x: number; y: number }; random?: () => number; state?: (s: GameState) => void; save?: GameState; testing?: { ghost: boolean; calm: boolean }; door?: Door } = {}) {
     const g = globalThis as any
     g.window = { addEventListener: (t: string, f: any) => this.listeners.set(t, [...(this.listeners.get(t) ?? []), f]), removeEventListener() {} }
     g.document = { createElement: () => new Canvas(), hasFocus: () => false }
@@ -27,7 +28,7 @@ export class Player {
     g.cancelAnimationFrame = () => { this.raf = null }
     this.saved = o.save ?? null
     this.game = new Game(p, new Map(), new Canvas(240, 160) as any, {
-      from: o.fromTitle ? undefined : (o.at ?? { map: p.start.map, x: p.start.x, y: p.start.y }), random: o.random ?? (() => 0.5), testing: o.testing,
+      from: o.fromTitle ? undefined : (o.at ?? { map: p.start.map, x: p.start.x, y: p.start.y }), random: o.random ?? (() => 0.5), testing: o.testing, door: o.door,
       save: { read: async () => this.file ?? this.saved, write: async (f) => { this.file = f; this.saved = f.slots[f.last] } }, onError: (e) => { this.error = e },
     })
     const say = this.game.ui.say.bind(this.game.ui)
@@ -42,6 +43,8 @@ export class Player {
   async run(ticks = 1) {
     for (let i = 0; i < ticks; i++) {
       this.now += 1000 / 60 + 0.01
+      // Several can play at once.
+      ;(globalThis as any).requestAnimationFrame = (f: any) => { this.raf = f; return 1 }
       const f = this.raf
       this.raf = null
       f?.(this.now)

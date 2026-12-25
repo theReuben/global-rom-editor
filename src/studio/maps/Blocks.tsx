@@ -23,6 +23,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'nursery', name: 'Look after Pokémon and eggs', group: 'Player', icon: 'paw', make: () => ({ t: 'nursery' }) },
   { t: 'storage', name: 'Open Pokémon storage', group: 'Player', icon: 'folder', make: () => ({ t: 'storage' }) },
   { t: 'takePokemon', name: 'Take a Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'takePokemon', species: first(p.species) }) },
+  { t: 'friends', name: 'Play with a friend', group: 'Player', icon: 'paw', make: () => ({ t: 'friends' }) },
   { t: 'trade', name: 'Trade Pokémon', group: 'Player', icon: 'paw', make: (p) => ({ t: 'trade', want: first(p.species), species: first(p.species), nickname: '', then: [], else: [] }) },
   { t: 'teach', name: 'Teach a move', group: 'Player', icon: 'zap', make: () => ({ t: 'teach', move: 'tackle' }) },
   { t: 'moves', name: 'Help with moves and names', group: 'Player', icon: 'paw', make: () => ({ t: 'moves', how: 'remember' }) },
@@ -189,6 +190,7 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
     case 'contest': body = <><Select label="Kind" value={b.kind} options={[{ id: '', name: 'The player chooses' }, ...CONTESTS]} onChange={(v) => set((d) => { d.kind = v })} /><Select label="Rank" value={String(b.rank)} options={['Normal', 'Super', 'Hyper', 'Master'].map((name, i) => ({ id: String(i + 1), name }))} onChange={(v) => set((d) => { d.rank = Number(v) })} /><p className="hint">Winning gives a ribbon. Ranks above Normal need the ribbon before it.</p><h5>After winning</h5><List path={nest('then')} label="After winning" /><h5>Otherwise</h5><List path={nest('else')} label="Otherwise" /></>; break
     case 'blend': body = <p className="hint">The player picks a berry and a Pokémon, then stirs to the beat. Berries with contest flavours make it do better in contests.</p>; break
     case 'decorate': body = <p className="hint">The player puts down things from the bag that are furniture, or picks them up again. Everything stays where it was put.</p>; break
+    case 'friends': body = <p className="hint">The player finds someone on the same network, then they trade or battle. It works in the finished game, not while testing.</p>; break
     case 'takePokemon': body = pick('Pokémon', 'species', () => speciesChoices(p)); break
     case 'trade': body = <><div className="row"><span>Wants</span>{pick('Pokémon wanted', 'want', () => speciesChoices(p))}</div><div className="row"><span>Gives</span>{pick('Pokémon given', 'species', () => speciesChoices(p))}<input type="text" aria-label="Its nickname" placeholder="Nickname" maxLength={12} value={b.nickname} onChange={(e) => set((d) => { d.nickname = e.target.value })} /></div><h5>After trading</h5><List path={nest('then')} label="After trading" /><h5>If they don't trade</h5><List path={nest('else')} label="If they don't trade" /></>; break
     case 'look': body = pick('Character', 'sprite', () => characterChoices(p)); break

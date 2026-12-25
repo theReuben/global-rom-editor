@@ -8,6 +8,7 @@ import { addItem, dayTime, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
+import type { Talk } from '../friends'
 import { animFor, animPictures, Effects, playAnim, type Stage } from './anims'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
 
@@ -53,7 +54,7 @@ export class BattleScene {
     this.portraits = []
   }
 
-  async run(setup: BattleSetup): Promise<Result> {
+  async run(setup: BattleSetup, talk?: Talk): Promise<Result> {
     const g = this.g
     const art = (m: Mon) => { const s = g.p.species[m.species].sprites; return [s.front, s.back, s.shinyFront, s.shinyBack, s.icon] }
     await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.place), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? '', ...animPictures(g.p)))
@@ -63,12 +64,13 @@ export class BattleScene {
     try {
       const against = [setup.trainer, setup.second?.trainer].flatMap((t) => (t ? [t] : [])), called = against.map((t) => `${t.title} ${t.name}`.trim()).join(' and ')
       if (against.length) {
-        await this.appear(against.map((t) => t.sprite))
+        if (!talk) await this.appear(against.map((t) => t.sprite))
         await this.say(`${called} would like to battle!`)
-        await this.leave()
+        if (!talk) await this.leave()
       }
       await this.play(this.session.start())
       let turns = 0, verdict: Result | null = null
+      if (talk) await this.friendly(talk)
       while (this.session.waiting !== 'over') {
         if (setup.rule === 'judged' && this.session.waiting !== 'switch' && turns++ >= 3) { verdict = await this.judge(); break }
         const act = this.session.waiting === 'switch' ? await this.replace() : await this.decide()
@@ -77,7 +79,7 @@ export class BattleScene {
       const result = verdict ?? this.session.result!
       if (result === 'win' && against.length) {
         g.sound.music(musicFor(g.p, 'victory'))
-        await this.say(`You defeated ${called}!`)
+        if (!talk || this.session.waiting === 'over') await this.say(`You defeated ${called}!`)
         for (const t of against) if (t.defeat) {
           await this.appear([t.sprite])
           await this.say(t.defeat)
@@ -107,6 +109,26 @@ export class BattleScene {
     await this.say('Time is up! The judge looks at how both sides are holding up…')
     await this.say(you >= foe ? 'You held up better. You win!' : 'Your opponent held up better.')
     return you >= foe ? 'win' : 'lose'
+  }
+  /** Both choose, then both watch the same turn. */
+  private async friendly(t: Talk) {
+    const s = this.session
+    for (let n = 0; s.waiting !== 'over'; n++) {
+      const ours = s.picks.length > 0
+      if (ours) {
+        const act = s.waiting === 'switch' ? await this.replace() : await this.decide()
+        if (act.some((a) => a.kind === 'run')) { t.say({ k: 'pick', quit: true }); return this.play(s.stop('lose', 'You gave up.')) }
+        await this.play(s.act(act))
+      }
+      t.say({ k: 'pick', n, plans: s.mine, sum: s.sum })
+      const m = await t.hear('pick')
+      if (!m || m.quit) return this.play(s.stop('win', m ? `${t.name} gave up!` : `${t.name} is no longer there.`))
+      const r = m.n === n && m.sum === s.sum && Array.isArray(m.plans) ? s.both(m.plans) : null
+      if (!r?.ok) { t.wire.close(); return this.play(s.stop('run', 'The two games no longer agree, so the battle was called off.')) }
+      await this.play(r.events)
+      if (s.tied) await this.say("It's a draw!")
+    }
+    if (s.result === 'lose' && !s.tied) await this.say(`${t.name} won!`)
   }
   /** Picks for itself, leaning towards what works. */
   private async instinct(): Promise<Action[]> {
@@ -158,6 +180,7 @@ export class BattleScene {
         const a = await this.pickMove(slot, before.some((x) => x.kind === 'move' && x.mega))
         if (a && (await fine(a))) return a
         ask()
+      } else if (i === 1 && s.setup.friend) { await this.say("You can't use items when battling a friend."); ask()
       } else if (i === 1) {
         const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', 'ball', 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
         if (!id) continue
@@ -172,9 +195,11 @@ export class BattleScene {
       } else if (i === 2) {
         const at = await g.ui.party({ title: 'Send out who?', ok: (_, k) => s.canSwitchTo(k, slot) && !taken.includes(k) })
         if (at >= 0 && (await fine({ kind: 'switch', index: at }))) return { kind: 'switch', index: at }
-      } else if (await fine({ kind: 'run' })) return { kind: 'run' }
+      } else if (s.setup.friend ? await this.sure() : await fine({ kind: 'run' })) return { kind: 'run' }
+      else ask()
     }
   }
+  private async sure() { this.text = 'Give up this battle?'; return (await this.grid(['No', 'Yes'], 0, this.g.W - 128, 128, true)) === 1 }
   private async replace(): Promise<Action[]> {
     const s = this.session, out: Action[] = [], sent: number[] = []
     for (const slot of s.picks) {

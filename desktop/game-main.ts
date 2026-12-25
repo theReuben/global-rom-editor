@@ -3,6 +3,7 @@ import { app, BrowserWindow, ipcMain, Menu } from 'electron'
 import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Line } from './link'
 import { offline, quiet, registerScheme, serve } from './serve'
 
 const info = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf8')) as { productName: string; gameId: string }
@@ -36,6 +37,13 @@ else void app.whenReady().then(() => {
   ipcMain.on('fullscreen', () => win.setFullScreen(!win.isFullScreen()))
   ipcMain.on('quit', () => app.quit())
   app.on('second-instance', () => { if (win.isMinimized()) win.restore(); win.focus() })
+  const line = new Line((what, text) => { if (!win.isDestroyed()) win.webContents.send('link', what, text) })
+  ipcMain.handle('link-host', (_e, game: string, name: string) => line.host(String(game), String(name)))
+  ipcMain.handle('link-find', (_e, game: string) => line.find(String(game)))
+  ipcMain.handle('link-join', (_e, game: string, at: string) => line.join(String(game), String(at)))
+  ipcMain.on('link-send', (_e, text: string) => line.send(String(text)))
+  ipcMain.on('link-close', () => line.close())
+  win.on('closed', () => line.close())
   void win.loadURL('app://local/play.html')
 })
 app.on('window-all-closed', () => void queue.catch(() => {}).then(() => app.quit()))

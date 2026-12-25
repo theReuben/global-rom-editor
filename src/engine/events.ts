@@ -160,6 +160,7 @@ export class Events {
         else { const k = s.box.findIndex((m) => m.species === b.species); if (k >= 0) s.box.splice(k, 1) }
         return
       }
+      case 'friends': return g.friends()
       case 'trade': {
         const want = p.species[b.want]
         if (!want || !p.species[b.species] || !s.party.length) return this.exec(b.else, self)

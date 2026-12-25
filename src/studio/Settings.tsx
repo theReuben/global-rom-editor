@@ -46,6 +46,7 @@ export function SettingsTab() {
       <SelectField label="Day and night" value={r.daylight ?? ''} options={[{ id: '', name: 'Always daytime light' }, { id: 'real', name: "Follow the player's own clock" }, { id: 'fast', name: 'A day every 24 minutes of play' }]} onChange={(v) => set('Change day and night', (d) => { d.rules.daylight = (v || undefined) as Rules['daylight'] })} />
       <Check label="The first Pokémon follows the player" hint="Needs a walking picture, which emerald-expansion Pokémon come with" checked={!!r.follow} onChange={(v) => set('Change rules', (d) => { d.rules.follow = v || undefined })} />
       <Check label="Offer to nickname new Pokémon" checked={r.nicknames !== false} onChange={(v) => set('Change rules', (d) => { d.rules.nicknames = v })} />
+      <Check label="Play with friends" hint="Adds Friends to the menu, for trading and battling with someone on the same network. An event step can open it too." checked={!r.noFriends} onChange={(v) => set('Change rules', (d) => { d.rules.noFriends = !v || undefined })} />
       <Check label="Has a Pokédex" checked={!r.noDex} onChange={(v) => set('Change rules', (d) => { d.rules.noDex = !v || undefined })} />
       {!r.noDex && <AfterSwitch label="The Pokédex comes after a story switch" value={r.dexAfter} onChange={(v) => set('Change rules', (d) => { d.rules.dexAfter = v })} />}
       {r.running && <AfterSwitch label="Running comes after a story switch" value={r.runAfter} onChange={(v) => set('Change rules', (d) => { d.rules.runAfter = v })} />}

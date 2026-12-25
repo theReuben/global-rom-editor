@@ -26,6 +26,8 @@ import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { expForLevel } from './battle/formulas'
+import { playTogether } from './friends'
+import type { Door } from './link'
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, World, type Entity } from './world'
 
@@ -41,6 +43,8 @@ export interface PlayOptions {
   /** Sound may start before a key is pressed. */
   loud?: boolean
   onQuit?: () => void
+  /** The way to reach other people playing the same game. */
+  door?: Door
   onError?: (e: unknown) => void
   random?: () => number
 }
@@ -1155,8 +1159,8 @@ export class Game {
     let at = 0
     for (;;) {
       const { rules } = this.p, me = this.s.name.trim() || 'You'
-      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
-      at = await this.ui.choose(items, { initial: at, y: 2, rows: 10 })
+      const items = [...(!rules.noDex && (!rules.dexAfter || this.s.switches[rules.dexAfter]) ? ['Pokédex'] : []), ...(this.s.party.length ? ['Pokémon'] : []), 'Bag', ...(Object.keys(this.s.visited).length > 1 ? ['Map'] : []), me, ...(this.o.door && !rules.noFriends && this.s.party.length ? ['Friends'] : []), ...(this.o.save ? ['Save'] : []), 'Options', this.o.from ? 'Stop playing' : 'Title screen', 'Close']
+      at = await this.ui.choose(items, { initial: at, y: 2, rows: 11 })
       const pick = items[at]
       if (at < 0 || pick === 'Close') return
       if (at === items.indexOf(me)) await playerCard(this)
@@ -1167,6 +1171,7 @@ export class Game {
         await this.ui.bag()
         if (await this.follow()) return
       }
+      if (pick === 'Friends') await this.friends()
       if (pick === 'Save') await this.save()
       if (pick === 'Options') await this.options()
       if (pick === 'Stop playing') { this.o.onQuit?.(); return }
@@ -1223,6 +1228,9 @@ export class Game {
     await this.o.save!.write(next)
     this.saves = next
   }
+  friends() { return playTogether(this, this.o.door) }
+  /** Saves without asking or telling, after something that must not be undone. */
+  async keep() { if (this.o.save) try { await this.store() } catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") } }
   private async save() {
     try {
       await this.store()

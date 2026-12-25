@@ -1,5 +1,6 @@
 /** The finished game: loads game.pack from beside this page and runs it. */
 import { Game, type SaveStore } from '../engine/game'
+import { network, tabs, type ShellLink } from '../engine/link'
 import { unpackProject } from '../engine/pack'
 import { VIEWS } from '../engine/project'
 import { fitCanvas } from './fit'
@@ -7,7 +8,7 @@ import { fitCanvas } from './fit'
 declare global {
   interface Window {
     /** Provided by the desktop shell. */
-    gameShell?: { readSave(): Promise<string | null>; writeSave(json: string): Promise<void>; quit(): void; fullscreen(): void }
+    gameShell?: { readSave(): Promise<string | null>; writeSave(json: string): Promise<void>; quit(): void; fullscreen(): void; link?: ShellLink }
     __game?: Game
   }
 }
@@ -32,7 +33,7 @@ async function boot() {
   }
   const canvas = document.querySelector('canvas')!
   fitCanvas(canvas, document.body, VIEWS[project.view])
-  const game = new Game(project, assets, canvas, { save, loud: !!shell, onQuit: shell ? () => shell.quit() : undefined, onError: fail })
+  const game = new Game(project, assets, canvas, { save, door: (shell?.link ? network(shell.link) : tabs()) ?? undefined, loud: !!shell, onQuit: shell ? () => shell.quit() : undefined, onError: fail })
   window.__game = game
   window.addEventListener('keydown', (e) => {
     if (e.key === 'F11' || (e.key === 'Enter' && e.altKey)) { e.preventDefault(); if (shell) shell.fullscreen(); else void (document.fullscreenElement ? document.exitFullscreen() : document.body.requestFullscreen()) }

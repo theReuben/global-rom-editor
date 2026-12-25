@@ -76,6 +76,8 @@ export interface BattleSetup {
   safari?: { balls: number }
   /** Slips away after the first turn. */
   shy?: boolean
+  /** Another person: both sides work out the same battle and swap choices. `seat` is who set it up (0) or joined (1). */
+  friend?: { seat: 0 | 1 }
   /** Winning teaches nothing. */
   noExp?: boolean
   seed?: [number, number, number, number]
@@ -155,17 +157,22 @@ export class BattleSession {
     if (this.double) rest.sort((a, b) => Number(this.party[a].hp <= 0) - Number(this.party[b].hp <= 0))
     const order = [lead, ...rest].map((i) => `m${i}`)
     order.splice(1, 0, ...this.allies.map((_, i) => `a${i}`))
-    this.battle.setPlayer('p1', { name: 'You', team: order.map((k) => this.set(this.monAt(k), k)) })
-    for (const i of this.party.keys()) this.prime(this.sim('you', i), this.party[i])
+    const mine = () => this.battle.setPlayer(this.seat ? 'p2' : 'p1', { name: 'You', team: order.map((k) => this.set(this.monAt(k), k)) })
+    if (!this.seat) mine()
+    if (!setup.friend) for (const i of this.party.keys()) this.prime(this.sim('you', i), this.party[i])
     // Adding the second side starts the battle.
     const theirs = this.foes.map((_, i) => `f${i}`)
     if (setup.second && this.double) theirs.splice(1, 0, ...theirs.splice(setup.foes.length, 1))
-    this.battle.setPlayer('p2', { name: 'Foe', team: theirs.map((k) => this.set(this.monAt(k), k)) })
+    this.battle.setPlayer(this.seat ? 'p1' : 'p2', { name: 'Foe', team: theirs.map((k) => this.set(this.monAt(k), k)) })
+    if (this.seat) mine()
   }
 
   /* ------------------------------------------------------------ reading */
 
-  private side(who: Who) { return this.battle.sides[who === 'you' ? 0 : 1] }
+  /** Which side of the simulator is ours. */
+  private get seat(): 0 | 1 { return this.setup.friend?.seat ?? 0 }
+  private whose(ident: string | undefined): Who { return ident?.startsWith(this.seat ? 'p2' : 'p1') ? 'you' : 'foe' }
+  private side(who: Who) { return this.battle.sides[(who === 'you' ? 0 : 1) ^ this.seat] }
   private sim(who: Who, i: number) {
     const key = (who === 'you' ? 'm' : 'f') + i
     return this.side(who).pokemon.find((x: any) => x.name === key)
@@ -262,6 +269,7 @@ export class BattleSession {
       }
       case 'switch': return this.battle.requestState === 'move' && this.trapped(slot) ? `${monName(this.p, this.active('you', slot))} can't be called back!` : null
       case 'run': {
+        if (this.setup.friend) return null
         if (!this.wild) return "You can't run from a trainer battle!"
         return this.trapped(slot) && this.active('you', slot).ability !== 'runaway' ? "You can't get away!" : null
       }
@@ -333,9 +341,41 @@ export class BattleSession {
       return 'skip'
     })
     if (this.result) return
+    if (this.setup.friend) { this.mine = plans; return }
     if (!this.tell('you', plans)) { s.clearChoice(); return this.msg("You can't do that right now.") }
     this.answer()
   }
+  /* ------------------------------------------------- against a friend */
+
+  /** What we chose, waiting to be sent; empty when nothing was asked of us. */
+  mine: string[] = []
+  /** Does the other person have something to choose now? */
+  get theirTurn(): boolean {
+    const s = this.side('foe')
+    return !this.result && !!this.battle.requestState && !s.isChoiceDone() && (this.battle.requestState !== 'switch' || s.active.some((x: any) => x?.switchFlag))
+  }
+  /** Plays on once both have chosen. False when the other side's choice isn't a possible one. */
+  both(theirs: string[]): { ok: boolean; events: BattleEvent[] } {
+    let ok = true
+    const events = this.collect(() => {
+      const pass = (who: Who): string[] => this.side(who).active.map(() => 'skip'), usual = (x: unknown) => typeof x === 'string' && /^(skip|move [1-4]( -?[12])?( mega)?|switch [1-6])$/.test(x)
+      if (!this.tell('you', this.mine.length ? this.mine : pass('you'))) this.side('you').autoChoose()
+      const list = this.theirTurn ? theirs : pass('foe')
+      ok = list.length === this.side('foe').active.length && list.every(usual) && (!this.theirTurn || list.some((x) => x !== 'skip')) && this.tell('foe', list)
+      this.mine = []
+      if (!ok) { this.side('foe').clearChoice(); return }
+      for (const x of this.battle.sides) x.choice.forcedSwitchesLeft = 0
+      if (this.battle.allChoicesDone()) this.battle.commitChoices()
+    })
+    return { ok, events }
+  }
+  /** The same on both sides as long as they agree about the battle. */
+  get sum(): string { return this.battle.sides.map((s: any): string => s.pokemon.map((x: any): string => `${x.hp}${x.status}`).join()).join('/') + this.battle.prng.getSeed() }
+  /** Nobody won. */
+  get tied(): boolean { return !!this.battle.ended && !this.battle.winner }
+  /** One of the two stopped, or got cut off. */
+  stop(result: Result, why: string): BattleEvent[] { this.out = []; this.msg(why); this.finish(result); return this.out }
+
   /** Passes one side's choices to the simulator, spot by spot. */
   private tell(who: Who, plans: string[]): boolean {
     const s = this.side(who)
@@ -402,6 +442,7 @@ export class BattleSession {
       if (this.battle.ended) return this.finish(this.battle.winner === 'You' ? 'win' : 'lose')
       const mine = this.side('you'), foe = this.side('foe')
       if (!this.battle.requestState) return
+      if (this.setup.friend) return
       if (!mine.isChoiceDone()) { if (this.picks.length) return; this.commit([]) }
       else if (foe.isChoiceDone()) return
       else this.answer()
@@ -628,7 +669,7 @@ export class BattleSession {
         else line.push(part)
       }
       const [cmd, ident] = line
-      const who: Who = ident?.startsWith('p1') ? 'you' : 'foe', slot = spotOf(ident), key = /[mfa]\d+/.exec(ident ?? '')?.[0] ?? ''
+      const who = this.whose(ident), slot = spotOf(ident), key = /[mfa]\d+/.exec(ident ?? '')?.[0] ?? ''
       const hpOf = (s: string) => {
         const [frac, status = ''] = s.split(' ')
         const [hp, max] = frac.split('/').map(Number)
@@ -647,7 +688,7 @@ export class BattleSession {
         case 'move': {
           const mv = this.gd.move(effectId(line[2]))
           this.msg(`${cap(this.names.mon(ident))} used ${mv.name}!`)
-          this.out.push({ t: 'move', who, slot, at: /^p[12][ab]/.test(line[3] ?? '') ? [line[3].startsWith('p1') ? 'you' : 'foe', spotOf(line[3])] : null, move: mv.id, type: mv.type, category: mv.category, missed: 'miss' in kw || 'notarget' in kw })
+          this.out.push({ t: 'move', who, slot, at: /^p[12][ab]/.test(line[3] ?? '') ? [this.whose(line[3]), spotOf(line[3])] : null, move: mv.id, type: mv.type, category: mv.category, missed: 'miss' in kw || 'notarget' in kw })
           break
         }
         case '-supereffective': this.effects.set(key, 'supereffective'); break

@@ -368,6 +368,8 @@ export type Block =
   /** Lets the player put things from the bag around this room, and pick them up again. */
   | { t: 'decorate' }
   | { t: 'takePokemon'; species: string }
+  /** Trading and battling with someone on another computer. */
+  | { t: 'friends' }
   | { t: 'trade'; want: string; species: string; nickname: string; then: Block[]; else: Block[] }
   | { t: 'emote'; who: string; emote: Emote }
   /** Goes away, or comes back, for the rest of the game; `brief` only until the player leaves. */
@@ -623,6 +625,8 @@ export interface Rules {
   runAfter?: string
   /** Leaves the Pokédex out altogether. */
   noDex?: boolean
+  /** Leaves out trading and battling with other people from the menu. */
+  noFriends?: boolean
   /** Badge needed before a move works outside battle. */
   fieldBadges?: Partial<Record<FieldMove, string>>
   /** Offers to name Pokémon you catch or are given; on unless turned off. */
