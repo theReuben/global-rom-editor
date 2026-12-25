@@ -84,7 +84,7 @@ export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id:
 
 /* ---------------------------------------------------- choose things */
 
-const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'maps', name: 'Maps' }]
+const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'art', name: 'Screens' }, { id: 'maps', name: 'Maps' }]
 const CELL = 92
 /** Towns and routes first, then caves, then rooms. */
 const place = (o: Partial<GameMap>) => (!o.connections ? 0 : Object.keys(o.connections).length ? 0 : o.indoor ? 2 : 1)
@@ -134,7 +134,7 @@ function MapPic({ x, m, size }: { x: Loaded; m: GameMap; size: number }) {
 function picture(k: Kind, o: any): { path?: string; w?: number; h?: number } {
   if (k === 'species') return { path: o.sprites.front }
   if (k === 'characters') return { path: o.image, w: o.frameW, h: o.frameH }
-  return { path: k === 'trainers' ? o.sprite : k === 'items' ? o.icon : k === 'tilesets' ? o.image : undefined }
+  return { path: k === 'trainers' ? o.sprite : k === 'items' ? o.icon : k === 'tilesets' ? o.image : k === 'art' ? o.file : undefined }
 }
 
 export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind; id?: string; onClose: () => void }) {
@@ -178,7 +178,7 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
         const { o, name } = list[i], oid = idOf(o, shown!), key = `${shown}/${oid}`, inside = !!table(project, shown!)[oid], on = picks.has(key)
         return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''} ${shown === 'maps' ? 'wrap' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m); if (shown === 'audio') { if (on) quiet(); else listen(oid) } }}>{shown === 'maps' ? <MapPic x={x} m={o} size={44} /> : shown === 'audio' ? <Icon name={o.kind === 'music' ? 'music' : 'play'} size={26} /> : <PackPic x={x} {...picture(shown!, o)} size={52} />}<span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
       }} />
-      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : ''}</p></>}
+      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : shown === 'art' ? 'Text box frames, battle backgrounds and fonts. Once added, choose them in Settings, under Look.' : ''}</p></>}
   </Dialog>
 }
 

@@ -553,10 +553,28 @@ export interface Project {
   /** Changed match-ups: attacking type, then defending type, to 0, 0.5, 1 or 2. */
   matchups?: Record<string, Record<string, number>>
   look?: Look
+  art?: Record<string, Art>
   credits: Credit[]
   packs?: Record<string, PackUse>
 }
 
+/** Artwork for the game's own screens. */
+export interface Art {
+  id: string
+  name: string
+  use: 'frame' | 'scene' | 'font' | 'picture'
+  file: string
+  group?: string
+  /** Backgrounds: has places to stand drawn on it, where the GBA games put them. */
+  pads?: boolean
+  /** Letter sheets: size of one square, and where each letter is with its width. */
+  cell?: [number, number]
+  letters?: Record<string, [number, number]>
+  /** Letter sheets: the colour of the writing itself. Others are shadow. */
+  ink?: string
+  /** Font files: how large to draw them. */
+  size?: number
+}
 /** How the game's own screens look. */
 export interface Look {
   /** Fills the title screen in place of the drawn one. */
@@ -567,7 +585,10 @@ export interface Look {
   paper?: string
   frame?: string
   ink?: string
-  /** Pictures behind battles, by kind of place. */
+  /** Artwork ids. */
+  box?: string
+  font?: string
+  /** Pictures behind battles, by kind of place: artwork ids, or files. */
   scenes?: Partial<Record<SceneKind, string>>
 }
 export type SceneKind = 'field' | 'water' | 'cave' | 'indoor'
@@ -750,6 +771,7 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       const bad = lacks(b)
       if (bad) out.push({ severity: 'error', text: `The event on ${at.name} uses ${bad} that isn't in the game.`.replace('on the shared', 'in the shared'), map: at.map, object: at.object })
     }
+  for (const [what, id] of [['frame', p.look?.box], ['font', p.look?.font]]) if (id && !p.art?.[id]) out.push({ severity: 'warning', text: `The ${what} for text boxes no longer exists. Choose another in Settings.` })
   if (p.start.intro && !p.events?.[p.start.intro]) out.push({ severity: 'warning', text: 'The opening event no longer exists. Choose another in Settings.' })
   for (const t of Object.values(p.trainers))
     for (const mon of t.party)

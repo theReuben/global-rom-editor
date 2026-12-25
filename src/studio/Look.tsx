@@ -1,11 +1,16 @@
 /** The game's own look, and its types. */
-import { useState } from 'react'
-import { typeId, typesOf, type Look, type Project, type SceneKind } from '../engine/project'
+import { useEffect, useRef, useState } from 'react'
+import { freshId, typeId, typesOf, type Art, type Look, type Project, type SceneKind } from '../engine/project'
+import { artFile, artOf, wear } from '../engine/art'
 import { baseDex } from '../engine/battle/dex'
-import { TYPE_COLORS } from '../engine/ui'
+import { drawText } from '../engine/font'
+import { Images } from '../engine/images'
+import { dress, panel, TYPE_COLORS } from '../engine/ui'
 import { ImageSlot } from './database/Database'
-import { edit, useProject } from './store'
-import { Button, Check, Dialog, IconButton, toast } from './ui'
+import { pathFor, sizeOf, titleOf, type Dropped } from './assets/import'
+import { AddFromLibrary } from './library/Library'
+import { edit, putAssets, studio, useProject, useStudio } from './store'
+import { Button, Check, Dialog, FileButton, Icon, IconButton, NumberField, Pic, toast, useDrop } from './ui'
 
 const SCENES: [SceneKind, string][] = [['field', 'Fields'], ['water', 'Water'], ['cave', 'Caves'], ['indoor', 'Indoors']]
 const STYLES: { name: string; look: Pick<Look, 'paper' | 'frame' | 'ink'> }[] = [
@@ -17,16 +22,89 @@ export function Colour({ label, value, onChange }: { label: string; value: strin
   return <label className="colour"><input type="color" value={value} onChange={(e) => onChange(e.target.value)} /><span>{label}</span></label>
 }
 
+type Use = Art['use']
+const SAYS_USE: Record<Use, { one: string; none: string; hint: string; accept: string }> = {
+  frame: { one: 'frame', none: 'Plain, in your colours', hint: 'A frame is one small picture of 3 × 3 squares: corners, edges and middle. 24 × 24 is the Game Boy Advance size.', accept: 'image/*' },
+  scene: { one: 'background', none: 'The built-in one', hint: 'Any picture works. It fills the space above the text box.', accept: 'image/*' },
+  font: { one: 'font', none: 'The built-in font', hint: 'Pixel fonts look best. Use a font file (TTF, OTF or WOFF), or a picture of letters in computer order, 16 across.', accept: '.ttf,.otf,.woff,.woff2,image/png' },
+  picture: { one: 'picture', none: 'None', hint: 'Any picture works.', accept: 'image/*' },
+}
+/** Adds a file as artwork; says what's wrong if it can't be used. */
+export async function addArt(use: Use, f: Dropped): Promise<string> {
+  const font = /\.(ttf|otf|woff2?)$/i.test(f.name)
+  if (use !== 'font' && !/\.(png|webp|gif|jpe?g|bmp)$/i.test(f.name)) throw new Error('Please choose a picture, such as a PNG.')
+  if (!font) {
+    const { w, h } = await sizeOf(f.bytes).catch(() => { throw new Error("That picture couldn't be opened.") })
+    if (use === 'frame' && (w % 3 || h % 3 || w > 48 || h > 48 || w < 9 || h < 9)) throw new Error('A frame needs 3 × 3 equal squares, and can be up to 48 × 48. 24 × 24 is usual.')
+    if (use === 'font' && (w % 16 || ![6, 8, 16].some((n) => h % n === 0))) throw new Error('A letter sheet needs 16 letters across, and 6, 8 or 16 rows.')
+  }
+  const p = studio().project, name = titleOf(f.name), id = freshId(p.art ?? {}, name), file = pathFor('art', f.name)
+  putAssets([[file, f.bytes]])
+  edit(`Add ${name}`, (d) => { (d.art ??= {})[id] = { id, name, use, file, ...(font ? { size: 10 } : {}) } })
+  return id
+}
+
+/** A button that shows what's chosen and opens all the choices. */
+export function ArtSlot({ use, label, value, size = 96, none = SAYS_USE[use].none, onSet }: { use: Use; label: string; value: string | undefined; size?: number; none?: string; onSet: (v: string | undefined) => void }) {
+  const p = useProject(), [open, setOpen] = useState(false), [library, setLibrary] = useState(false), says = SAYS_USE[use]
+  const all = Object.values(p.art ?? {}).filter((a) => a.use === use), file = artFile(p, value)
+  const take = (f: Dropped[]) => void addArt(use, f[0]).then((id) => { onSet(id); setOpen(false) }, (e) => toast((e as Error).message, { tone: 'error' }))
+  const { over, props } = useDrop(take)
+  const pick = (v: string | undefined) => { onSet(v); setOpen(false) }
+  const own = value && !artOf(p, value)
+  return <div className={`imageslot ${over ? 'over' : ''}`} {...props}>
+    <button type="button" className="frame" style={{ width: size + 12, height: size + 12 }} aria-label={`${label}: ${artOf(p, value)?.name ?? (own ? 'your picture' : none)}. Change`} onClick={() => setOpen(true)}>{use === 'font' ? <span className="bigletter">Aa</span> : file && studio().assets.has(file) ? <Pic path={file} size={size} /> : <Icon name="image" size={26} />}</button>
+    <strong>{label}</strong><small>{artOf(p, value)?.name ?? (own ? 'Your picture' : none)}</small>
+    {open && !library && <Dialog title={`Choose a ${says.one}`} size="large" onClose={() => setOpen(false)} actions={<><FileButton icon="import" label="Use your own file" accept={says.accept} onFiles={take} /><Button icon="folder" onClick={() => setLibrary(true)}>Add from library</Button><span className="spring" /><Button onClick={() => setOpen(false)}>Close</Button></>}>
+      <p className="hint">{says.hint}</p>
+      <div className="cards small artcards"><button type="button" className="card" aria-pressed={!value} onClick={() => pick(undefined)}><Icon name="x" size={24} /><strong>{none}</strong></button>
+        {own && <button type="button" className="card" aria-pressed="true" onClick={() => setOpen(false)}><Pic path={value} size={72} /><strong>Your picture</strong></button>}
+        {all.map((a) => <button key={a.id} type="button" className="card" aria-pressed={a.id === value} onClick={() => pick(a.id)}>{use === 'font' ? <FontSample a={a} /> : <Pic path={a.file} size={72} />}<strong>{a.name}</strong></button>)}</div>
+      {!all.length && <p>There are no other {says.one}s in this game yet. Emerald Expansion has some, or use your own file.</p>}
+    </Dialog>}
+    {library && <AddFromLibrary kind="art" onClose={() => setLibrary(false)} />}
+  </div>
+}
+/** The first letters of a sheet, straight from the picture. */
+function FontSample({ a }: { a: Art }) {
+  if (!a.letters || !a.cell) return <span className="bigletter">Aa</span>
+  const per = 16, [w, h] = a.cell
+  return <span className="fontsample">{[...'Pika'].map((c, i) => { const [n, wide] = a.letters![c] ?? [0, 0]; return wide ? <Pic key={i} path={a.file} sx={(n % per) * w} sy={Math.floor(n / per) * h} sw={wide} sh={h} size={32} /> : null })}</span>
+}
+
+/** The text box as players will see it. */
+function BoxPreview() {
+  const p = useProject(), ref = useRef<HTMLCanvasElement>(null), rev = useStudio((s) => s.assetRev)
+  useEffect(() => {
+    let on = true
+    const { assets } = studio()
+    void wear(p, new Images(assets), assets).then(() => {
+      const c = ref.current?.getContext('2d')
+      if (!on || !c) return
+      c.imageSmoothingEnabled = false
+      c.fillStyle = '#88c070'; c.fillRect(0, 0, 240, 92)
+      panel(c, 176, 4, 58, 40); drawText(c, 'Yes', 194, 13); drawText(c, 'No', 194, 27)
+      panel(c, 4, 46, 232, 42); drawText(c, 'This is how your game will look.', 16, 56); drawText(c, 'Pokémon, Lv 25, $1,480!', 16, 70)
+    })
+    return () => { on = false; dress(p.look) }
+  }, [p.look, p.art, rev])
+  return <canvas ref={ref} className="boxpreview" width={240} height={92} role="img" aria-label="Preview of a text box and a menu" />
+}
+
 export function LookSection() {
-  const p = useProject(), look = p.look ?? {}
+  const p = useProject(), look = p.look ?? {}, font = artOf(p, look.font)
   const set = (label: string, fn: (l: Look) => void, key = '') => edit(label, (d) => { fn((d.look ??= {})) }, key && `look:${key}`)
   return <section><h2>Look</h2>
     <h3>Title screen</h3><div className="row"><ImageSlot label="Title picture" path={look.title} target="look/title.png" size={150} onSet={(v) => set('Change title picture', (l) => { l.title = v })} />
       {look.title ? <div><Check label="The picture already has the game's name on it" checked={!!look.titleHasName} onChange={(v) => set('Change title', (l) => { l.titleHasName = v || undefined })} /><Button small onClick={() => set('Remove title picture', (l) => { delete l.title; delete l.titleHasName })}>Use the drawn title screen</Button></div> : <p className="hint">Without one, the first three Pokémon stand under the game's name.</p>}</div>
-    <h3>Text boxes and menus</h3><div className="row wrap">{STYLES.map((s) => <button key={s.name} type="button" className="boxstyle" aria-pressed={COLOURS.every(([k]) => look[k] === s.look[k])} onClick={() => set('Change text boxes', (l) => { for (const [k] of COLOURS) { if (s.look[k]) l[k] = s.look[k]; else delete l[k] } })} style={{ background: s.look.paper ?? '#fcfcff', borderColor: s.look.frame ?? '#5c7cb8', color: s.look.ink ?? '#403c50' }}>{s.name}</button>)}
+    <h3>Text boxes and menus</h3><div className="row wrap lookrow"><BoxPreview />
+      <ArtSlot use="frame" label="Frame" value={look.box} size={48} onSet={(v) => set('Change frame', (l) => { l.box = v })} />
+      <ArtSlot use="font" label="Font" value={look.font} size={48} onSet={(v) => set('Change font', (l) => { l.font = v })} />
+      {font?.size !== undefined && <NumberField label="Font size" value={font.size} min={6} max={20} onChange={(v) => edit('Change font size', (d) => { d.art![font.id].size = v }, `font:${font.id}`)} />}</div>
+    {look.box && <p className="hint">This frame brings its own inside and border. “Writing” still changes the text.</p>}<div className="row wrap">{STYLES.map((s) => <button key={s.name} type="button" className="boxstyle" aria-pressed={COLOURS.every(([k]) => look[k] === s.look[k])} onClick={() => set('Change text boxes', (l) => { for (const [k] of COLOURS) { if (s.look[k]) l[k] = s.look[k]; else delete l[k] } })} style={{ background: s.look.paper ?? '#fcfcff', borderColor: s.look.frame ?? '#5c7cb8', color: s.look.ink ?? '#403c50' }}>{s.name}</button>)}
       {COLOURS.map(([k, name, base]) => <Colour key={k} label={name} value={look[k] ?? base} onChange={(v) => set('Change colours', (l) => { l[k] = v }, k)} />)}</div>
     <h3>Behind battles</h3><p className="hint">A map can also have its own, under Map settings.</p>
-    <div className="row wrap">{SCENES.map(([k, name]) => <div key={k}><ImageSlot label={name} path={look.scenes?.[k]} target={`scenes/${k}.png`} size={96} onSet={(v) => set('Change battle picture', (l) => { l.scenes = { ...l.scenes, [k]: v } })} />{look.scenes?.[k] && <Button small look="quiet" onClick={() => set('Remove battle picture', (l) => { delete l.scenes![k] })}>Use the drawn one</Button>}</div>)}</div>
+    <div className="row wrap">{SCENES.map(([k, name]) => <ArtSlot key={k} use="scene" label={name} value={look.scenes?.[k]} onSet={(v) => set('Change battle picture', (l) => { l.scenes = { ...l.scenes }; if (v) l.scenes[k] = v; else delete l.scenes[k] })} />)}</div>
   </section>
 }
 

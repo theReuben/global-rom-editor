@@ -1,4 +1,5 @@
 /** Draws a battle and plays back what the session reports. */
+import { artFile, artOf } from '../art'
 import { drawText, textWidth } from '../font'
 import type { Game } from '../game'
 import { musicFor } from '../project'
@@ -52,7 +53,7 @@ export class BattleScene {
   async run(setup: BattleSetup): Promise<Result> {
     const g = this.g
     const art = (m: Mon) => { const s = g.p.species[m.species].sprites; return [s.front, s.back, s.shinyFront, s.shinyBack, s.icon] }
-    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
+    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.place), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
     this.session = new BattleSession(g.p, g.gd, setup)
     for (const m of this.session.foes) g.s.seen[m.species] = true
     const close = g.overlay(() => this.draw())
@@ -241,8 +242,8 @@ export class BattleScene {
   }
 
   private spot(w: Who, slot = 0): [number, number] {
-    const { W, H } = this.g, two = this.session?.double ? (slot ? 1 : -1) : 0
-    return w === 'you' ? [Math.round(W * (two ? 0.29 : 0.27) + two * 34), H - 48 + (two < 0 ? 4 : 0)] : [Math.round(W * 0.73 + two * 34), Math.round((H - 48) * 0.57) + (two > 0 ? 6 : two * 2)]
+    const { W, H } = this.g, low = artOf(this.g.p, this.sceneOf(this.place))?.pads ? H - 96 : Math.round((H - 48) * 0.57), two = this.session?.double ? (slot ? 1 : -1) : 0
+    return w === 'you' ? [Math.round(W * (two ? 0.29 : 0.27) + two * 34), H - 48 + (two < 0 ? 4 : 0)] : [Math.round(W * 0.73 + two * 34), low + (two > 0 ? 6 : two * 2)]
   }
 
   private async show(e: BattleEvent): Promise<void> {
@@ -399,10 +400,12 @@ export class BattleScene {
 
   /* ------------------------------------------------------------ drawing */
 
-  private scenery(kind: string): string { return this.g.world.map.scene || this.g.p.look?.scenes?.[kind as 'field'] || '' }
+  private scenery(kind: string): string { return artFile(this.g.p, this.sceneOf(kind)) }
+  private sceneOf(kind: string) { return this.g.world.map.scene || this.g.p.look?.scenes?.[kind as 'field'] }
+  private get place() { return this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop }
   private draw() {
     const { c, W, H } = this.g
-    const kind = this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop, look = BACKDROPS[kind] ?? BACKDROPS.field, scene = this.g.images.get(this.scenery(kind))
+    const kind = this.place, look = BACKDROPS[kind] ?? BACKDROPS.field, scene = this.g.images.get(this.scenery(kind))
     const field = H - 48
     c.save()
     if (this.shake > 0) { c.translate(this.shake % 2 ? 2 : -2, 0); this.shake-- }
@@ -413,7 +416,14 @@ export class BattleScene {
       c.fillStyle = sky ? (y < horizon / 2 ? a : b) : (Math.floor(Math.sqrt(y - horizon) * 1.4) % 2 ? a : b)
       c.fillRect(-4, y, W + 8, 1)
     }
-    if (scene) {
+    if (scene && artOf(this.g.p, this.sceneOf(kind))?.pads) {
+      // The opponent's half and yours slide apart on wider screens; the last column of each fills in between.
+      const cut = Math.min(105, scene.width - 1), top = field - 112, dy = Math.round(W * 0.27) - 64, dx = Math.round(W * 0.73) - 176, h = Math.min(112, scene.height), w = Math.min(240, scene.width) - cut
+      if (top > 0) c.drawImage(scene, cut, 0, 1, 1, -4, 0, W + 8, top)
+      c.drawImage(scene, cut, 0, 1, h, -4, top, W + 8, h)
+      c.drawImage(scene, 0, 0, cut, h, dy, top, cut, h)
+      c.drawImage(scene, cut, 0, w, h, cut + dx, top, w, h)
+    } else if (scene) {
       // Fills the space whatever its shape, keeping the middle.
       const k = Math.max(W / scene.width, field / scene.height), w = W / k, h = field / k
       c.drawImage(scene, (scene.width - w) / 2, (scene.height - h) / 2, w, h, -4, 0, W + 8, field)

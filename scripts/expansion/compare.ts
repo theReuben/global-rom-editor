@@ -23,7 +23,7 @@ export const LIMITS = {
   redrawn: 0.05,
 }
 /** Far below any real release; catches an importer that silently read half the data. */
-export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20, songs: 100, sounds: 100, 'maps with music': 450 }
+export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20, songs: 100, sounds: 100, 'maps with music': 450, frames: 15, backgrounds: 15, fonts: 3 }
 
 /** Pixels of an indexed, non-interlaced PNG as RGBA numbers (0 = see-through). */
 export function pixels(b: Uint8Array): Uint32Array {
@@ -60,9 +60,11 @@ export function onMaps(p: Pack) {
   return { people: all.filter((o) => o.kind === 'character').length, 'items on maps': all.filter((o) => o.kind === 'item').length, 'presents on maps': all.filter((o) => 'script' in o && [...walkBlocks(o.script)].some((b) => b.t === 'giveItem')).length, songs: heard.filter((a) => a.kind === 'music').length, sounds: heard.filter((a) => a.kind === 'sound').length, 'maps with music': Object.values(p.maps ?? {}).filter((m) => p.audio?.[m.music]).length }
 }
 
+const screens = (p: Pack) => { const n = (u: string) => Object.values(p.art ?? {}).filter((a) => a.use === u).length; return { frames: n('frame'), backgrounds: n('scene'), fonts: n('font') } }
+
 /** Things that must be right in any version. Empty means good. */
 export function faults({ pack, files }: Loaded): string[] {
-  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size, ...onMaps(pack) }
+  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size, ...onMaps(pack), ...screens(pack) }
   for (const [k, least] of Object.entries(LEAST)) if (n[k as keyof typeof n] < least) out.push(`Only ${n[k as keyof typeof n]} ${k} were read; at least ${least} were expected.`)
   const bad = new Map<string, string[]>(), say = (kind: string, what: string) => bad.set(kind, [...(bad.get(kind) ?? []), what])
   const look = (path: string | undefined, who: string, what: string, ok: (w: number, h: number) => boolean) => {
@@ -96,6 +98,8 @@ export function faults({ pack, files }: Loaded): string[] {
   }
   for (const c of Object.values(pack.characters)) look(c.image, c.name, 'character picture', (w, h) => h === c.frameH && w % c.frameW === 0)
   for (const t of Object.values(pack.trainers)) { look(t.sprite, `${t.title} ${t.name}`, 'trainer picture', (w, h) => w === 64 && h === 64); if (!t.party.length || t.party.some((m) => !pack.species[m.species] || (m.item && !pack.items[m.item]))) say('Trainer team is broken', t.name) }
+  for (const a of Object.values(pack.art ?? {})) look(a.file, a.name, a.use === 'scene' ? 'background' : a.use, (w, h) => (a.use === 'frame' ? w === 24 && h === 24 : a.use === 'scene' ? w === 240 && h === 112 : w === 256 && h === 256))
+  for (const v of Object.values(pack.look?.scenes ?? {})) if (!pack.art?.[v]) say('Background that isn’t there', v)
   const maps = pack.maps ?? {}, sets = pack.tilesets ?? {}
   for (const t of Object.values(sets)) look(t.image, t.name, 'tile picture', (w, h) => w === t.columns * 16 && (w / 16) * (h / 16) >= Math.max(t.count, ...Object.values(t.moving ?? {}).flatMap((m) => m.frames.map((f) => f + 1))))
   for (const m of Object.values(maps)) {
@@ -114,7 +118,7 @@ export function faults({ pack, files }: Loaded): string[] {
 export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: string[] } {
   const hold: string[] = [], summary: string[] = []
   const list = (l: string[]) => l.slice(0, 40).join(', ') + (l.length > 40 ? `, and ${l.length - 40} more` : '')
-  for (const [k, noun] of [['species', 'Pokémon'], ['characters', 'characters'], ['trainers', 'trainers'], ['maps', 'maps']] as const) {
+  for (const [k, noun] of [['species', 'Pokémon'], ['characters', 'characters'], ['trainers', 'trainers'], ['maps', 'maps'], ['art', 'frames, backgrounds and fonts']] as const) {
     const a = (old.pack[k] ?? {}) as Record<string, { name: string }>, b = (now.pack[k] ?? {}) as Record<string, { name: string }>
     const gone = Object.keys(a).filter((i) => !b[i]), added = Object.keys(b).filter((i) => !a[i])
     if (gone.length) hold.push(`${gone.length} ${noun} removed: ${list(gone.map((i) => label(a[i])))}`)

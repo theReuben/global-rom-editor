@@ -12,6 +12,7 @@ import type { BattleSetup, Result } from './battle/session'
 import { BattleScene } from './battle/scene'
 import { Sound } from './audio'
 import { Events } from './events'
+import { wear } from './art'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input, type Button } from './input'
@@ -164,6 +165,7 @@ export class Game {
 
   private async main() {
     const { p, o } = this
+    await wear(p, this.images, this.assets)
     await this.images.all([
       ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? x.sprite : '')))].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
     ])

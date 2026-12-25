@@ -10,6 +10,7 @@ import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, S
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { readMaps } from './maps'
+import { readArt } from './screens'
 import { NATURES } from '../engine/battle/formulas'
 import { sourceCries } from './cries'
 import { sourceMusic } from './music'
@@ -20,7 +21,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(src\/(graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(charmap\.txt|src\/(fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -388,7 +389,9 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   /* Maps */
   const looks = new Map([...clean(await read('src/data/object_events/object_event_graphics_info.h')).matchAll(/gObjectEventGraphicsInfo_(\w+)\s*=\s*\{[^;]*?\.images\s*=\s*sPicTable_(\w+)/g)].map((m) => [m[1], `ex-${toID(m[2])}`]))
   const cast = new Map([...clean(await read('src/data/object_events/object_event_graphics_info_pointers.h')).matchAll(/\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)/g)].map((m) => [m[1], looks.get(m[2]) ?? '']))
+  const { art, scenes, byMap } = await readArt({ have, read, bytes, files })
   const { maps, tilesets, switches } = await readMaps({
+    scene: (c) => byMap[c],
     cpp, have, files, bytes, read, note, trainers, song: (s) => heard.id(s === 'MUS_ROUTE118' ? 'MUS_ROUTE119' : s), species: speciesId,
     tree: (berry) => (characters[`ex-berry${toID(berry)}`] ? `ex-berry${toID(berry)}` : ''),
     character: (c) => { const mon = /SPECIES\w*\((\w+)\)/.exec(c)?.[1], id = mon ? `mon-${speciesId(`SPECIES_${mon.replace('SPECIES_', '')}`)}` : (cast.get(c) ?? ''); return characters[id] ? id : '' },
@@ -480,10 +483,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   say('Finishing', 0.97)
   const shown = new Set<string>()
-  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio, art], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, audio: heard.audio, music: heard.music, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, audio: heard.audio, music: heard.music, art, look: { scenes }, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)

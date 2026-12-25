@@ -14,10 +14,13 @@ import { addItem } from './state'
 type Ctx = CanvasRenderingContext2D
 export let INK = '#403c50', SOFT = '#7c7890'
 export const BLUE = '#3868b8'
+/** Nine squares: corners, edges and middle. */
+let BOX: ImageBitmap | null = null
 let PAPER = '#fcfcff', FRAME = '#5c7cb8'
 const mix = (a: string, b: string, k: number) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('')
 /** Colours for boxes and writing, from the game's own look. */
-export function dress(look: Look = {}) {
+export function dress(look: Look = {}, box: ImageBitmap | null = null) {
+  BOX = box && box.width >= 3 && box.height >= 3 ? box : null
   PAPER = look.paper ?? '#fcfcff'; FRAME = look.frame ?? '#5c7cb8'; INK = look.ink ?? '#403c50'
   SOFT = look.ink || look.paper ? mix(INK, PAPER, 0.35) : '#7c7890'
   inkUp(INK, look.ink || look.paper ? mix(PAPER, INK, 0.22) : '#d0ccd8')
@@ -29,10 +32,23 @@ export const TYPE_COLORS: Record<string, string> = {
 }
 const STATUS: Record<string, [string, string]> = { psn: ['PSN', '#a048a4'], tox: ['PSN', '#a048a4'], par: ['PAR', '#d8a820'], slp: ['SLP', '#808098'], brn: ['BRN', '#e06838'], frz: ['FRZ', '#58b0c8'] }
 
-export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone = FRAME) {
+export function panel(c: Ctx, x: number, y: number, w: number, h: number, tone?: string) {
+  if (BOX && !tone && nine(c, BOX, x - 3, y - 3, w + 6, h + 6)) return
+  tone ??= FRAME
   c.fillStyle = '#383450'; c.fillRect(x + 2, y, w - 4, h); c.fillRect(x, y + 2, w, h - 4); c.fillRect(x + 1, y + 1, w - 2, h - 2)
   c.fillStyle = tone; c.fillRect(x + 2, y + 1, w - 4, h - 2); c.fillRect(x + 1, y + 2, w - 2, h - 4)
   c.fillStyle = PAPER; c.fillRect(x + 4, y + 3, w - 8, h - 6); c.fillRect(x + 3, y + 4, w - 6, h - 8)
+}
+/** Draws a frame round a space, repeating its edges. */
+export function nine(c: Ctx, img: ImageBitmap, x: number, y: number, w: number, h: number): boolean {
+  const a = Math.floor(img.width / 3), b = Math.floor(img.height / 3)
+  if (w < a * 2 + 2 || h < b * 2 + 2) return false
+  c.drawImage(img, a, b, a, b, x + a, y + b, w - a * 2, h - b * 2)
+  for (let i = a; i < w - a; i += a) { const n = Math.min(a, w - a - i); c.drawImage(img, a, 0, n, b, x + i, y, n, b); c.drawImage(img, a, b * 2, n, b, x + i, y + h - b, n, b) }
+  for (let i = b; i < h - b; i += b) { const n = Math.min(b, h - b - i); c.drawImage(img, 0, b, a, n, x, y + i, a, n); c.drawImage(img, a * 2, b, a, n, x + w - a, y + i, a, n) }
+  c.drawImage(img, 0, 0, a, b, x, y, a, b); c.drawImage(img, a * 2, 0, a, b, x + w - a, y, a, b)
+  c.drawImage(img, 0, b * 2, a, b, x, y + h - b, a, b); c.drawImage(img, a * 2, b * 2, a, b, x + w - a, y + h - b, a, b)
+  return true
 }
 export function badge(c: Ctx, text: string, color: string, x: number, y: number, w = 34) {
   c.fillStyle = color; c.fillRect(x + 1, y, w - 2, 11); c.fillRect(x, y + 1, w, 9)

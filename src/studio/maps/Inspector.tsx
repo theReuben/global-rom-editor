@@ -1,4 +1,4 @@
-import { ImageSlot } from '../database/Database'
+import { ArtSlot } from '../Look'
 import { useState } from 'react'
 import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
 import { freshId, WEATHERS, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
@@ -151,7 +151,7 @@ export function MapSettings({ map }: { map: GameMap }) {
     <div className="row"><span>{map.w} × {map.h} tiles</span><Button small onClick={() => setSize({ w: map.w, h: map.h, ax: 0, ay: 0 })}>Resize…</Button></div>
     <Field label="Music">{(id) => <Picker id={id} label="Music" value={map.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (m) => { m.music = v })} />}</Field>
     <SelectField label="Battle background" value={map.backdrop} options={[{ id: 'field', name: 'Field' }, { id: 'cave', name: 'Cave' }, { id: 'indoor', name: 'Indoors' }]} onChange={(v) => set('Change background', (m) => { m.backdrop = v })} />
-    <ImageSlot label="Battle picture" path={map.scene} target={`scenes/${map.id}.png`} size={96} onSet={(v) => set('Change battle picture', (m) => { m.scene = v })} />{map.scene && <Button small onClick={() => set('Remove battle picture', (m) => { delete m.scene })}>Use the background above</Button>}
+    <ArtSlot use="scene" label="Battle picture" none="The background above" value={map.scene} onSet={(v) => set('Change battle picture', (m) => { if (v) m.scene = v; else delete m.scene })} />
     <Check label="Indoors" hint="Hides the name banner and joined maps" checked={map.indoor} onChange={(v) => set('Change indoors', (m) => { m.indoor = v })} />
     <SelectField label="Weather" value={map.weather ?? ''} options={[{ id: '', name: 'Clear' }, ...WEATHERS]} onChange={(v) => set('Change weather', (m) => { m.weather = (v || undefined) as GameMap['weather'] })} />
     <Check label="Dark" hint="Only a small light around the player until someone uses Flash" checked={!!map.dark} onChange={(v) => set('Change light', (m) => { m.dark = v || undefined })} />

@@ -58,8 +58,14 @@ function world(): Record<string, string | Uint8Array> {
     'data/maps/TinyTown/scripts.inc': 'Town_Boy::\n\tlock\n\tgoto_if_set FLAG_DONE, Town_Late\n\tgoto_if_unset FLAG_DONE, Town_Early\n\tend\nTown_Late::\n\tmsgbox T_Late, MSGBOX_NPC\n\tend\nTown_Early::\n\tmsgbox T_Ask, MSGBOX_YESNO\n\tgoto_if_eq VAR_RESULT, NO, Town_No\n\tmsgbox T_Yes, MSGBOX_DEFAULT\n\tend\nTown_No::\n\tmsgbox T_No, MSGBOX_DEFAULT\n\tend\nTown_Rocky::\n\ttrainerbattle_single TRAINER_ROCKY_1, T_Go, T_Lost\n\tmsgbox T_After, MSGBOX_AUTOCLOSE\n\tend\nTown_Sign::\n\tmsgbox T_Sign, MSGBOX_SIGN\n\tend\nT_Late:\n\t.string "Late$"\nT_Ask:\n\t.string "Hi {PLAYER}!\\n"\n\t.string "All well?$"\nT_Yes:\n\t.string "Good.$"\nT_No:\n\t.string "Oh.$"\nT_Go:\n\t.string "Go!$"\nT_Lost:\n\t.string "Lost!$"\nT_After:\n\t.string "After.$"\nT_Sign:\n\t.string "TINY TOWN\\n"\n\t.string "Small.$"\n',
     'data/maps/TinyTown_Shop/map.json': map({ id: 'MAP_TINY_TOWN_SHOP', layout: 'L_SHOP', map_type: 'MAP_TYPE_INDOOR', warp_events: [{ x: 0, y: 1, dest_map: 'MAP_TINY_TOWN', dest_warp_id: '0' }], object_events: [person({ x: 1, y: 0, script: 'Shop_Clerk' }), person({ x: 0, y: 0, script: 'Shop_Giver' }), person({ x: 1, y: 1, movement_type: 'MOVEMENT_TYPE_INVISIBLE', script: 'Shop_Nap' })] }),
     'data/maps/TinyTown_Shop/scripts.inc': 'Shop_Clerk::\n\tpokemart Shop_List\n\tend\n\t.align 2\nShop_List:\n\t.2byte ITEM_TONIC\n\tpokemartlistend\nShop_Giver::\n\tgoto_if_set FLAG_GOT, Shop_Thanks\n\tmsgbox T_Here, MSGBOX_DEFAULT\n\tgiveitem ITEM_TM01, 2\n\tsetflag FLAG_GOT\n\tend\nShop_Thanks::\n\tmsgbox T_Thanks, MSGBOX_DEFAULT\n\tend\nShop_Nap::\n\tspecial HealPlayerParty\n\tend\nT_Here:\n\t.string "Here!$"\nT_Thanks:\n\t.string "Bye!$"\n',
-    'data/maps/Field/map.json': map({ id: 'MAP_FIELD', layout: 'L_FIELD', map_type: 'MAP_TYPE_ROUTE', object_events: [person({ x: 2, y: 0, graphics_id: 'OBJ_EVENT_GFX_CUTTABLE_TREE' }), person({ x: 0, y: 0, graphics_id: 'OBJ_EVENT_GFX_BERRY_TREE', trainer_sight_or_berry_tree_id: 'BERRY_TREE_ONE' }), person({ x: 1, y: 0, graphics_id: 'OBJ_EVENT_GFX_BERRY_TREE', trainer_sight_or_berry_tree_id: 'BERRY_TREE_BARE' })], connections: [{ map: 'MAP_TINY_TOWN', offset: -1, direction: 'up' }] }), 'data/maps/Field/scripts.inc': '',
+    'data/maps/Field/map.json': map({ id: 'MAP_FIELD', battle_scene: 'MAP_BATTLE_SCENE_GYM', layout: 'L_FIELD', map_type: 'MAP_TYPE_ROUTE', object_events: [person({ x: 2, y: 0, graphics_id: 'OBJ_EVENT_GFX_CUTTABLE_TREE' }), person({ x: 0, y: 0, graphics_id: 'OBJ_EVENT_GFX_BERRY_TREE', trainer_sight_or_berry_tree_id: 'BERRY_TREE_ONE' }), person({ x: 1, y: 0, graphics_id: 'OBJ_EVENT_GFX_BERRY_TREE', trainer_sight_or_berry_tree_id: 'BERRY_TREE_BARE' })], connections: [{ map: 'MAP_TINY_TOWN', offset: -1, direction: 'up' }] }), 'data/maps/Field/scripts.inc': '',
     'data/scripts/new_game.inc': 'Reset::\n\tsetflag FLAG_LATER\n\tsetberrytree BERRY_TREE_ONE, BERRY_ID_ZING, BERRY_STAGE_BERRIES\n\tend\n',
+    'src/data/graphics/battle_environment.h': ['Tiles', 'Tilemap', 'Palette'].map((k, i) => `const u32 gBattleEnvironment${k}_Meadow[] = INCGFX_U32("graphics/battle_environment/meadow/${['tiles.png', 'map.bin', 'palette.pal'][i]}", ".x");`).join('\n'),
+    'src/data/battle_environment.h': 'const struct BattleEnvironment gBattleEnvironmentInfo[BATTLE_ENVIRONMENT_COUNT] =\n{\n    [BATTLE_ENVIRONMENT_GRASS] =\n    {\n        .name = _("Meadow"),\n        .background = ENVIRONMENT_BACKGROUND(Meadow),\n        .palette = gBattleEnvironmentPalette_Meadow,\n    },\n};\nx[] = { {MAP_BATTLE_SCENE_GYM, BATTLE_ENVIRONMENT_GRASS}, };',
+    'graphics/battle_environment/meadow/tiles.png': png(128, 128), 'graphics/battle_environment/meadow/map.bin': new Uint8Array(4096).map((_, i) => (i % 2 ? 0x30 : 0)), 'graphics/battle_environment/meadow/palette.pal': `JASC-PAL\n0100\n48\n${Array.from({ length: 48 }, (_, i) => `${i} 7 9`).join('\n')}\n`,
+    'graphics/text_window/1.png': png(24, 24),
+    'charmap.txt': `' ' = 00\n${[...'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'].map((c, i) => `'${c}' = ${(i + 1).toString(16).toUpperCase().padStart(2, '0')}`).join('\n')}\n'あ' = 01\n`,
+    'src/fonts.c': `const u16 gFontPlainLatinGlyphs[] = INCGFX_U16("graphics/fonts/latin_plain.png", ".latfont");\nconst u8 gFontPlainLatinGlyphWidths[] = { ${Array(256).fill(6).join(', ')} };`, 'graphics/fonts/latin_plain.png': png(256, 512),
     'src/berry.c': 'const struct BerryInfo gBerries[] = { [BERRY_ID_ZING] = { .berryTreePicTable = gPicTable_ZingBerryTree, .berryTreePaletteSlotTable = gBerryTreePaletteSlotTable_Zing, }, };',
     'src/data/object_events/berry_tree_graphics_tables.h': 'const struct SpriteFrameImage gPicTable_ZingBerryTree[] = {\n overworld_frame(gObjectEventPic_Dirt, 2, 2, 0),\n overworld_frame(gObjectEventPic_ZingBerryTree, 2, 4, 0),\n overworld_frame(gObjectEventPic_ZingBerryTree, 2, 4, 5),\n};\nconst u8 gBerryTreePaletteSlotTable_Zing[] = {3, 4, 4};',
     'graphics/object_events/pics/berry_trees/zing.png': png(96, 32),
@@ -212,6 +218,22 @@ describe('emerald-expansion importer', () => {
     expect(m.fishing).toEqual([{ species: 'sprout', min: 3, max: 3, weight: 100, rod: 1 }, { species: 'bloom', min: 6, max: 6, weight: 100, rod: 2 }])
     expect(m.objects.find((o) => o.x === 2)).toMatchObject({ kind: 'character', obstacle: 'cut', sprite: 'ex-cuttabletree' })
     expect(x.pack.characters['ex-cuttabletree']).toMatchObject({ layout: 'still', frameW: 16 })
+  })
+  it('reads frames, places behind battles and fonts', () => {
+    const { art, look, maps } = x.pack
+    expect(Object.keys(art!).sort()).toEqual(['ex-font-plain', 'ex-frame1', 'ex-scene-grass'])
+    expect(art!['ex-scene-grass']).toMatchObject({ name: 'Meadow', use: 'scene', pads: true })
+    // Every square asks for the second of its three palettes.
+    expect(new Set(pixels(x.files.get(art!['ex-scene-grass'].file)!))).toEqual(new Set([(0xff000000 | (17 << 16) | (7 << 8) | 9) >>> 0]))
+    expect(art!['ex-font-plain'].letters).toMatchObject({ A: [1, 6], ' ': [0, 6] })
+    expect(Object.keys(art!['ex-font-plain'].letters!)).not.toContain('あ')
+    expect([look!.scenes, maps!['ex-field'].scene, maps!['ex-tinytown'].scene]).toEqual([{ field: 'ex-scene-grass' }, 'ex-scene-grass', undefined])
+  })
+  it('a first map brings what is behind battles, unless the maker chose', () => {
+    const r = addFromPack(tinyProject(), x.pack, x.files, { maps: ['ex-tinytown'] }).project
+    expect([r.look?.scenes?.field, !!r.art?.['ex-scene-grass'], !!r.art?.['ex-frame1']]).toEqual(['ex-scene-grass', true, false])
+    const mine = addFromPack({ ...tinyProject(), look: { scenes: { field: 'my.png' } } }, x.pack, x.files, { maps: ['ex-tinytown'] }).project
+    expect([mine.look?.scenes, mine.art]).toEqual([{ field: 'my.png' }, undefined])
   })
   it('plants the berry trees that have something on them', () => {
     const trees = x.pack.maps!['ex-field'].objects.filter((o) => o.name.includes('Berry'))

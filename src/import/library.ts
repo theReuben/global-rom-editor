@@ -2,7 +2,7 @@
 import { walkBlocks, wildLists, type Assets, type Block, type Edge, type GameMap, type Moment, type Project } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
-export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'maps'] as const
+export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'art', 'maps'] as const
 export type Kind = (typeof KINDS)[number]
 export type Picks = Partial<Record<Kind, Iterable<string>>>
 type Table = Record<string, any>
@@ -60,6 +60,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       const m = pack.maps![id]
       for (const x of m.tilesets) add('tilesets', x)
       add('audio', m.music)
+      add('art', m.scene)
       for (const l of wildLists(m)) for (const e of l) add('species', e.species)
       for (const o of m.objects) {
         if (o.kind === 'item') add('items', o.item)
@@ -103,6 +104,9 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
   // A game's first places bring its battle music, unless the maker has chosen some.
   const tunes = [...(picks.maps ?? [])].length ? Object.entries(pack.music ?? {}).filter(([k, id]) => id && pack.audio?.[id] && p.music?.[k as Moment] === undefined) : []
   if (tunes.length) { p.music = { ...Object.fromEntries(tunes), ...p.music }; picks = { ...picks, audio: [...(picks.audio ?? []), ...tunes.map(([, id]) => id!)] } }
+  // They also bring what's behind battles.
+  const views = [...(picks.maps ?? [])].length ? Object.entries(pack.look?.scenes ?? {}).filter(([k, id]) => pack.art?.[id] && p.look?.scenes?.[k as 'field'] === undefined) : []
+  if (views.length) { p.look = { ...p.look, scenes: { ...Object.fromEntries(views), ...p.look?.scenes } }; picks = { ...picks, art: [...(picks.art ?? []), ...views.map(([, id]) => id)] } }
   const use = { name: pack.name, version: pack.version, hash: pack.hash, added: { ...project.packs?.[pack.id]?.added } }
   let added = 0
   for (const [k, ids] of withNeeds(pack, picks)) {
@@ -175,7 +179,7 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
   // People may sell or give something this game doesn't have yet.
   const updated = Object.entries(tables.get('maps')!).filter(([id, m]) => now[`maps/${id}`] === mark(m)).map(([, m]) => m as GameMap), wanted = updated.flatMap((m) => m.objects.flatMap((o) => ('script' in o ? handed(o.script) : [])))
   const tuned = [...updated, ...Object.entries(tables.get('trainers')!).filter(([id, t]) => now[`trainers/${id}`] === mark(t)).map(([, t]) => t)].map((x) => x.music).filter(Boolean)
-  for (const [k, ids] of withNeeds(pack, { items: wanted, audio: tuned })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
+  for (const [k, ids] of withNeeds(pack, { items: wanted, audio: tuned, art: updated.map((m) => m.scene ?? '') })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
   nameSwitches(p, pack, updated)
   for (const [k, t] of tables) (p as any)[k] = t
   // An evolution may now lead to something this game doesn't have.
@@ -203,7 +207,7 @@ export function leftovers(p: Project, assets: Assets): string[] {
 /* ---------------------------------------------------------- your own */
 
 export const MINE = 'mine'
-export const emptyPack = (id: string, name: string): Pack => ({ format: 1, id, name, version: '1', hash: '0'.repeat(64), species: {}, characters: {}, trainers: {}, items: {}, moves: {}, tilesets: {}, audio: {}, maps: {}, credits: [], notes: [] })
+export const emptyPack = (id: string, name: string): Pack => ({ format: 1, id, name, version: '1', hash: '0'.repeat(64), species: {}, characters: {}, trainers: {}, items: {}, moves: {}, tilesets: {}, audio: {}, art: {}, maps: {}, credits: [], notes: [] })
 
 /** Copies one thing from a project into "My assets", with everything it needs. */
 export function keep(project: Project, assets: Assets, pack: Pack, files: PackFiles, kind: Kind, id: string): { pack: Pack; files: PackFiles } {
