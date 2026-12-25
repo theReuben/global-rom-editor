@@ -65,8 +65,8 @@ export class Game {
   private last = 0
   private debt = 0
   private dead = false
-  private busy = true
-  private inWorld = false
+  busy = true
+  inWorld = false
   private fade = 0
   private fadeColor = '0,0,0'
   private banner = { text: '', t: 0 }
@@ -933,14 +933,18 @@ export class Game {
     this.quit = true
   }
 
-  private async save() {
+  /** Writes the save file, or throws. */
+  async store() {
     this.sync()
+    const slots = [...this.saves.slots]
+    slots[this.slot] = structuredClone(this.s)
+    const next = { ...this.saves, slots, last: this.slot }
+    await this.o.save!.write(next)
+    this.saves = next
+  }
+  private async save() {
     try {
-      const slots = [...this.saves.slots]
-      slots[this.slot] = structuredClone(this.s)
-      const next = { ...this.saves, slots, last: this.slot }
-      await this.o.save!.write(next)
-      this.saves = next
+      await this.store()
       this.sound.play('save'); await this.ui.say('{player} saved the game.') }
     catch { await this.ui.say("The game couldn't be saved. Check that there is free disk space.") }
   }

@@ -7,6 +7,7 @@ import { app, BrowserWindow } from 'electron'
 import { copyFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { Game } from '../src/engine/game'
 import { offline, quiet, registerScheme, serve } from './serve'
 
 const pack = process.argv.find((a) => a.endsWith('.pack'))
@@ -17,17 +18,18 @@ offline()
 
 /** Runs inside the page. Returns what happened, or throws. */
 async function play(this: void, step: 'first' | 'again') {
-  const w = window as any, g = w.__game
+  const g = (window as unknown as { __game: Game }).__game
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
   const key = async (code: string) => { window.dispatchEvent(new KeyboardEvent('keydown', { code, key: code === 'KeyZ' ? 'z' : code })); await sleep(18); window.dispatchEvent(new KeyboardEvent('keyup', { code })); await sleep(6) }
-  const until = async (what: string, ok: () => boolean, press = 'KeyZ', ms = 25_000) => { const end = Date.now() + ms; while (!ok()) { if (document.querySelector('[role=alert]')) throw new Error(document.querySelector('[role=alert]')!.textContent!); if (Date.now() > end) throw new Error(`Timed out: ${what}`); await key(press) } }
+  // Enter also finishes a nickname, which Z would only add letters to.
+  const until = async (what: string, ok: () => boolean, press = 'Enter', ms = 25_000) => { const end = Date.now() + ms; while (!ok()) { if (document.querySelector('[role=alert]')) throw new Error(document.querySelector('[role=alert]')!.textContent!); if (Date.now() > end) throw new Error(`Timed out: ${what}`); await key(press) } }
   g.speed = 4; g.battleSpeed = 8
   await until('reach the world', () => g.inWorld, 'Enter')
   if (step === 'again') return JSON.stringify({ map: g.s.map, party: g.s.party.map((m: any) => m.species), beaten: Object.keys(g.s.beaten) })
   const species = Object.keys(g.p.species), log: Record<string, unknown> = {}
   const run = async (what: string, f: () => Promise<unknown>) => { let done = false, bad: unknown; g.busy = true; f().then(() => { done = true }, (e: unknown) => { bad = e; done = true }); await until(what, () => done); if (bad) throw bad; g.busy = false }
   g.s.party = []
-  await run('receive a Pokémon', () => g.exec([{ t: 'givePokemon', species: species[0], level: 40 }], null))
+  await run('receive a Pokémon', () => g.run([{ t: 'givePokemon', species: species[0], level: 40 }], null))
   // This player only ever presses the first move, so make it an attack.
   g.s.party[0].moves = [{ id: 'surf', pp: 15 }]
   await run('win a wild battle', () => g.wild(species[species.length - 1], 3))
@@ -37,21 +39,20 @@ async function play(this: void, step: 'first' | 'again') {
   if (t) { await run('beat a trainer', () => g.trainerBattle(t.id)); log.trainer = g.s.beaten[t.id] === true }
   const ball = Object.values(g.p.items as Record<string, any>).find((i) => i.effect.kind === 'ball')
   if (ball) {
-    g.p.items[ball.id].effect.bonus = 255
+    Object.assign(g.p.items[ball.id].effect, { bonus: 255 })
     g.s.bag = { [ball.id]: 5 }
-    // Right moves to Bag and Z confirms. If Z lands on Fight first, the wild
+    // Right moves to Bag and Enter confirms. If it lands on Fight first, the wild
     // Pokémon may faint, so allow a few tries.
     for (let tries = 0; tries < 8 && g.s.party.length < 2; tries++) {
       let turn = 0, over = false
       const fight = g.wild(species[0], 2).then(() => { over = true })
       const end = Date.now() + 15_000
-      while (!over) { if (Date.now() > end) throw new Error('Timed out: catch a wild Pokémon'); await key(turn++ % 2 ? 'KeyZ' : 'ArrowRight') }
+      while (!over) { if (Date.now() > end) throw new Error('Timed out: catch a wild Pokémon'); await key(turn++ % 2 ? 'Enter' : 'ArrowRight') }
       await fight
     }
     log.caught = g.s.party.length === 2
   }
-  g.sync()
-  await g.o.save.write(structuredClone(g.s))
+  await g.store()
   return JSON.stringify(log)
 }
 
