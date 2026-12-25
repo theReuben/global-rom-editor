@@ -11,7 +11,9 @@ import type { Item, Project, Trainer } from '../project'
 import { effectId, describe, type Names } from './text'
 import { GameDex } from './dex'
 import { canRun, expForLevel, expGain, expProgress, MAX_LEVEL, throwBall, type Status } from './formulas'
-import { evolutionFor, monName, monStats, setLevel, type Mon } from './mon'
+import { evolutionFor, type Around } from '../evolution'
+import type { Evolution } from '../project'
+import { monName, monStats, setLevel, type Mon } from './mon'
 
 export type Who = 'you' | 'foe'
 export type BattleEvent =
@@ -194,12 +196,12 @@ export class BattleSession {
   }
 
   /** Species a party member should become now that the battle is over. */
-  evolutions(): { index: number; to: string }[] {
+  evolutions(around: Around = {}): { index: number; evo: Evolution }[] {
     if (this.result === 'lose') return []
     return [...this.leveled].flatMap((index) => {
       const m = this.party[index]
-      const to = m.hp > 0 ? evolutionFor(this.p, m) : null
-      return to ? [{ index, to }] : []
+      const evo = m.hp > 0 ? evolutionFor(this.p, m, { party: this.party, ...around }, (id) => this.gd.move(id).type) : null
+      return evo ? [{ index, evo }] : []
     })
   }
 
@@ -343,7 +345,7 @@ export class BattleSession {
     return {
       name: key, species: this.gd.dex.species.get(m.species).name, level: m.level,
       ability: this.gd.dex.abilities.get(m.ability).name || 'No Ability',
-      item: held?.kind === 'held' ? held.as : '',
+      item: held?.kind === 'held' || held?.kind === 'evolve' ? (held.as ?? '') : '',
       moves: m.moves.map((x) => x.id), nature: m.nature, gender: m.gender,
       evs: { ...m.evs }, ivs: { ...m.ivs }, shiny: m.shiny, happiness: m.friendship,
     }
@@ -377,7 +379,7 @@ export class BattleSession {
           if (mv) mv.pp = Math.min(slot.pp, this.gd.ppOf(mv.id))
         }
         const held = this.p.items[m.item]?.effect
-        if (held?.kind === 'held' && !s.item && s.lastItem === effectId(held.as)) m.item = ''
+        if ((held?.kind === 'held' || held?.kind === 'evolve') && held.as && !s.item && s.lastItem === effectId(held.as)) m.item = ''
       })
   }
 

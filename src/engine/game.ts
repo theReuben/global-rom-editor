@@ -6,14 +6,15 @@
  * `frame()`; drawing is a stack of overlays above the world.
  */
 import { GameDex } from './battle/dex'
-import { createMon, evolveMon, healMon, monName, type Mon } from './battle/mon'
+import { createMon, evolveMon, healMon, monName, monStats, type Mon } from './battle/mon'
+import { companions, type Around } from './evolution'
 import type { Result } from './battle/session'
 import { BattleScene } from './battle/scene'
 import { Sound } from './audio'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
-import { cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type GameMap, type LayerName, type MapObject, type Project } from './project'
+import { cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type GameMap, type LayerName, type MapObject, type Project } from './project'
 import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
@@ -255,6 +256,7 @@ export class Game {
       world.enter(r.map.id)
       this.arrive()
     } else world.begin(me, dir, frames)
+    if (this.s.party[0]) this.s.party[0].steps = (this.s.party[0].steps ?? 0) + 1
     this.sync()
     await this.settle(me)
     // Keep going smoothly while a direction is held.
@@ -386,7 +388,8 @@ export class Game {
     void this.fadeTo(0, 12, '16,16,24')
     const result = await scene.run({ party: this.s.party, foes, trainer, random: this.random })
     await this.fadeTo(1, 12)
-    if (result !== 'lose') for (const e of scene.evolutions()) await this.evolve(this.s.party[e.index], e.to, true)
+    const party = [...this.s.party]
+    if (result !== 'lose') for (const e of scene.evolutions(this.around())) await this.evolve(party[e.index], e.evo, true)
     this.sound.music(this.world.map.music)
     if (result === 'lose') await this.blackout()
     void this.fadeTo(0)
@@ -442,7 +445,9 @@ export class Game {
   }
   private ended = false
 
-  async evolve(m: Mon, to: string, canStop: boolean) {
+  around = (): Around => ({ party: this.s.party, map: this.s.map, bag: this.s.bag })
+  async evolve(m: Mon, evo: Evolution, canStop: boolean) {
+    const { to } = evo, was = m.species
     const from = this.p.species[m.species], next = this.p.species[to], name = monName(this.p, m)
     await this.images.all([from.sprites.front, next.sprites.front])
     let k = 0, done = false
@@ -469,7 +474,10 @@ export class Game {
       }
       done = true
       this.sound.play('caught')
+      const extra = companions(this.p, was, m, this.around(), (id) => this.gd.move(id).type)
       evolveMon(this.p, m, to)
+      const pay = (e: Evolution) => { for (const n of e.needs ?? []) { if (n.k === 'hold') m.item = ''; if (n.k === 'bag') addItem(this.s, n.item, -n.qty) } }
+      pay(evo)
       this.s.seen[to] = this.s.owned[to] = true
       await this.ui.say(`Congratulations! ${name} evolved into ${next.name}!`)
       for (const l of next.learnset)
@@ -477,6 +485,16 @@ export class Game {
           m.moves.push({ id: l.move, pp: this.gd.ppOf(l.move) })
           await this.ui.say(`${monName(this.p, m)} learned ${this.gd.move(l.move).name}!`)
         }
+      for (const e of extra) {
+        if (this.s.party.length >= 6) break
+        const x: Mon = { ...structuredClone(m), uid: `${m.uid}b`, nickname: '', item: '', species: to }
+        evolveMon(this.p, x, e.to)
+        x.hp = monStats(this.p, x).hp; x.status = ''
+        pay(e)
+        this.s.party.push(x)
+        this.s.seen[e.to] = this.s.owned[e.to] = true
+        await this.ui.say(`Oh? ${this.p.species[e.to].name} was there too, and joined your party!`)
+      }
     } finally { close(); this.fade = fade }
   }
 

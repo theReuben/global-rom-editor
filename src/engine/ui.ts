@@ -1,7 +1,8 @@
 /** Windows, menus and text boxes. Everything here is drawn at game size. */
 import type { Item, Species } from './project'
 import { applyItem } from './battle/session'
-import { evolutionFor, monName, monStats, type Mon } from './battle/mon'
+import { evolutionFor } from './evolution'
+import { monName, monStats, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
 import { drawText, LINE, textWidth, wrapText } from './font'
 import type { Game } from './game'
@@ -242,7 +243,7 @@ export class UI {
         if (act === 2) {
           if (m.item) { await this.say(`Took the ${g.p.items[m.item]?.name ?? 'item'} from ${monName(g.p, m)}.`); addItem(g.s, m.item, 1); m.item = '' }
           else {
-            const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'heal')
+            const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'heal' || it.effect.kind === 'evolve')
             if (id) { addItem(g.s, id, -1); m.item = id; await this.say(`${monName(g.p, m)} is now holding the ${g.p.items[id].name}.`) }
           }
         }
@@ -362,10 +363,10 @@ export class UI {
     if (i < 0) return
     const m = g.s.party[i]
     if (it.effect.kind === 'evolve') {
-      const to = evolutionFor(g.p, m, it.id)
-      if (!to) return this.say("It won't have any effect.")
+      const evo = evolutionFor(g.p, m, g.around(), (id) => g.gd.move(id).type, it.id)
+      if (!evo) return this.say("It won't have any effect.")
       addItem(g.s, it.id, -1)
-      await g.evolve(m, to, false)
+      await g.evolve(m, evo, false)
       return
     }
     const text = applyItem(g.p, it, m)

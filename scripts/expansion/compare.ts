@@ -73,7 +73,8 @@ export function faults({ pack, files }: Loaded): string[] {
     if (!s.types.length || s.types.some((t) => !Dex.types.get(t).exists)) say('Unknown type', who)
     if (s.abilities.some((a) => a && !Dex.abilities.get(a).exists)) say('Unknown ability', who)
     for (const l of s.learnset) if (!Dex.moves.get(l.move).exists) say('Unknown move', `${who}: ${l.move}`)
-    for (const e of s.evolutions) { if (!pack.species[e.to]) say('Evolution leads nowhere', who); if (e.item && !pack.items[e.item]) say('Evolution item missing', who) }
+    for (const e of s.evolutions) { if (!pack.species[e.to]) say('Evolution leads nowhere', who); if (e.item && !pack.items[e.item]) say('Evolution item missing', who)
+      for (const n of e.needs ?? []) if (((n.k === 'hold' || n.k === 'bag') && !pack.items[n.item]) || (n.k === 'member' && !pack.species[n.species])) say('Evolution condition is broken', who) }
   }
   for (const c of Object.values(pack.characters)) look(c.image, c.name, 'character picture', (w, h) => h === c.frameH && w % c.frameW === 0)
   for (const t of Object.values(pack.trainers)) { look(t.sprite, `${t.title} ${t.name}`, 'trainer picture', (w, h) => w === 64 && h === 64); if (!t.party.length || t.party.some((m) => !pack.species[m.species] || (m.item && !pack.items[m.item]))) say('Trainer team is broken', t.name) }

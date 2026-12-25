@@ -207,8 +207,34 @@ export type Stats = Record<StatId, number>
 
 export type Growth = 'mediumFast' | 'mediumSlow' | 'fast' | 'slow' | 'erratic' | 'fluctuating'
 
+/** Something that must also be true for an evolution to happen. */
+export type EvolutionNeed =
+  | { k: 'time'; is: 'morning' | 'day' | 'evening' | 'night'; not?: boolean }
+  | { k: 'friendship' }
+  /** Holding this; it is used up. */
+  | { k: 'hold'; item: string }
+  | { k: 'move'; move: string }
+  | { k: 'moveType'; type: string }
+  | { k: 'gender'; is: 'M' | 'F' }
+  /** Which of Attack and Defence is higher. */
+  | { k: 'stats'; is: 'attack' | 'equal' | 'defence' }
+  | { k: 'member'; species: string }
+  | { k: 'memberType'; type: string }
+  /** `hint` says where it was in the source game, until the maker picks a map. */
+  | { k: 'map'; map: string; hint?: string }
+  | { k: 'nature'; is: 'lively' | 'calm' }
+  /** Share of individuals, as a range out of 100. */
+  | { k: 'chance'; from: number; to: number }
+  /** In the bag; they are used up. */
+  | { k: 'bag'; item: string; qty: number }
+  /** Steps walked at the front of the party. */
+  | { k: 'steps'; steps: number }
+
 export interface Evolution {
-  method: 'level' | 'item' | 'friendship' | 'other'
+  /** 'extra' joins the party when this Pokémon evolves; 'other' never happens by itself. */
+  method: 'level' | 'item' | 'friendship' | 'extra' | 'other'
+  needs?: EvolutionNeed[]
+  /** 1 means any level-up. */
   level?: number
   item?: string
   /** For 'other': a note on what the source game required. */
@@ -262,7 +288,8 @@ export type ItemEffect =
   | { kind: 'heal'; hp: number }
   | { kind: 'cure'; status: 'all' | 'psn' | 'par' | 'slp' | 'brn' | 'frz' }
   | { kind: 'revive'; percent: number }
-  | { kind: 'evolve' }
+  /** `as`: also works like this built-in item when held. */
+  | { kind: 'evolve'; as?: string }
   /** Held in battle; behaves like this built-in item. */
   | { kind: 'held'; as: string }
 
@@ -510,6 +537,9 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
     if (assets && !assets.has(s.sprites.front)) out.push({ severity: 'warning', text: `${s.name} has no front sprite.` })
     for (const e of s.evolutions)
       if (!p.species[e.to]) out.push({ severity: 'warning', text: `${s.name} evolves into a Pokémon that isn't in the game.` })
+      else for (const n of e.needs ?? [])
+        if (((n.k === 'hold' || n.k === 'bag') && !p.items[n.item]) || (n.k === 'member' && !p.species[n.species]) || (n.k === 'map' && n.map && !p.maps[n.map]))
+          out.push({ severity: 'warning', text: `How ${s.name} evolves uses something that isn't in the game.` })
   }
   return out
 }

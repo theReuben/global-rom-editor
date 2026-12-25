@@ -19,6 +19,8 @@ export interface Mon {
   status: Status
   item: string
   friendship: number
+  /** Walked at the front of the party. */
+  steps?: number
 }
 
 const stats = (f: () => number) => Object.fromEntries(STATS.map((s) => [s, f()])) as Stats
@@ -92,14 +94,4 @@ export function evolveMon(p: Project, m: Mon, to: string) {
   m.species = to
   m.ability = next.abilities[slot] || next.abilities[0] || m.ability
   if (m.hp > 0) m.hp = Math.max(1, m.hp + monStats(p, m).hp - before)
-}
-
-export function evolutionFor(p: Project, m: Mon, item?: string): string | null {
-  for (const e of p.species[m.species].evolutions) {
-    if (!p.species[e.to]) continue
-    if (item) { if (e.method === 'item' && e.item === item) return e.to; continue }
-    if (e.method === 'level' && m.level >= (e.level ?? 1)) return e.to
-    if (e.method === 'friendship' && m.friendship >= 160) return e.to
-  }
-  return null
 }

@@ -38,7 +38,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
     out.get(k)!.add(id)
     if (k === 'species') {
       const s = pack.species[id]
-      for (const e of s.evolutions) { add('species', e.to); add('items', e.item) }
+      for (const e of s.evolutions) { add('species', e.to); add('items', e.item); for (const n of e.needs ?? []) { if (n.k === 'hold' || n.k === 'bag') add('items', n.item); if (n.k === 'member') add('species', n.species); if (n.k === 'move') add('moves', n.move) } }
       for (const x of parents.get(id) ?? []) add('species', x)
       for (const l of s.learnset) add('moves', l.move)
       add('characters', `mon-${id}`)

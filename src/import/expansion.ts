@@ -4,7 +4,7 @@
  * Field names and layouts were checked against the 1.18 sources.
  */
 import { Dex } from '@pkmn/sim'
-import type { CharacterSprite, Credit, Evolution, Growth, Item, Species, Trainer } from '../engine/project'
+import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
 import { clean, Cpp, entries, enumValues, fields, parts, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
 import { pngInfo, readPal, recolour } from './png'
@@ -185,19 +185,50 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   }
 
   function evolutions(t: Tok[] | undefined): Evolution[] {
-    const out: Evolution[] = []
+    const out: Evolution[] = [], trades: Evolution[] = []
+    const thing = (c: string, how: 'evolve' | 'held') => { if (how === 'evolve' || !itemsUsed.has(c)) itemsUsed.set(c, how); return toID(c.replace('ITEM_', '')) }
+    const words = (s: string) => title(s.replace(/^(TIME|ITEM|MOVE|SPECIES|TYPE|REGION|MAPSEC|MAP|WEATHER)_/, ''))
     for (const e of parts(t)) {
       const [how, arg, target, cond] = parts(e), to = target ? speciesId(cpp.name(target)) : '', kind = cpp.name(how)
       if (!to || kind === 'EVO_NONE') continue
-      const needs = cond ? parts(cond).map((c) => parts(c).map((x) => x.join(' '))) : []
-      const words = needs.map((c) => c[0] === 'IF_MIN_FRIENDSHIP' ? 'High friendship' : title(c.map((x) => x.replace(/^(IF|TIME|ITEM|MOVE|SPECIES|TYPE|REGION|MAPSEC|WEATHER|NATURE|MON)_/, '')).join(' ')))
-      const extra = needs.filter((c) => c[0] !== 'IF_MIN_FRIENDSHIP')
-      const level = cpp.number(arg ?? [])
-      if (kind === 'EVO_ITEM') { const c = cpp.name(arg); itemsUsed.set(c, 'evolve'); if (extra.length) out.push({ method: 'other', item: toID(c.replace('ITEM_', '')), to, note: `Use ${title(c.replace('ITEM_', ''))}: ${words.join(', ')}` }); else out.push({ method: 'item', item: toID(c.replace('ITEM_', '')), to }) }
-      else if (kind === 'EVO_LEVEL' && !extra.length && needs.length) out.push({ method: 'friendship', to })
-      else if (kind === 'EVO_LEVEL' && !needs.length && level > 1) out.push({ method: 'level', level, to })
-      else out.push({ method: 'other', to, ...(level > 1 && kind === 'EVO_LEVEL' ? { level } : {}), note: [kind === 'EVO_LEVEL' ? (level > 1 ? `Level ${level}` : 'Level up') : title(kind.replace('EVO_', '')), ...words].join(', ') })
+      const needs: EvolutionNeed[] = [], odd: string[] = []
+      for (const c of cond ? parts(cond) : []) {
+        const [is, a, b] = parts(c), v = cpp.name(a), n = a ? cpp.number(a) : 0
+        switch (cpp.name(is)) {
+          case 'IF_TIME': case 'IF_NOT_TIME': needs.push({ k: 'time', is: v.replace('TIME_', '').toLowerCase() as 'day', ...(cpp.name(is) === 'IF_NOT_TIME' ? { not: true } : {}) }); break
+          case 'IF_MIN_FRIENDSHIP': needs.push({ k: 'friendship' }); break
+          case 'IF_HOLD_ITEM': needs.push({ k: 'hold', item: thing(v, 'held') }); break
+          case 'IF_KNOWS_MOVE': { const m = moveId(v); if (m) needs.push({ k: 'move', move: m }); else odd.push(`knows ${words(v)}`); break }
+          case 'IF_KNOWS_MOVE_TYPE': needs.push({ k: 'moveType', type: words(v) }); break
+          case 'IF_GENDER': needs.push({ k: 'gender', is: v === 'MON_MALE' ? 'M' : 'F' }); break
+          case 'IF_ATK_GT_DEF': needs.push({ k: 'stats', is: 'attack' }); break
+          case 'IF_ATK_EQ_DEF': needs.push({ k: 'stats', is: 'equal' }); break
+          case 'IF_ATK_LT_DEF': needs.push({ k: 'stats', is: 'defence' }); break
+          case 'IF_SPECIES_IN_PARTY': case 'IF_TRADE_PARTNER_SPECIES': needs.push({ k: 'member', species: speciesId(v) }); break
+          case 'IF_TYPE_IN_PARTY': needs.push({ k: 'memberType', type: words(v) }); break
+          case 'IF_IN_MAP': case 'IF_IN_MAPSEC': case 'IF_REGION': needs.push({ k: 'map', map: '', hint: words(v) }); break
+          // Our games have no regions, so "not in Alola" is always so.
+          case 'IF_NOT_REGION': break
+          case 'IF_AMPED_NATURE': needs.push({ k: 'nature', is: 'lively' }); break
+          case 'IF_LOW_KEY_NATURE': needs.push({ k: 'nature', is: 'calm' }); break
+          case 'IF_PID_MODULO_100_GT': needs.push({ k: 'chance', from: n + 1, to: 100 }); break
+          case 'IF_PID_MODULO_100_EQ': needs.push({ k: 'chance', from: n, to: n + 1 }); break
+          case 'IF_PID_UPPER_MODULO_10_GT': needs.push({ k: 'chance', from: (n + 1) * 10, to: 100 }); break
+          case 'IF_PID_UPPER_MODULO_10_LT': needs.push({ k: 'chance', from: 0, to: n * 10 }); break
+          case 'IF_BAG_ITEM_COUNT': needs.push({ k: 'bag', item: thing(v, 'held'), qty: b ? cpp.number(b) : 1 }); break
+          case 'IF_MIN_OVERWORLD_STEPS': needs.push({ k: 'steps', steps: n }); break
+          default: odd.push(parts(c).map((x) => words(x.join(' ').replace(/^IF_/, ''))).join(' '))
+        }
+      }
+      const also = needs.length ? { needs } : {}, level = cpp.number(arg ?? [])
+      if (!odd.length && kind === 'EVO_ITEM') out.push({ method: 'item', item: thing(cpp.name(arg), 'evolve'), to, ...also })
+      else if (!odd.length && kind === 'EVO_TRADE') trades.push({ method: 'item', item: '', to, ...also })
+      else if (!odd.length && kind === 'EVO_SPLIT_FROM_EVO') out.push({ method: 'extra', to, ...also })
+      else if (!odd.length && (kind === 'EVO_LEVEL' || kind === 'EVO_LEVEL_BATTLE_ONLY')) out.push(level < 2 && needs.length === 1 && needs[0].k === 'friendship' ? { method: 'friendship', to } : { method: 'level', level: Math.max(1, level), to, ...also })
+      else out.push({ method: 'other', to, ...(level > 1 && kind === 'EVO_LEVEL' ? { level } : {}), note: [kind === 'EVO_LEVEL' ? (level > 1 ? `Level ${level}` : 'Level up') : title(kind.replace('EVO_', '')), ...odd].join(', ') })
     }
+    // There's no trading here. Most of these also have an item that does the same job; the rest get the Linking Cord.
+    for (const e of trades) if (!out.some((x) => x.to === e.to && x.method !== 'other')) out.push({ ...e, item: thing('ITEM_LINKING_CORD', 'evolve') })
     return out
   }
   // Names such as SPECIES_CASTFORM that stand for a form.
@@ -268,18 +299,19 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   /* Items the above rely on */
   say('Reading items', 0.94)
-  const items: Record<string, Item> = {}
+  const items: Record<string, Item> = {}, carried = new Set(Object.values(trainers).flatMap((t) => t.party.map((m) => m.item)))
   for (const [k, v] of entries(cpp.run((await read('src/data/items.h')).replace(/^\s*#define ITEM_NAME.*$/gm, '')))) {
     const use = itemsUsed.get(k)
     if (!use) continue
     const f = fields(cpp.resolve(v)), id = toID(k.replace('ITEM_', ''))
     const icon = await take(cpp.name(f.get('iconPic')), `expansion/items/${id}.png`, cpp.name(f.get('iconPalette')))
     const real = Dex.items.get(id)
-    if (use === 'held' && !real.exists) note('Held items the battle engine doesn’t know', title(id))
-    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: use === 'evolve' ? { kind: 'evolve' } : real.exists ? { kind: 'held', as: id } : { kind: 'none' } }
+    if (use === 'held' && !real.exists && carried.has(id)) note('Held items the battle engine doesn’t know', title(id))
+    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: real.isPokeball ? 'balls' : 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: real.isPokeball ? { kind: 'ball', bonus: 1 } : use === 'evolve' ? { kind: 'evolve', ...(real.exists ? { as: id } : {}) } : real.exists ? { kind: 'held', as: id } : { kind: 'none' } }
   }
   for (const t of Object.values(trainers)) for (const m of t.party) if (m.item && !items[m.item]) m.item = ''
   for (const s of Object.values(species)) for (const e of s.evolutions) if (e.item && !items[e.item]) { note('Evolution items that weren’t found', e.item); delete e.item; if (e.method === 'item') { e.method = 'other'; e.note = 'Needs an item' } }
+  for (const s of Object.values(species)) for (const e of s.evolutions) if (e.needs?.some((n) => ((n.k === 'hold' || n.k === 'bag') && !items[n.item]) || (n.k === 'member' && !species[n.species]))) { note('Evolution conditions that couldn’t be matched', s.name); e.method = 'other' }
 
   /* Credits */
   const people: { name: string; art: boolean }[] = []

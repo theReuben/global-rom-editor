@@ -78,7 +78,7 @@ describe('battles', () => {
     expect(ev.some((e) => e.t === 'level')).toBe(true)
     party[0].hp = 10
     party[0].level = 16
-    expect(s.evolutions()).toEqual([{ index: 0, to: 'thornling' }])
+    expect(s.evolutions()).toMatchObject([{ index: 0, evo: { to: 'thornling' } }])
   })
 
   it('catches, and a failed throw costs a turn', () => {

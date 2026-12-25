@@ -2,9 +2,10 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { builtinMoves } from '../../engine/battle/dex'
 import { freshId, STATS, TYPES, walkBlocks, type CustomMove, type Item, type ItemEffect, type MoveCategory, type Project, type Species, type Trainer } from '../../engine/project'
 import { edit, putAssets, setFocus, studio, useProject, useStudio } from '../store'
-import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, Select, SelectField, TextField, toast, useDrop } from '../ui'
+import { Button, Check, Empty, Field, FileButton, Icon, IconButton, NumberField, NumberInput, Pic, Picker, SelectField, TextField, toast, useDrop } from '../ui'
 import { abilityChoices, heldChoices, itemChoices, moveChoices, musicChoices, speciesChoices } from '../lists'
 import { AddFromLibrary, KeepButton } from '../library/Library'
+import { EvolutionRow } from './EvolutionRow'
 import { newItem, newMove, newSpecies, newTrainer } from './defaults'
 
 const label = (t: { name: string; form?: string }) => (t.form ? `${t.name} (${t.form})` : t.name)
@@ -93,13 +94,7 @@ export function PokemonTab() {
       <section><h2>Stats <small>Total {STATS.reduce((n, k) => n + s.stats[k], 0)}</small></h2><div className="stats">{STATS.map((k) => <div key={k}><label htmlFor={`stat-${k}`}>{STAT_NAMES[k]}</label><input type="range" aria-label={`${STAT_NAMES[k]} slider`} min={1} max={255} value={s.stats[k]} style={{ '--v': `${(s.stats[k] / 255) * 100}%` } as React.CSSProperties} onChange={(e) => set('Change stats', (d) => { d.stats[k] = Number(e.target.value) }, k)} /><NumberInput id={`stat-${k}`} value={s.stats[k]} min={1} max={255} onChange={(v) => set('Change stats', (d) => { d.stats[k] = Math.round(v) }, k)} /></div>)}</div></section>
       <section><h2>Abilities</h2><div className="cols three">{(['Ability', 'Second ability', 'Hidden ability'] as const).map((l, i) => <Field key={l} label={l}>{(id) => <Picker id={id} label={l} value={s.abilities[i]} none="None" choices={abilityChoices} onChange={(v) => set('Change ability', (d) => { d.abilities[i] = v })} />}</Field>)}</div></section>
       <section><h2>Moves learned</h2><LearnTable s={s} set={set} /></section>
-      <section><h2>Evolves into</h2>{s.evolutions.map((e, i) => <div className="row" key={i}>
-        <Picker label="Evolves into" value={e.to} choices={() => speciesChoices(p).filter((c) => c.id !== s.id)} onChange={(v) => set('Change evolution', (d) => { d.evolutions[i].to = v })} />
-        <Select label="How" value={e.method} options={[{ id: 'level', name: 'at level' }, { id: 'item', name: 'using' }, { id: 'friendship', name: 'with friendship' }, { id: 'other', name: 'another way (not yet played)' }]} onChange={(m) => set('Change evolution', (d) => { const x = d.evolutions[i]; x.method = m; if (m === 'level') x.level ??= 20 })} />
-        {e.method === 'level' && <NumberInput label="Level" value={e.level ?? 20} min={2} max={100} onChange={(v) => set('Change evolution', (d) => { d.evolutions[i].level = v }, 'evo')} />}
-        {e.method === 'item' && <Picker label="Item" value={e.item ?? ''} choices={() => itemChoices(p)} onChange={(v) => set('Change evolution', (d) => { d.evolutions[i].item = v })} />}
-        {e.method === 'other' && e.note && <span className="hint">{e.note}</span>}
-        <IconButton icon="x" label="Remove evolution" onClick={() => set('Remove evolution', (d) => { d.evolutions.splice(i, 1) })} /></div>)}
+      <section><h2>Evolves into</h2>{s.evolutions.map((e, i) => <EvolutionRow key={i} e={e} self={s.id} set={(fn, key) => set('Change evolution', (d) => fn(d.evolutions[i]), key && `${key}${i}`)} remove={() => set('Remove evolution', (d) => { d.evolutions.splice(i, 1) })} />)}
         <Picker label="Add an evolution" value="" empty="Add an evolution…" choices={() => speciesChoices(p).filter((c) => c.id !== s.id)} onChange={(to) => set('Add evolution', (d) => { d.evolutions.push({ method: 'level', level: 20, to }) })} /></section>
       <section><h2>In the wild</h2><div className="cols three">
         <Field label="Easy to catch" hint={`${s.catchRate} of 255`}>{(id) => <input id={id} type="range" min={1} max={255} value={s.catchRate} onChange={(e) => set('Change catch rate', (d) => { d.catchRate = Number(e.target.value) }, 'rate')} />}</Field>

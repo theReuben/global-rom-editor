@@ -73,7 +73,7 @@ export class BattleScene {
       return result
     } finally { close() }
   }
-  evolutions() { return this.session.evolutions() }
+  evolutions(...a: Parameters<BattleSession['evolutions']>) { return this.session.evolutions(...a) }
 
   /* -------------------------------------------------------- player input */
 
