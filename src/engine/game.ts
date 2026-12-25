@@ -27,6 +27,8 @@ import { entity, neighbours, World, type Entity } from './world'
 
 export interface SaveStore { read(): Promise<unknown>; write(s: SaveFile): Promise<void> }
 export interface PlayOptions {
+  /** Shortcuts for the maker while testing; may change at any time. */
+  testing?: { ghost: boolean; calm: boolean }
   save: SaveStore | null
   /** Skips the title screen and starts here (used by "Play from here"). */
   from?: { map: string; x: number; y: number }
@@ -38,7 +40,7 @@ export interface PlayOptions {
 }
 
 class Stopped extends Error {}
-export const WALK = 16, RUN = 8
+export const WALK = 16, RUN = 8, RIDE = 5
 
 export class Game {
   readonly W: number
@@ -312,14 +314,15 @@ export class Game {
     me.dir = dir
     const mat = world.objectAt(me.x, me.y, 'door')
     if (mat?.kind === 'door' && mat.exit === dir && mat.to) return this.scene(() => this.useDoor(mat))
-    const r = world.tryStep(me, dir)
+    let r = world.tryStep(me, dir)
+    if (r.kind === 'blocked' && this.o.testing?.ghost) { const x = me.x + DELTA[dir][0], y = me.y + DELTA[dir][1]; if (x >= 0 && y >= 0 && x < world.map.w && y < world.map.h) r = { kind: 'ok', tile: 'floor' } }
     if (r.kind === 'blocked') {
       this.sound.play('bump')
       me.foot = me.foot ? 0 : 1
       await this.wait(14)
       return
     }
-    const frames = this.p.rules.running && (!this.p.rules.runAfter || this.s.switches[this.p.rules.runAfter]) && input.held('run') ? RUN : WALK
+    const frames = this.s.riding ? RIDE : this.p.rules.running && (!this.p.rules.runAfter || this.s.switches[this.p.rules.runAfter]) && input.held('run') ? RUN : WALK
     if (r.kind === 'hop') { this.sound.play('hop'); world.begin(me, dir, 26, true) }
     else if (r.kind === 'push') {
       this.sound.play('bump')
@@ -362,7 +365,7 @@ export class Game {
     }
     if (ready) await this.scene(() => this.hatch())
     if (this.s.repel && !--this.s.repel) await this.scene(() => this.ui.say('The repellent wore off.'))
-    if (this.s.party.some((m) => m.hp > 0)) {
+    if (!this.o.testing?.calm && this.s.party.some((m) => m.hp > 0)) {
       const seen = world.spotted()[0]
       if (seen) return this.scene(() => this.challenge(seen.e, seen.steps))
       const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random)
@@ -382,6 +385,7 @@ export class Game {
 
   private arrive() {
     const m = this.world.map
+    if (m.indoor) this.s.riding = false
     this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
     this.sound.music(m.music)
     if (!m.indoor && m.backdrop !== 'cave') { this.s.visited[m.id] = true; this.s.outside = m.id }
@@ -430,6 +434,7 @@ export class Game {
   }
   private async surf() {
     if (!(await this.ui.ask('The water looks calm. Would you like to surf?'))) return
+    this.s.riding = false
     await this.useField('surf')
     const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir]
     const x = me.x + dx, y = me.y + dy
@@ -462,6 +467,11 @@ export class Game {
     if (e.kind === 'repel') {
       if (s.repel) return "The last one hasn't worn off yet."
       this.next = async () => { addItem(s, it.id, -1); s.repel = e.steps; await this.ui.say(`{player} used the ${it.name}. Weak wild Pokémon will stay away.`) }
+      return null
+    }
+    if (e.kind === 'bike') {
+      if (!s.riding && (world.map.indoor || world.wet(world.player))) return "You can't ride here."
+      this.next = async () => { s.riding = !s.riding; this.sound.play(s.riding ? 'up' : 'cancel'); await this.ui.say(s.riding ? `{player} got on the ${it.name}.` : `{player} got off the ${it.name}.`, { auto: 24 }) }
       return null
     }
     if (e.kind === 'escape') {

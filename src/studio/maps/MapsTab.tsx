@@ -60,11 +60,12 @@ export function MapsTab() {
 let lifted: string | null = null
 function MapList({ current }: { current: string }) {
   const p = useProject()
-  const [over, setOver] = useState<string | null>(null)
+  const [over, setOver] = useState<string | null>(null), [find, setFind] = useState('')
+  const word = find.trim().toLowerCase(), shown = word ? p.mapOrder.filter((id) => p.maps[id].name.toLowerCase().includes(word)) : p.mapOrder
   const move = (id: string, before: string) => edit('Reorder maps', (d) => { const from = d.mapOrder.indexOf(id); d.mapOrder.splice(from, 1); const to = d.mapOrder.indexOf(before); d.mapOrder.splice(from <= to ? to + 1 : to, 0, id) })
-  return <ul>{p.mapOrder.map((id) => { const m = p.maps[id]; return <li key={id} className={over === id ? 'over' : ''} draggable onDragStart={() => { lifted = id }} onDragEnd={() => { lifted = null; setOver(null) }}
+  return <>{p.mapOrder.length > 12 && <input type="search" className="mapfind" aria-label="Find a map" placeholder="Find a map…" value={find} onChange={(e) => setFind(e.target.value)} />}{word && !shown.length && <p className="hint" style={{ padding: '0 14px' }}>No map with that name.</p>}<ul>{shown.map((id) => { const m = p.maps[id]; return <li key={id} className={over === id ? 'over' : ''} draggable onDragStart={() => { lifted = id }} onDragEnd={() => { lifted = null; setOver(null) }}
     onDragOver={(e) => { if (lifted && lifted !== id) { e.preventDefault(); setOver(id) } }} onDragLeave={() => setOver(null)} onDrop={() => { if (lifted) move(lifted, id); setOver(null) }}>
-    <button type="button" className={m.indoor ? 'in' : ''} aria-current={id === current || undefined} onClick={() => openMap(id)}><Icon name={m.indoor ? 'home' : 'map'} size={15} /><span>{m.name}</span>{p.start.map === id && <span title="The game starts here"><Icon name="flag" size={14} /></span>}</button></li> })}</ul>
+    <button type="button" className={m.indoor ? 'in' : ''} aria-current={id === current || undefined} onClick={() => openMap(id)}><Icon name={m.indoor ? 'home' : 'map'} size={15} /><span>{m.name}</span>{p.start.map === id && <span title="The game starts here"><Icon name="flag" size={14} /></span>}</button></li> })}</ul></>
 }
 
 function NewMap({ onClose }: { onClose: () => void }) {

@@ -22,6 +22,8 @@ export interface MapTools {
   /** Turns the source's names into ours; '' when we don't have it. */
   species: (c: string) => string
   character: (c: string) => string
+  /** The picture of a tree with these berries on it. */
+  tree: (berry: string) => string
   item: (c: string) => string
   trainers: Record<string, Trainer>
   /** The library's id for a song, or ''. */
@@ -183,6 +185,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
 
   /* What's known at the start of the story */
   const hidden = new Set([...(await read('data/scripts/new_game.inc')).matchAll(/^\s*setflag\s+(\w+)/gm)].map((m) => m[1]))
+  const trees = new Map([...(await read('data/scripts/new_game.inc')).matchAll(/^\s*setberrytree\s+(\w+)\s*,\s*(?:BERRY_ID_|ITEM_TO_BERRY\(ITEM_)(\w+?)(?:_BERRY\))?\s*,/gm)].map((m) => [m[1], m[2]]))
   const shared = new Scripts(t, hidden)
   for (const f of [...t.have].filter((f) => /^data\/(text|scripts)\/[^/]*\.inc$/.test(f) || f === 'data/event_scripts.s').sort()) shared.add(await read(f))
 
@@ -242,6 +245,12 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (/ITEM_BALL/.test(o.graphics_id)) { const it = item(o.trainer_sight_or_berry_tree_id) || item(/^\s*finditem\s+(\w+)/m.exec(s.lines(o.script))?.[1] ?? ''); if (it) put({ kind: 'item', name: 'Item', x: o.x, y: o.y, item: it, qty: 1 }, k); return }
       // Nobody to see, but something still happens when you press the button here.
       if (/_INVISIBLE$/.test(o.movement_type ?? '')) { const r = s.play(o.script); if (r.blocks.length && !r.fight) put({ kind: 'sign', name: 'Hidden event', x: o.x, y: o.y, script: r.blocks }, k); return }
+      if (/_BERRY_TREE$/.test(o.graphics_id)) {
+        const berry = trees.get(o.trainer_sight_or_berry_tree_id), sprite = berry && t.tree(berry), it = berry && item(`ITEM_${berry}_BERRY`)
+        // Bare soil at the start of the story: nothing to pick, and there is no planting.
+        if (sprite && it) put({ kind: 'character', name: `${words(berry.toLowerCase()).replace(/^./, (x) => x.toUpperCase())} Berry tree`, x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', trainer: null, script: [{ t: 'every', hours: 12, key: 'berries', then: [{ t: 'giveItem', item: it, qty: 2 }], else: [{ t: 'say', text: 'The berries are still growing.' }] }] }, k)
+        return
+      }
       const sprite = t.character(o.graphics_id)
       const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
       if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }

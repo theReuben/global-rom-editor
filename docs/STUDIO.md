@@ -197,6 +197,32 @@ move. A form is an ordinary Pokémon entry, so its stats and pictures can be
 edited like any other. `GameDex` gives the simulator an item per stone. The
 change lasts for one battle and is never written to the save.
 
+## Berry trees and timed steps
+The `every` block runs its steps once, then again after some real-world hours.
+Imported berry trees are characters that use it. Trees that start the story as
+bare soil are left out, because there is no planting.
+
+## Double battles
+A trainer can be double, bring a second trainer, or fight beside a partner, and
+wild Pokémon can come in pairs. Battle events carry the slot they belong to.
+Trainers' Pokémon can have a set ability, nature, IVs, EVs and shininess, and
+trainers can carry medicine.
+
+## Eggs, following and saves
+`nursery.ts` looks after Pokémon and lays eggs. An egg is a party member with
+steps left and no HP, so it can never battle. Eggs don't inherit egg moves.
+`rules.follow` lets the first Pokémon walk behind the player. Games keep three
+save files; older single saves still open.
+
+## Look and types
+`Project.look` holds the title picture, box colours and battle scenes.
+`Project.types` and `Project.matchups` add types and change the chart.
+
+## Testing
+The test window can turn off walls or battles (`PlayOptions.testing`). Exported
+games never set it.
+
 ## Later
-Other battle-only forms, Gigantamax and Tera. DS-style
-looks, custom window icons on Windows, signed builds.
+Battle-only forms besides Mega Evolution, Gigantamax and Tera, custom
+abilities, trading, DS-style looks, custom window icons on Windows, signed
+builds.

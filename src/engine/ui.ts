@@ -379,7 +379,7 @@ export class UI {
       if (art) { const f = frameOf(art); this.c.drawImage(art, 0, 0, f.w, f.h, 46 - f.w / 2, 88 - g.images.baseline(m.shiny ? s.sprites.shinyFront || s.sprites.front : s.sprites.front), f.w, f.h) }
       drawText(this.c, clip(monName(g.p, m), 72), 46, 94, { align: 'center' })
       drawText(this.c, `Lv${m.level} ${m.gender === 'M' ? '♂' : m.gender === 'F' ? '♀' : ''}${m.shiny ? ' ★' : ''}`, 46, 108, { align: 'center', color: SOFT })
-      s.types.forEach((t, k) => badge(this.c, ...g.kind(t), 46 - (s.types.length > 1 ? 37 : 18) + k * 38, 121, 36))
+      s.types.forEach((t, k) => badge(this.c, ...g.kind(t), 46 - (s.types.length > 1 ? 39 : 19) + k * 40, 121, 38))
       const x = 92, w = this.W - 96
       panel(this.c, x, 21, w, this.H - 25)
       const row = (k: number, a: string, b: string, color = INK) => { drawText(this.c, a, x + 10, 31 + k * 13, { color: SOFT }); drawText(this.c, b, x + w - 10, 31 + k * 13, { align: 'right', color }) }
@@ -389,12 +389,13 @@ export class UI {
         row(4, 'EXP.', String(m.exp)); row(5, 'Next level', m.level >= MAX_LEVEL ? '-' : String(expForLevel(s.growth, m.level + 1) - m.exp))
         this.c.fillStyle = '#d8d8e0'; this.c.fillRect(x + 10, 111, w - 20, 3); this.c.fillStyle = '#48a0e8'; this.c.fillRect(x + 10, 111, Math.round((w - 20) * expProgress(s.growth, m.exp)), 3)
         const met = m.met && g.p.maps[m.met.map]
-        wrapText(g.gd.abilityDesc(m.ability), w - 20).slice(0, 2).forEach((l, k) => drawText(this.c, l, x + 10, 119 + k * 11, { color: SOFT }))
-        if (met) drawText(this.c, clip(`Met at Lv${m.met!.level}, ${met.name}`, w - 20), x + 10, 143, { color: BLUE })
+        if (met) wrapText(`Met in ${met.name} at Lv${m.met!.level}`, w - 20).slice(0, 2).forEach((l, k) => drawText(this.c, l, x + 10, 122 + k * 12, { color: BLUE }))
       } else if (page === 1) {
         const st = monStats(g.p, m)
         row(0, 'HP', `${m.hp}/${st.hp}`)
         ;([['Attack', 'atk'], ['Defense', 'def'], ['Sp. Atk', 'spa'], ['Sp. Def', 'spd'], ['Speed', 'spe']] as const).forEach(([n, k], r) => row(r + 1, n, String(st[k])))
+        const about = wrapText(`${g.gd.abilityName(m.ability)}: ${g.gd.abilityDesc(m.ability)}`, w - 20)
+        about.slice(0, 3).forEach((l, k) => drawText(this.c, k === 2 && about.length > 3 ? clip(`${l} ${about[3]}`, w - 20) : l, x + 10, 114 + k * 12, { color: SOFT }))
       } else m.moves.forEach((mv, r) => {
         const d = g.gd.move(mv.id), y = 30 + r * 29
         badge(this.c, ...g.kind(d.type), x + 9, y, 38)
@@ -490,7 +491,7 @@ export class UI {
     const g = this.g
     const e = it.effect
     if (e.kind === 'tool') { const no = FIELD_HINT[e.move] || g.fieldMove(e.move, null, it.name); return no ? this.say(no) : undefined }
-    if (['repel', 'escape', 'rod'].includes(e.kind)) {
+    if (['repel', 'escape', 'rod', 'bike'].includes(e.kind)) {
       const no = g.fieldItem(it)
       return no ? this.say(no) : undefined
     }

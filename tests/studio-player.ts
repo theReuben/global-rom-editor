@@ -17,7 +17,7 @@ export class Player {
   /** The whole save file, once written. */
   file: any = null
 
-  constructor(p: Project, o: { fromTitle?: boolean; at?: { map: string; x: number; y: number }; random?: () => number; state?: (s: GameState) => void; save?: GameState } = {}) {
+  constructor(p: Project, o: { fromTitle?: boolean; at?: { map: string; x: number; y: number }; random?: () => number; state?: (s: GameState) => void; save?: GameState; testing?: { ghost: boolean; calm: boolean } } = {}) {
     const g = globalThis as any
     g.window = { addEventListener: (t: string, f: any) => this.listeners.set(t, [...(this.listeners.get(t) ?? []), f]), removeEventListener() {} }
     g.document = { createElement: () => new Canvas(), hasFocus: () => false }
@@ -27,7 +27,7 @@ export class Player {
     g.cancelAnimationFrame = () => { this.raf = null }
     this.saved = o.save ?? null
     this.game = new Game(p, new Map(), new Canvas(240, 160) as any, {
-      from: o.fromTitle ? undefined : (o.at ?? { map: p.start.map, x: p.start.x, y: p.start.y }), random: o.random ?? (() => 0.5),
+      from: o.fromTitle ? undefined : (o.at ?? { map: p.start.map, x: p.start.x, y: p.start.y }), random: o.random ?? (() => 0.5), testing: o.testing,
       save: { read: async () => this.file ?? this.saved, write: async (f) => { this.file = f; this.saved = f.slots[f.last] } }, onError: (e) => { this.error = e },
     })
     const say = this.game.ui.say.bind(this.game.ui)

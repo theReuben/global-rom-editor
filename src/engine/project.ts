@@ -394,6 +394,8 @@ export type ItemEffect =
   | { kind: 'flee' }
   | { kind: 'repel'; steps: number }
   | { kind: 'escape' }
+  /** Gets around faster outdoors and in caves. */
+  | { kind: 'bike' }
   | { kind: 'rod'; rod: Rod }
   /** Lets you use a field move without a Pokémon that knows it. */
   | { kind: 'tool'; move: FieldMove }
@@ -460,6 +462,8 @@ export interface CharacterSprite {
   frameW: number
   frameH: number
   layout: SheetLayout
+  /** For things that stand still: which picture on the sheet to show. */
+  still?: number
   /** Heading it is listed under. */
   group?: string
 }

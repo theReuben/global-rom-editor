@@ -7,6 +7,9 @@ Mac or Linux. Or edit an existing ROM. No code, and no internet needed.**
 
 - Build maps by painting and dragging in buildings, people, items and doors.
 - Make story events from blocks, and press Play to test from any spot.
+- Single and double battles, Mega Evolution, eggs, a Pokémon that follows you,
+  bicycles, surfing, day and night, weather, your own types and match-ups.
+- Start from your own Gen 3 ROM: its Pokémon, people, maps and music come in.
 - Bring your own sprites, tilesets, music, sounds and Tiled maps by dropping
   them in.
 - Add 1,571 Pokémon and forms, characters and trainers from the community's
