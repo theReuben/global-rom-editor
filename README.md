@@ -9,6 +9,7 @@ Mac or Linux. Or edit an existing ROM. No code, and no internet needed.**
 - Make story events from blocks, and press Play to test from any spot.
 - Single and double battles, Mega Evolution, eggs, a Pokémon that follows you,
   bicycles, surfing, day and night, weather, your own types and match-ups.
+- An opening scene, move animations, text box frames and fonts you can change.
 - Start from your own Gen 3 ROM: its Pokémon, people, maps and music come in.
 - Bring your own sprites, tilesets, music, sounds and Tiled maps by dropping
   them in.

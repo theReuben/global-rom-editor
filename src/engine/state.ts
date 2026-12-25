@@ -50,7 +50,7 @@ export interface GameState {
   fastDays?: boolean
   /** How the last battle ended. */
   last?: 'win' | 'lose' | 'run' | 'caught'
-  options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
+  options: { textSpeed: 1 | 2 | 3; music: number; sound: number; /** Move animations; on unless turned off. */ effects?: boolean }
 }
 
 export function newState(p: Project, over: Partial<GameState> = {}): GameState {

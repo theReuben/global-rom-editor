@@ -2,15 +2,16 @@
 import { artFile, artOf } from '../art'
 import { drawText, textWidth } from '../font'
 import type { Game } from '../game'
-import { musicFor } from '../project'
+import { musicFor, type MoveCategory } from '../project'
 import { drawWeather, lightAt, multiply } from '../sky'
 import { addItem, dayTime, obtain } from '../state'
 import { badge, frameOf, hpBar, INK, panel, SOFT, statusBadge } from '../ui'
 import { expProgress, type Status } from './formulas'
 import { monName, type Mon } from './mon'
+import { animFor, animPictures, Effects, playAnim, type Stage } from './anims'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
 
-interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; shown: boolean; look: string; key: string }
+interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; tint?: { color: string; much: number }; shown: boolean; look: string; key: string }
 const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '', key: '' })
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; color: string; size: number; g: number }
 
@@ -31,6 +32,8 @@ export class BattleScene {
   /** The spot being pointed at while choosing a target. */
   private aimed: [Who, number] | null = null
   private flash = 0
+  private fx = new Effects()
+  private stage: Stage | null = null
   private mega = false
   private shake = 0
   private session!: BattleSession
@@ -53,7 +56,7 @@ export class BattleScene {
   async run(setup: BattleSetup): Promise<Result> {
     const g = this.g
     const art = (m: Mon) => { const s = g.p.species[m.species].sprites; return [s.front, s.back, s.shinyFront, s.shinyBack, s.icon] }
-    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.place), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? ''))
+    await g.images.all([...setup.party, ...setup.foes, ...(setup.second?.mons ?? []), ...(setup.partner?.mons ?? [])].flatMap(art).concat(this.scenery(this.place), setup.trainer?.sprite ?? '', setup.second?.trainer.sprite ?? '', ...animPictures(g.p)))
     this.session = new BattleSession(g.p, g.gd, setup)
     for (const m of this.session.foes) g.s.seen[m.species] = true
     const close = g.overlay(() => this.draw())
@@ -270,7 +273,7 @@ export class BattleScene {
     }
     if (e.t === 'ball') return this.throwBall(e.slot, e.item, e.shakes, e.caught)
     if (e.t === 'swap') { const s = e.who === 'you' ? this.you : this.foe; s.reverse(); return this.tween(16, () => {}) }
-    const f = this.f(e.who, e.slot), [x, y] = this.spot(e.who, e.slot), side = e.who === 'you' ? 1 : -1
+    const f = this.f(e.who, e.slot), [x, y] = this.spot(e.who, e.slot)
     switch (e.t) {
       case 'send': {
         const m = e.mon
@@ -291,20 +294,12 @@ export class BattleScene {
       }
       case 'move': {
         if (e.missed) return this.tween(12, () => {})
-        const color = g.kind(e.type)[1], [tx, ty] = e.at ? this.spot(...e.at) : this.spot(e.who === 'you' ? 'foe' : 'you')
-        if (e.category === 'Physical') {
-          await this.tween(8, (k) => { f.dx = side * 22 * k; f.dy = -side * 9 * k })
-          this.burst(tx, ty - 26, color, 12)
-          await this.tween(9, (k) => { f.dx = side * 22 * (1 - k); f.dy = -side * 9 * (1 - k) })
-        } else if (e.category === 'Special') {
-          await this.tween(24, (k) => {
-            const px = x + (tx - x) * k, py = y - 28 + (ty - y) * k - Math.sin(k * Math.PI) * 16
-            for (let i = 0; i < 3; i++) this.sparks.push({ x: px + rnd(6), y: py + rnd(6), vx: rnd(0.4), vy: rnd(0.4), life: 14, color: i ? color : '#ffffff', size: 3, g: 0 })
-          })
-          this.burst(tx, ty - 26, color, 18)
-        } else {
-          await this.tween(22, (k) => { if (Math.round(k * 22) % 3 === 0) this.sparks.push({ x: x + rnd(24), y: y - 8, vx: 0, vy: -1.4, life: 22, color, size: 2, g: 0 }) })
-        }
+        if (g.s.options.effects === false) return this.tween(8, () => {})
+        const [who, n] = e.at ?? [e.who === 'you' ? 'foe' : 'you', 0], own = who === e.who && n === e.slot, there = this.f(who, n)
+        // Something that only involves the user still needs an opponent to aim at.
+        const over: Who = e.who === 'you' ? 'foe' : 'you', aim = own ? this.spot(over) : this.spot(who, n)
+        const st: Stage = (this.stage = { W: g.W, H: g.H - 48, user: [x, y], target: aim, bodies: { user: f, target: own ? this.f(over) : there }, play: (id) => g.sound.play(id), picture: (id) => g.images.get(artFile(g.p, id)) })
+        await playAnim(animFor(g.p, { id: e.move, type: e.type, category: e.category as MoveCategory, aimed: !!e.at && !own }), st, this.fx, (frames, go) => this.tween(frames, go))
         return
       }
       case 'hp': {
@@ -409,6 +404,7 @@ export class BattleScene {
     const field = H - 48
     c.save()
     if (this.shake > 0) { c.translate(this.shake % 2 ? 2 : -2, 0); this.shake-- }
+    else if (this.fx.shake) c.translate(Math.floor(this.g.ticks / 2) % 2 ? this.fx.shake : -this.fx.shake, 0)
     const horizon = Math.round(field * 0.42)
     for (let y = 0; y < field; y++) {
       const sky = y < horizon
@@ -444,6 +440,7 @@ export class BattleScene {
     for (const n of [...spots].reverse()) this.sprite('you', n)
     this.sparks = this.sparks.filter((s) => s.life-- > 0)
     for (const s of this.sparks) { c.fillStyle = s.color; c.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); s.x += s.vx; s.y += s.vy; s.vy += s.g }
+    if (this.stage) this.fx.draw(c, this.stage)
     const sky = this.session?.weather
     if (sky) drawWeather(c, W, field, sky, this.g.ticks)
     c.restore()
@@ -487,13 +484,14 @@ export class BattleScene {
     c.beginPath(); c.rect(0, 0, this.g.W, w === 'you' ? this.g.H - 48 : y + 6); c.clip()
     c.globalAlpha = f.alpha
     c.drawImage(img, 0, 0, iw, ih, px, py, dw, dh)
-    if (f.white > 0) {
+    const tint = f.white > 0 ? { color: '#fff', much: f.white } : f.tint
+    if (tint) {
       const t = this.scratch
       t.width = iw; t.height = ih
       const tc = t.getContext('2d')!
       tc.drawImage(img, 0, 0, iw, ih, 0, 0, iw, ih)
-      tc.globalCompositeOperation = 'source-in'; tc.fillStyle = '#fff'; tc.fillRect(0, 0, iw, ih)
-      c.globalAlpha = f.white * f.alpha
+      tc.globalCompositeOperation = 'source-in'; tc.fillStyle = tint.color; tc.fillRect(0, 0, iw, ih)
+      c.globalAlpha = tint.much * f.alpha
       c.drawImage(t, px, py, dw, dh)
     }
     c.restore()

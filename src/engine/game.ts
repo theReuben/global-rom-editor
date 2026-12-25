@@ -1031,9 +1031,10 @@ export class Game {
     const o = this.s.options
     const pct = (v: number) => (v ? `${Math.round(v * 100)}%` : 'Off')
     for (;;) {
-      at = await this.ui.choose(['Text speed', 'Music', 'Sounds', 'Controls', 'Back'], { w: 140, y: 4, initial: at, right: [['Slow', 'Medium', 'Fast'][o.textSpeed - 1], pct(o.music), pct(o.sound), '', ''] })
-      if (at < 0 || at === 4) return
-      if (at === 3) { await this.controls(); continue }
+      at = await this.ui.choose(['Text speed', 'Music', 'Sounds', 'Battle effects', 'Controls', 'Back'], { w: 140, y: 4, initial: at, right: [['Slow', 'Medium', 'Fast'][o.textSpeed - 1], pct(o.music), pct(o.sound), o.effects === false ? 'Off' : 'On', '', ''] })
+      if (at < 0 || at === 5) return
+      if (at === 3) { o.effects = o.effects === false; continue }
+      if (at === 4) { await this.controls(); continue }
       if (at === 0) o.textSpeed = ((o.textSpeed % 3) + 1) as 1 | 2 | 3
       const next = (v: number) => (v >= 0.95 ? 0 : Math.round((v + 0.2) * 5) / 5)
       if (at === 1) o.music = next(o.music)

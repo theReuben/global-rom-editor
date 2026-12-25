@@ -11,6 +11,7 @@ import { AddFromLibrary, KeepButton } from '../library/Library'
 import { UsesDialog } from '../UsesDialog'
 import { entryUses } from '../uses'
 import { EvolutionRow } from './EvolutionRow'
+import { Animations } from '../Animations'
 import { newItem, newMove, newSpecies, newTrainer } from './defaults'
 
 const label = (t: { name: string; form?: string }) => (t.form ? `${t.name} (${t.form})` : t.name)
@@ -209,6 +210,10 @@ export function ItemsTab() {
 }
 
 export function MovesTab() {
+  const at = useStudio((s) => s.focus.moves) === 'look:'
+  return <div className="twoviews"><div className="switcher" role="group" aria-label="Show"><button type="button" aria-pressed={!at} onClick={() => setFocus('moves', '')}>Your own moves</button><button type="button" aria-pressed={at} onClick={() => setFocus('moves', 'look:')}>Animations</button></div>{at ? <Animations /> : <OwnMoves />}</div>
+}
+function OwnMoves() {
   const p = useProject()
   const all = useMemo(() => builtinMoves(p.rules.mechanics), [p.rules.mechanics])
   const base = useMemo(() => all.map((m) => ({ id: m.id, name: m.name, note: m.desc })), [all])

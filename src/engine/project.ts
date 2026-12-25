@@ -555,10 +555,31 @@ export interface Project {
   look?: Look
   art?: Record<string, Art>
   opening?: Opening
+  /** Changed move animations, by move or by `Type/Category`. */
+  anims?: Record<string, MoveAnim>
   credits: Credit[]
   packs?: Record<string, PackUse>
 }
 
+export type AnimShape = 'dot' | 'flame' | 'drop' | 'bolt' | 'leaf' | 'rock' | 'ice' | 'star' | 'bubble' | 'feather' | 'wisp' | 'heart' | 'note' | 'fist' | 'picture'
+export interface AnimStep {
+  do: 'lunge' | 'throw' | 'beam' | 'burst' | 'fall' | 'rise' | 'swirl' | 'slash' | 'rings' | 'glow' | 'shake' | 'flash' | 'wait'
+  on?: 'user' | 'target'
+  shape?: AnimShape
+  /** Artwork, for the shape `picture`. */
+  image?: string
+  color?: string
+  light?: string
+  count?: number
+  size?: number
+  frames?: number
+  sound?: string
+  /** From the target to the user. */
+  back?: boolean
+  /** The next one starts with this one, instead of after it. */
+  together?: boolean
+}
+export interface MoveAnim { steps: AnimStep[] }
 /** Where a picture is: its middle in hundredths of the screen, then size and how solid it is, in percent. */
 export interface OpeningPose { x: number; y: number; size: number; show: number }
 export interface OpeningLayer {

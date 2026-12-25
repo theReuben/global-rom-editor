@@ -218,6 +218,31 @@ save files; older single saves still open.
 `Project.look` holds the title picture, box colours and battle scenes.
 `Project.types` and `Project.matchups` add types and change the chart.
 
+## Screens: frames, backgrounds and fonts
+- `project.art` holds artwork by id; the look, maps and scenes name an id (or,
+  in older projects, a file). `engine/art.ts` resolves both.
+- `import/screens.ts` reads them from emerald-expansion: `text_window/N.png`
+  (3 × 3 squares of 8), battle backgrounds as tiles + map + three palettes
+  (`battle_environment.h` says which go together, and which special maps use
+  which), and letter sheets with widths from `src/fonts.c` and the order from
+  `charmap.txt`. Backgrounds have places to stand drawn on them (`pads`), so
+  wider views slide the halves apart and stand Pokémon on them.
+- A game's first imported map brings the four usual backgrounds with it.
+- Frames replace plain boxes only; coloured boxes, such as HP, stay as they are.
+- Own fonts: TTF, OTF, WOFF, or a sheet 16 letters across. Anything a font
+  lacks falls back to the built-in letters. ROM imports don't bring these yet.
+
+## Opening scene
+`engine/opening.ts` draws `project.opening`: shots of pictures that go from one
+pose to another. It plays once, before the title. Time follows the music's own
+clock when sound is on. Shots snap to the tempo, read from imported songs.
+
+## Move animations
+`engine/battle/anims.ts`: an animation is a list of steps (throw, beam, burst…).
+A move uses its own (`project.anims[move]`), else the maker's for its type and
+kind (`Fire/Special`), else a ready-made one by name or type. Screen flashes
+swell once and stay below half strength; players can turn effects off.
+
 ## Testing
 The test window can turn off walls or battles (`PlayOptions.testing`). Exported
 games never set it.
