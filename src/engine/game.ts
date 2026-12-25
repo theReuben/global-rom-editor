@@ -17,9 +17,10 @@ import { drawText, wrapText } from './font'
 import { drawShot, openingFiles, openingLength, shotAt } from './opening'
 import { Images, spriteFrame } from './images'
 import { Input, type Button } from './input'
+import { drawGate } from './gates'
 import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
 import { openSaves, type SaveFile } from './saves'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, walkBlocks, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
+import { FIELD_MOVES, isWater, joins, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, walkBlocks, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
@@ -460,7 +461,7 @@ export class Game {
     try { await f() } finally { this.busy = false; this.arrived = true; if (!this.quit) this.sync() }
   }
 
-  private arrive() {
+  arrive() {
     const m = this.world.map
     if (m.indoor) this.s.riding = false
     this.banner = m.name && !m.indoor ? { text: m.name, t: 130 } : { text: '', t: 0 }
@@ -863,7 +864,7 @@ export class Game {
     if (!s.roaming?.length) return
     const all = p.mapOrder.filter(wild), pick = (l: string[]) => l[Math.floor(this.random() * l.length)] ?? ''
     for (const r of s.roaming) {
-      const near = far || !p.maps[r.map] || this.random() < 1 / 16 ? [] : Object.values(p.maps[r.map].connections).flatMap((c) => (c && wild(c.map) ? [c.map] : []))
+      const near = far || !p.maps[r.map] || this.random() < 1 / 16 ? [] : joins(p.maps[r.map]).flatMap((c) => (wild(c.map) ? [c.map] : []))
       r.map = pick(near.length ? near : all.length > 1 ? all.filter((m) => m !== r.map) : all)
     }
   }
@@ -1201,6 +1202,7 @@ export class Game {
       if (!world.pal) world.pal = entity('pal', me.x, me.y, me.dir)
       if (!this.images.get(sprite.image)) void this.images.load(sprite.image)
     }
+    for (const g of world.gates) if (g.t < 1) { if (!g.t) this.sound.play('door'); g.t = Math.min(1, g.t + 1 / 14) }
     for (const e of [me, ...(world.pal ? [world.pal] : []), ...world.entities]) {
       if (e.mv) { if (++e.mv.t >= e.mv.total) e.mv = null; continue }
       const o = e.obj
@@ -1272,6 +1274,11 @@ export class Game {
       if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
     } }
     this.drawCracks(camX, camY)
+    for (const g of world.gates) {
+      if (!holds(this.s, g.o.showIf)) continue
+      const back = g.t < 1 ? (1 - g.t) * (g.way === 'cw' ? -1 : 1) : 0
+      drawGate(c, g.o, g.turn + back, Math.round(g.o.x * TILE - camX), Math.round(g.o.y * TILE - camY))
+    }
     draw(false)
     // Bridges cover those below, whichever layer they're painted on.
     for (const q of parts) if (q.map.solid.some((v) => v >= 3)) q.map.solid.forEach((v, i) => { if (v >= 3 && !q.map.layers.over[i]) this.drawTile(q.map, q.map.layers.detail[i], Math.round((q.dx + (i % q.map.w)) * TILE - camX), Math.round((q.dy + Math.floor(i / q.map.w)) * TILE - camY)) })

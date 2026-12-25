@@ -38,6 +38,8 @@ export interface StoryPlace {
   later(to: { map: string; x: number; y: number; dir: Dir }): number
   /** A safari's rules, and where it lets people out; Hoenn's when nothing's named. */
   safari(id: string): { balls: number; steps: number; exit: { map: string; x: number; y: number; dir: Dir } | null } | null
+  /** What the original's own code does to the place, when it can be told. */
+  routine(name: string, arg: number | null): Block[] | null
   /** Used more than once, or by itself: becomes a shared event. */
   events: Record<string, SharedEvent>
   switches: Record<string, string>
@@ -55,7 +57,7 @@ const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 
 /** Things that only matter to the original's own workings. */
 const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor braillemsgbox incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
   'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents setflashlevel animateflash messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
-const SPECIAL_QUIET = /^(DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
+const SPECIAL_QUIET = /^(CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
 
 const id = (name: string) => `ex-${name.toLowerCase().replace(/^(flag|var)_/, '').replace(/_/g, '-')}`
 /** "FLAG_RESCUED_BIRCH" reads as "Rescued birch". */
@@ -405,7 +407,7 @@ export class Story {
     const steps: MoveStep[] = []
     let feeling: '!' | '?' | '♥' | null = null, dx = 0, dy = 0, n = 0
     const wait = (k: number) => { for (let i = 0; i < k; i++) steps.push('wait') }
-    for (let i = at[1]; i < at[0].length && steps.length < 90; i++) {
+    for (let i = at[1]; i < at[0].length && steps.length < 400; i++) {
       const s = at[0][i]
       if (!s || s.startsWith('.') || s.startsWith('#')) continue
       if (/^step_end/.test(s) || /::?$/.test(s)) break
@@ -453,6 +455,8 @@ export class Story {
 
   private special(name: string, into: string, push: (...b: Block[]) => void, set: (v: string, val: Val) => void, env: Env) {
     const team: Val = { amount: { kind: 'team', id: '' } }
+    const known = this.t.routine(name, this.num(env, 'VAR_0x8004'))
+    if (known) { push(...known); return }
     switch (name) {
       case 'HealPlayerParty': push({ t: 'heal' }); return
       case 'ShowPokemonStorageSystemPC': push({ t: 'storage' }); return

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { emptyMap, type Dir, type TileKind } from '../src/engine/project'
-import { resizeMap } from '../src/engine/build'
+import { emptyMap, kindAt, LAYERS, type Dir, type TileKind } from '../src/engine/project'
+import { connect, resizeMap } from '../src/engine/build'
 import { World, entity } from '../src/engine/world'
 import { newState } from '../src/engine/state'
+import { gatesOf, groundRoutine } from '../src/import/puzzles'
 import { layGround } from '../src/import/ground'
 import { starterProject } from '../src/starter'
 import { Player } from './studio-player'
@@ -110,4 +111,57 @@ it('reads heights: bridges, cliff edges, and none of either on flat ground', () 
   const c = emptyMap('b', 'B', 2, 1, 'k')
   layGround(c, { ids: [], look } as never, [H(3), H(4)], sheets)
   expect(c.edges).toEqual({ 0: 1 })
+})
+
+describe('gates, swapped tiles and walks across maps', () => {
+  it('a turning gate swings round, unless a wall is in the way', async () => {
+    const { p, m } = room(['....', '....', '....', '....'])
+    // One arm pointing up from the post between the first two columns.
+    m.objects.push({ kind: 'gate', id: 'gate1', name: 'Gate', x: 1, y: 2, arms: [1, 0, 0, 0], turn: 0 })
+    Object.assign(p.start, { x: 0, y: 1 })
+    g = new Player(p, {}); await g.run(30)
+    await tap('ArrowRight', 6)
+    expect([at(), g.game.world.gates[0].turn]).toEqual([[1, 1], 1])
+    g.stop()
+    m.solid[2 * m.w + 1] = 1
+    m.objects[m.objects.length - 1] = { kind: 'gate', id: 'gate1', name: 'Gate', x: 1, y: 2, arms: [1, 1, 0, 0], turn: 0 }
+    g = new Player(p, {}); await g.run(30)
+    await tap('ArrowRight', 6)
+    expect([at(), g.game.world.gates[0].turn]).toEqual([[0, 1], 0])
+  })
+  it('swaps tiles back and forth', async () => {
+    const { p, m } = room(['....', '....'])
+    const a = [...LAYERS.map((l) => m.layers[l][3]), 0] as never, b = [...LAYERS.map((l) => m.layers[l][3]), 1] as never
+    m.objects.push({ kind: 'trigger', id: 't', name: 'T', x: 1, y: 0, w: 1, h: 1, once: false, script: [{ t: 'swap', cells: [{ x: 3, y: 0, a, b }] }] })
+    g = new Player(p, {}); await g.run(30)
+    const shut = () => kindAt(p, g!.game.world.map, 3, 0) === 'wall'
+    expect(shut()).toBe(false)
+    await tap('ArrowRight', 6); expect(shut()).toBe(true)
+    await tap('ArrowLeft', 14); expect(at()).toEqual([0, 0]); await tap('ArrowRight', 14); expect(at()).toEqual([1, 0]); expect(shut()).toBe(false)
+  })
+  it('an event can walk the player into the next map and carry on there', async () => {
+    const { p, m } = room(['....', '....'])
+    p.maps.next = { ...structuredClone(m), id: 'next', name: 'Next', objects: [] }; p.mapOrder.push('next')
+    connect(p, 'room', 'east', 'next', 0)
+    m.objects.push({ kind: 'trigger', id: 't', name: 'T', x: 1, y: 0, w: 1, h: 1, once: true, script: [{ t: 'move', who: 'player', steps: ['right', 'right', 'right', 'right'], wait: true }, { t: 'switch', id: 'done', on: true }] as never })
+    p.switches.done = { id: 'done', name: 'Done' } as never
+    g = new Player(p, {}); await g.run(30)
+    await tap('ArrowRight', 6); await g.run(200)
+    expect([g.game.s.map, at(), g.game.s.switches.done]).toEqual(['next', [1, 0], true])
+  })
+})
+
+describe('puzzles read from code', () => {
+  it('finds the switches, beams and gates by name', () => {
+    const src = `
+static const struct RotatingGatePuzzle sRotatingGate_FortreePuzzleConfig[] = {
+    { .x = 6, .y = 7, .shape = GATE_SHAPE_T1, .orientation = GATE_ORIENTATION_90, },
+};`
+    expect(gatesOf(src, 'Nowhere')).toEqual([])
+    const code = 'const struct UCoords8 sMauvilleGymSwitchCoords[] = {\n {0 + MAP_OFFSET, 15 + MAP_OFFSET},\n {4 + MAP_OFFSET, 12 + MAP_OFFSET},\n};'
+    const ids: Record<string, number> = { METATILE_MauvilleGym_PressedSwitch: 7, METATILE_MauvilleGym_RaisedSwitch: 8 }
+    const place = { map: 'M', w: 1, h: 1, at: () => ({ id: 0, solid: false }), number: (n: string) => ids[n] ?? null, tile: (id: number) => [id, 0, 0, 0] as never }
+    expect(groundRoutine(code, 'MauvilleGymPressSwitch', 1, place)).toEqual([{ t: 'tile', x: 0, y: 15, cells: [8, 0, 0, 0] }, { t: 'tile', x: 4, y: 12, cells: [7, 0, 0, 0] }])
+    expect(groundRoutine(code, 'SomethingElse', 1, place)).toBeNull()
+  })
 })

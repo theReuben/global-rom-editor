@@ -12,24 +12,36 @@ export class Events {
   /** Which sign, person or trigger this started from. */
   source = ''
   private depth = 0
+  /** The map this started on, whose people it means. */
+  private home = ''
   constructor(private g: Game) {}
 
   async run(blocks: Block[], self: Entity | null) {
     const { g } = this
     this.ended = false
+    // One that starts while others are walking waits only for its own.
+    const { home, walking } = this
+    this.home = g.s.map
+    this.walking = []
     this.depth++
-    try { await this.exec(blocks, self); if (this.depth === 1) await this.settle() } finally {
+    try { await this.exec(blocks, self); await this.settle() } finally {
       this.ended = false
+      this.home = home
+      this.walking = walking
       // However a script ends, the player gets the screen back.
-      if (!--this.depth) await g.clearStage()
+      if (!--this.depth) { await g.clearStage(); if (this.crossed) { this.crossed = false; g.arrive() } }
     }
   }
 
   /** Everyone who is walking while the event goes on. */
   private walking: Promise<void>[] = []
+  private travellers = new Set<Entity>()
+  private crossed = false
   private async settle() { const all = this.walking; this.walking = []; await Promise.all(all) }
   private async walk(e: Entity, steps: MoveStep[], through: boolean) {
     const { g } = this, { world } = g
+    this.travellers.add(e)
+    try {
     for (const step of steps) {
       const [a, b] = step.split(' ') as [string, Dir | undefined], d = b ?? (a as Dir)
       if (step === 'wait') await g.wait(8)
@@ -39,17 +51,20 @@ export class Events {
       else {
         const frames = a === 'fast' ? RUN : a === 'slow' ? WALK * 2 : WALK
         e.dir = d
-        if (!through && world.tryStep(e, d).kind !== 'ok') { await g.wait(8); continue }
+        const next = through ? 'ok' : world.tryStep(e, d).kind
+        if (next !== 'ok' && next !== 'cross') { await g.wait(8); continue }
         if (a === 'jump') { world.begin(e, d, WALK, true, 1); g.sound.play('hop') } else world.begin(e, d, frames)
         await g.settle(e)
+        if (e === world.player && world.crossOver(this.travellers)) { this.crossed = true; g.sync(); await g.prepare() }
       }
     }
+    } finally { this.travellers.delete(e) }
     g.sync()
   }
   private who(id: string, self: Entity | null): Entity | null {
     if (id === 'player') return this.g.world.player
     if (id === 'self' || !id) return self
-    return this.g.world.entities.find((e) => e.id === id) ?? null
+    return this.g.world.someone(id, this.home)
   }
 
   private async exec(blocks: Block[], self: Entity | null): Promise<void> {
@@ -181,6 +196,9 @@ export class Events {
       case 'beat': if (b.on) s.beaten[b.trainer] = true; else delete s.beaten[b.trainer]; return
       case 'cry': return g.cry(b.species)
       case 'tile': return world.changeTile(b.x, b.y, b.cells, b.keep)
+      case 'swap':
+        for (const q of b.cells) world.changeTile(q.x, q.y, (b.to ?? (world.looksLike(q.x, q.y, q.a) ? 'b' : 'a')) === 'a' ? q.a : q.b, b.keep)
+        return
       case 'place': {
         const e = this.who(b.who, self)
         if (!e) return

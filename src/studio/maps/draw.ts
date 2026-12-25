@@ -1,6 +1,7 @@
 /** Draws maps for the editor; the runtime has its own camera-based drawing. */
 import { cellSlot, cellTile, DELTA, isWater, kindAt, LAYERS, TILE, type Dir, type GameMap, type LayerName, type MapObject, type Project, type Stamp, type Tileset } from '../../engine/project'
 import type { Clip } from '../../engine/area'
+import { drawGate } from '../../engine/gates'
 import { spriteFrame } from '../../engine/images'
 import { image } from '../store'
 
@@ -39,6 +40,7 @@ export function drawObject(c: CanvasRenderingContext2D, p: Project, o: MapObject
     }
   }
   if (o.kind === 'item') { const img = image(p.items[o.item]?.icon); if (img) { c.globalAlpha = o.hidden ? 0.5 : 1; c.drawImage(img, x - 1, y - 3, 18, 18); c.globalAlpha = 1; return } }
+  if (o.kind === 'gate') { drawGate(c, o, o.turn, x, y); return }
   const [color, letter] = MARK[o.kind] ?? ['#c2410c', '?']
   const w = o.kind === 'trigger' ? o.w : 1, h = o.kind === 'trigger' ? o.h : 1
   c.globalAlpha = o.kind === 'trigger' ? 0.35 : 0.8

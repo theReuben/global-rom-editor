@@ -47,8 +47,8 @@ export function placeMap(p: Project, region: Region, id: string, x: number, y: n
     if (o.map.id === id) continue
     const over = Math.min(at.x + m.w, o.x + o.map.w) - Math.max(at.x, o.x), down = Math.min(at.y + m.h, o.y + o.map.h) - Math.max(at.y, o.y)
     const edge: Edge | null = over > 0 && o.y + o.map.h === at.y ? 'north' : over > 0 && at.y + m.h === o.y ? 'south' : down > 0 && o.x + o.map.w === at.x ? 'west' : down > 0 && at.x + m.w === o.x ? 'east' : null
-    if (!edge || m.connections[edge]) continue
-    connect(p, id, edge, o.map.id, edge === 'north' || edge === 'south' ? o.x - at.x : o.y - at.y)
+    if (!edge) continue
+    connect(p, id, edge, o.map.id, edge === 'north' || edge === 'south' ? o.x - at.x : o.y - at.y, null)
     joined.push(o.map.id)
   }
   return joined

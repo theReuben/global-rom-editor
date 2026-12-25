@@ -1,5 +1,6 @@
 /** Where things are and where they may go. No drawing, no input. */
-import { bridgeAt, DELTA, isWater, kindAt, onto, walled, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type MapObject, type Project, type TileKind } from './project'
+import { bridgeAt, DELTA, isWater, joins, kindAt, onto, walled, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type GateObject, type MapObject, type Project, type TileKind } from './project'
+import { armHit, canTurn, turned } from './gates'
 import { timeOfDay } from './evolution'
 import { holds, hourOf, type GameState } from './state'
 
@@ -20,6 +21,8 @@ export interface Entity {
   high: boolean
   /** An event brought them here, whatever their conditions say. */
   shown?: boolean
+  /** The map whose list they come from; an event can carry them over an edge. */
+  from?: string
 }
 
 export const entity = (id: string, x: number, y: number, dir: Dir, obj: MapObject | null = null): Entity =>
@@ -29,9 +32,8 @@ export interface Neighbour { map: GameMap; dx: number; dy: number; edge: Edge }
 
 export function neighbours(p: Project, m: GameMap): Neighbour[] {
   const out: Neighbour[] = []
-  for (const edge of ['north', 'south', 'west', 'east'] as Edge[]) {
-    const c = m.connections[edge]
-    const n = c && p.maps[c.map]
+  for (const c of joins(m)) {
+    const n = p.maps[c.map], { edge } = c
     if (!n) continue
     out.push({
       map: n, edge,
@@ -67,6 +69,8 @@ export class World {
   /** Floor that won't take another step, by cell. */
   cracks = new Set<number>()
   private cache = new Map<string, Entity[]>()
+  /** Turning gates here: how far round each is, and one on its way (t counts up to 1). */
+  gates: { o: GateObject; turn: number; way?: 'cw' | 'ccw'; t: number }[] = []
 
   constructor(readonly p: Project, readonly s: GameState, readonly player: Entity) {
     this.map = this.mapOf(s.map)
@@ -85,6 +89,10 @@ export class World {
     this.map = retile(map, i, cells)
     if (keep) ((this.s.tiles ??= {})[map.id] ??= {})[i] = cells
   }
+  looksLike(x: number, y: number, [g, d, o, shut]: [number, number, number, number]) {
+    const { map: { layers: l, solid, w } } = this, i = y * w + x
+    return l.ground[i] === g && l.detail[i] === d && l.over[i] === o && !!solid[i] === !!shut
+  }
   /** What someone looks like now. */
   spriteOf(o: MapObject): string { return o.kind !== 'character' ? '' : (o.looks?.find((l) => holds(this.s, l.when) && this.p.characters[l.sprite])?.sprite ?? o.sprite) }
 
@@ -95,16 +103,38 @@ export class World {
       list = this.p.maps[id].objects
         .filter((o) => o.kind === 'character' || o.kind === 'item')
         .map((o) => entity(o.id, o.x, o.y, o.kind === 'character' ? o.dir : 'down', o))
+      for (const e of list) e.from = id
       this.cache.set(id, list)
     }
     return list
   }
   enter(id: string, fresh = false) {
-    if (this.map.id !== id || fresh) { this.cracks.clear(); this.spinning = null }
+    const anew = this.map.id !== id || fresh || !this.cache.size
+    if (anew) { this.cracks.clear(); this.spinning = null }
     this.map = this.mapOf(id)
+    if (anew) this.gates = this.map.objects.flatMap((o) => (o.kind === 'gate' ? [{ o, turn: o.turn, t: 1 }] : []))
     this.s.map = id
     if (fresh) this.cache.clear()
     this.entities = this.entitiesOf(id)
+  }
+
+  /** An event walked the player off this map: carry on next door, with whoever is walking along. */
+  crossOver(along: Iterable<Entity>): boolean {
+    const me = this.player, { w, h } = this.map
+    if (me.x >= 0 && me.y >= 0 && me.x < w && me.y < h) return false
+    const n = this.around().find((n) => me.x >= n.dx && me.y >= n.dy && me.x < n.dx + n.map.w && me.y < n.dy + n.map.h)
+    if (!n) return false
+    const old = this.entities, next = this.entitiesOf(n.map.id), shift = (e: Entity) => { e.x -= n.dx; e.y -= n.dy }
+    shift(me)
+    if (this.pal) shift(this.pal)
+    for (const e of along) { const i = old.indexOf(e); if (i >= 0) { old.splice(i, 1); shift(e); e.shown = true; next.push(e) } }
+    this.enter(n.map.id)
+    return true
+  }
+  /** Someone an event names: "id", or "map/id" for someone on another map. `home` is where the event belongs. */
+  someone(who: string, home: string): Entity | null {
+    const [map, id] = who.includes('/') ? who.split('/') : [home, who]
+    return this.entities.find((e) => e.id === id && e.from === map) ?? (map !== home && this.p.maps[map] ? this.entitiesOf(map).find((e) => e.id === id) : this.entities.find((e) => e.id === id)) ?? null
   }
 
   key(o: MapObject) { return `${this.map.id}/${o.id}` }
@@ -163,6 +193,15 @@ export class World {
     return this.wet(e) && (tile !== 'waterfall' || (e === this.player && (dir === 'down' || this.can('waterfall'))))
   }
 
+  /** The gate in the way of a step onto a tile, and which way it would turn. */
+  private gateAt(x: number, y: number, dir: Dir) {
+    for (const g of this.gates) {
+      const way = holds(this.s, g.o.showIf) ? armHit(g.o, g.turn, x, y, dir) : null
+      if (way) return { g, way }
+    }
+    return null
+  }
+
   tryStep(e: Entity, dir: Dir): StepResult {
     const [dx, dy] = DELTA[dir]
     const x = e.x + dx, y = e.y + dy
@@ -182,6 +221,8 @@ export class World {
     }
     const high = this.level(e, dir, m, x, y)
     if (high === null || (walled(m, e.x, e.y, dir) && !(e.high && high))) return { kind: 'blocked' }
+    const gate = this.gates.length ? this.gateAt(x, y, dir) : null
+    if (gate && (e !== this.player || !canTurn(this.p, m, gate.g.o, gate.g.turn, gate.way))) return { kind: 'blocked' }
     const there = this.entityAt(x, y, high)
     if (there?.obj?.kind === 'character' && there.obj.obstacle === 'strength' && e === this.player && !there.mv && this.can('strength')) {
       const nx = x + dx, ny = y + dy
@@ -211,6 +252,10 @@ export class World {
         pal.dir = Math.abs(px) > Math.abs(py) ? (px > 0 ? 'right' : 'left') : py > 0 ? 'down' : 'up'
         Object.assign(pal, { x: e.x, y: e.y, high: e.high, foot: pal.foot ? 0 : 1, mv: { dx: px, dy: py, t: 0, total: frames, hop: Math.abs(px) + Math.abs(py) > 1 } })
       }
+    }
+    if (e === this.player && k === 1 && this.gates.length) {
+      const hit = this.gateAt(e.x + dx, e.y + dy, dir)
+      if (hit) { hit.g.turn = turned(hit.g.turn, hit.way); hit.g.way = hit.way; hit.g.t = 0 }
     }
     e.high = !!this.level(e, dir, this.map, e.x + dx * k, e.y + dy * k)
     e.dir = dir

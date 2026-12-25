@@ -13,7 +13,7 @@ import { findOverworldSprites } from '../core/gba/overworld-sprites'
 import { GEN3_EVO_CONDITIONS } from '../core/games/gen3-evo-conditions'
 import { Rom } from '../core/rom'
 import { readPalette, decodeTile4bpp } from '../core/tiles'
-import { cell, emptyMap, wildLists, walkBlocks, type CharacterSprite, type CustomMove, type Dir, type Edge, type Encounter, type Evolution, type EvolutionNeed as EvoNeed, type GameMap, type Growth, type Item, type ItemEffect, type MapObject, type Species, type Trainer } from '../engine/project'
+import { cell, emptyMap, joins, joinUp, wildLists, walkBlocks, type CharacterSprite, type CustomMove, type Dir, type Edge, type Encounter, type Evolution, type EvolutionNeed as EvoNeed, type GameMap, type Growth, type Item, type ItemEffect, type MapObject, type Species, type Trainer } from '../engine/project'
 import { romCries } from './cries'
 import { once } from './gifts'
 import { hashOf, type Pack, type PackFiles } from './pack'
@@ -445,10 +445,10 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         if (blocks.length) put({ kind: 'sign', name: 'Sign', x, y, script: blocks }, k)
       })
       for (let i = 0; i < r.w * r.h; i++) if (does(r, i % r.w, Math.floor(i / r.w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % r.w, y: Math.floor(i / r.w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
-      const joins = ptr(bytes, r.header + 12), list = joins === null ? null : ptr(bytes, joins + 4)
-      if (joins !== null && list !== null) for (let i = 0; i < Math.min(8, u32(bytes, joins)); i++) {
+      const sides = ptr(bytes, r.header + 12), list = sides === null ? null : ptr(bytes, sides + 4)
+      if (sides !== null && list !== null) for (let i = 0; i < Math.min(8, u32(bytes, sides)); i++) {
         const c = list + i * 12, side = ([null, 'south', 'north', 'west', 'east'] as (Edge | null)[])[bytes[c]], to = places.get(`${bytes[c + 8]}.${bytes[c + 9]}`)
-        if (side && to && !m.connections[side]) m.connections[side] = { map: idOf(to.key), offset: u32(bytes, c + 4) | 0 }
+        if (side && to) m.connections = joinUp([...joins(m), { edge: side, map: idOf(to.key), offset: u32(bytes, c + 4) | 0 }])
       }
       // How likely each slot is, from wild_encounter.c.
       const RATES: Record<string, number[]> = { Land: [20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1], Water: [60, 30, 5, 4, 1], Fishing: [70, 30, 60, 20, 20, 40, 40, 15, 4, 1] }
@@ -467,7 +467,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     }
     const sets = sheets.finish(files, (id) => `rom/tilesets/${id.slice(P.length + 1)}.png`)
     for (const m of Object.values(out)) if (m.tilesets.some((x) => !sets[x])) { note('Maps that couldn’t be read', m.name); delete out[m.id] }
-    for (const m of Object.values(out)) { for (const o of m.objects) if (o.kind === 'door' && o.to && !out[o.to.map]) o.to = null; for (const [k, c] of Object.entries(m.connections)) if (!out[c!.map]) delete m.connections[k as Edge] }
+    for (const m of Object.values(out)) { for (const o of m.objects) if (o.kind === 'door' && o.to && !out[o.to.map]) o.to = null; m.connections = joinUp(joins(m).filter((j) => out[j.map])) }
     return { maps: out, tilesets: sets }
   }
 

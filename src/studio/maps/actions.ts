@@ -102,6 +102,7 @@ export function drop(map: string, b: Brush, x: number, y: number) {
     : b.object === 'door' ? { ...at, kind: 'door', name: 'Door', to: null, exit: null }
     : b.object === 'sign' ? { ...at, kind: 'sign', name: 'Sign', script: [{ t: 'say', text: 'Write something here.' }] }
     : b.object === 'item' ? { ...at, kind: 'item', name: p.items[firstItem]?.name ?? 'Item', item: firstItem, qty: 1, hidden: false }
+    : b.object === 'gate' ? { ...at, kind: 'gate', name: 'Turning gate', arms: [1, 1, 0, 1], turn: 0 }
     : { ...at, kind: 'trigger', name: 'Step trigger', w: 1, h: 1, once: true, script: [] }
   editMap(`Add ${o.name}`, map, (d) => { d.objects.push(o) })
   setTool({ tool: 'select' })

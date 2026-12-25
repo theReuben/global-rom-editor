@@ -28,6 +28,7 @@ function Draw({ w, h, paint, max = 72 }: { w: number; h: number; paint: (c: Canv
 
 const EVENTS: { kind: ObjectKind; name: string; icon: string }[] = [
   { kind: 'door', name: 'Door', icon: 'door' }, { kind: 'sign', name: 'Sign / examine', icon: 'sign' }, { kind: 'item', name: 'Item', icon: 'gift' }, { kind: 'trigger', name: 'Step trigger', icon: 'trigger' },
+  { kind: 'gate', name: 'Turning gate', icon: 'gate' },
 ]
 
 export function Palette() {

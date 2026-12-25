@@ -5,7 +5,7 @@ import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
 import { GameDex } from '../../src/engine/battle/dex'
 import { createMon } from '../../src/engine/battle/mon'
-import { cellSlot, cellTile, checkProject, LAYERS, STATS, walkBlocks, wildLists, type Block, type Project } from '../../src/engine/project'
+import { cellSlot, cellTile, checkProject, joins, LAYERS, STATS, walkBlocks, wildLists, type Block, type Project } from '../../src/engine/project'
 import { addFromPack, everything, table, told, wants } from '../../src/import/library'
 import type { Pack, PackFiles } from '../../src/import/pack'
 import { pngInfo } from '../../src/import/png'
@@ -110,7 +110,7 @@ export function faults({ pack, files }: Loaded): string[] {
   for (const m of Object.values(maps)) {
     if (m.tilesets.some((t) => !sets[t])) { say('Map without its tiles', m.name); continue }
     for (const l of LAYERS) if (m.layers[l].length !== m.w * m.h || m.layers[l].some((v) => v && !(cellTile(v) < (sets[m.tilesets[cellSlot(v)]]?.count ?? 0)))) say('Map with broken tiles', m.name)
-    for (const c of Object.values(m.connections)) if (!maps[c.map]) say('Map joined to nothing', m.name)
+    for (const c of joins(m)) if (!maps[c.map]) say('Map joined to nothing', m.name)
     for (const o of m.objects) if (o.x < 0 || o.y < 0 || o.x >= m.w || o.y >= m.h ? false : (o.kind === 'door' && o.to && !maps[o.to.map]) || (o.kind === 'item' && !pack.items[o.item]) || (o.kind === 'character' && (!pack.characters[o.sprite] || (o.trainer && !pack.trainers[o.trainer.id])))) say('Broken thing on a map', `${m.name}: ${o.name}`)
     if (wildLists(m).some((l) => l.some((e) => !pack.species[e.species]))) say('Unknown wild Pokémon', m.name)
   }

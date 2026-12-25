@@ -1,5 +1,5 @@
 /** Map-making operations shared by the editor, the importers and the starter game. */
-import { cell, emptyMap, type Block, freshId, kindAt, LAYERS, type Dir, type DoorObject, type Edge, type GameMap, type MapObject, type Project, type Stamp, type Tileset } from './project'
+import { cell, emptyMap, joins, joinUp, type Block, freshId, kindAt, LAYERS, type Dir, type DoorObject, type Edge, type GameMap, type MapObject, type Project, type Stamp, type Tileset } from './project'
 import { paintTerrain } from './terrain'
 
 export const setsOf = (p: Project, m: GameMap): Tileset[] => m.tilesets.map((id) => p.tilesets[id])
@@ -70,18 +70,28 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
 }
 
 const BACK: Record<Edge, Edge> = { north: 'south', south: 'north', west: 'east', east: 'west' }
-/** Joins two maps edge to edge, both ways, undoing whatever was joined there. */
-export function connect(p: Project, from: string, edge: Edge, to: string | null, offset = 0) {
-  const a = p.maps[from]
-  const old = a.connections[edge]
-  if (old && p.maps[old.map]?.connections[BACK[edge]]?.map === from) delete p.maps[old.map].connections[BACK[edge]]
-  delete a.connections[edge]
+/**
+ * Joins two maps edge to edge, both ways. A side can lead to several maps as long
+ * as they don't share any of it: whatever overlaps the new one is undone, and so is
+ * `instead`, the map this one takes the place of (every map on that side if not given).
+ */
+export function connect(p: Project, from: string, edge: Edge, to: string | null, offset = 0, instead?: string | null) {
+  const drop = (id: string, side: Edge, gone: (map: string) => boolean) => {
+    const m = p.maps[id], list = joins(m), out = list.filter((j) => j.edge === side && gone(j.map))
+    if (!out.length) return
+    m.connections = joinUp(list.filter((j) => !out.includes(j)))
+    for (const j of out) { const other = p.maps[j.map]; if (other) other.connections = joinUp(joins(other).filter((x) => x.edge !== BACK[side] || x.map !== id)) }
+  }
+  drop(from, edge, (map) => (instead === undefined ? true : map === instead))
   if (!to || !p.maps[to]) return
-  const b = p.maps[to]
-  const theirs = b.connections[BACK[edge]]
-  if (theirs && p.maps[theirs.map]?.connections[edge]?.map === to) delete p.maps[theirs.map].connections[edge]
-  a.connections[edge] = { map: to, offset }
-  b.connections[BACK[edge]] = { map: from, offset: -offset }
+  const long = (m: GameMap) => (edge === 'north' || edge === 'south' ? m.w : m.h)
+  const add = (a: string, side: Edge, b: string, at: number) => {
+    const m = p.maps[a], there = new Map(joins(m).filter((j) => j.edge === side).map((j) => [j.map, j.offset])), size = long(p.maps[b])
+    drop(a, side, (map) => { const o = there.get(map)!, other = p.maps[map]; return map === b || !other || (o < at + size && at < o + long(other)) })
+    m.connections = joinUp([...joins(m), { edge: side, map: b, offset: at }])
+  }
+  add(from, edge, to, offset)
+  add(to, BACK[edge], from, -offset)
 }
 
 /** Removes a map and everything that led to it. */
@@ -89,7 +99,7 @@ export function removeMap(p: Project, id: string) {
   delete p.maps[id]
   p.mapOrder = p.mapOrder.filter((m) => m !== id)
   for (const m of Object.values(p.maps)) {
-    for (const e of Object.keys(m.connections) as Edge[]) if (m.connections[e]?.map === id) delete m.connections[e]
+    if (joins(m).some((j) => j.map === id)) m.connections = joinUp(joins(m).filter((j) => j.map !== id))
     for (const k of ['dive', 'surface', 'hole'] as const) if (m[k]?.map === id) delete m[k]
     for (const o of m.objects) if (o.kind === 'door' && o.to?.map === id) o.to = null
   }

@@ -15,7 +15,7 @@ function place(src: string) {
     text: (l, fill) => (l.startsWith('T_') ? l.slice(2).replace(/\{(\w+)\}/g, (_, k) => fill?.(k) || '…') : ''), number: (n) => (/^-?\d+$/.test(n) ? Number(n) : (constants[n] ?? null)),
     species: (c) => c.replace('SPECIES_', '').toLowerCase(), item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: (c) => (c.startsWith('TRAINER_') ? c.slice(8).toLowerCase() : ''), sound: (c) => c.toLowerCase(),
     who: (i) => (i === 'PLAYER' ? 'player' : i === 'CAMERA' ? 'camera' : i === 'VAR_LAST_TALKED' ? 'self' : i.toLowerCase()), flagOf: (w) => (w === 'guard' ? 'FLAG_HIDE_GUARD' : ''), tile: () => [5, 0, 0, 1],
-    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
+    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, routine: () => null, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
     events, switches: {}, numbers: {},
   }
   return { t, left, play: (l: string) => new Story(t).event(l) }

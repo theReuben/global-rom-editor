@@ -1,7 +1,7 @@
 import { ArtSlot } from '../Look'
 import { useState } from 'react'
 import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
-import { freshId, WEATHERS, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
+import { freshId, joins, WEATHERS, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type Join, type MapObject, type Project } from '../../engine/project'
 import { landingOf } from '../../engine/region'
 import { edit, editMap, go, openMap, useProject } from '../store'
 import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField, toast } from '../ui'
@@ -11,7 +11,7 @@ import { deleteObject, duplicateObject, updateObject } from './actions'
 import { ConditionEditor, DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
 import { MapPoint } from './MapPoint'
 
-const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger' }
+const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger', gate: 'Turning gate' }
 
 export function Inspector({ map, object }: { map: GameMap; object: MapObject }) {
   const p = useProject()
@@ -55,6 +55,11 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
       <div className="cols"><Field label="Item">{(id) => <Picker id={id} label="Item" value={o.item} choices={() => itemChoices(p)} onChange={(v) => up('Change item', (d: any) => { if (d.name === p.items[d.item]?.name) d.name = p.items[v].name; d.item = v })} />}</Field>
         <NumberField label="How many" value={o.qty} min={1} max={99} onChange={(v) => up('Change amount', (d: any) => { d.qty = v }, 'qty')} /></div>
       <Check label="Hidden" hint="Can't be seen, but can be found" checked={!!o.hidden} onChange={(v) => up('Hide item', (d: any) => { d.hidden = v })} />
+    </>}
+    {o.kind === 'gate' && <>
+      <p className="hint">Walking into an arm pushes it round. A wall in its way stops it. The post stands on the top left corner of its tile, so leave open tiles all around.</p>
+      <div className="cols">{(['Arm pointing up', 'Arm pointing right', 'Arm pointing down', 'Arm pointing left']).map((label, i) => <NumberField key={label} label={label} value={o.arms[i]} min={0} max={2} onChange={(v) => up('Change gate', (d: any) => { d.arms[i] = v }, `arm${i}`)} />)}</div>
+      <SelectField label="Starts turned" value={String(o.turn)} options={[{ id: '0', name: 'Not turned' }, { id: '1', name: 'A quarter turn' }, { id: '2', name: 'Half way round' }, { id: '3', name: 'Three quarters' }]} onChange={(v) => up('Turn gate', (d: any) => { d.turn = Number(v) })} />
     </>}
     {o.kind === 'door' && <DoorFields map={map} door={o} />}
     <section><ShowIf value={o.showIf} onChange={(c) => up('Change when it appears', (d) => { d.showIf = c }, 'showif')} /></section>
@@ -142,9 +147,13 @@ function WildPokemon({ map }: { map: GameMap }) {
 
 const EDGES: { id: Edge; name: string }[] = [{ id: 'north', name: 'North' }, { id: 'south', name: 'South' }, { id: 'west', name: 'West' }, { id: 'east', name: 'East' }]
 
+/** Just past the maps already on this side, so another one doesn't land on top of them. */
+const nextTo = (p: Project, e: Edge, here: Join[]) => Math.max(...here.map((j) => j.offset + (p.maps[j.map]?.[e === 'north' || e === 'south' ? 'w' : 'h'] ?? 0)))
+
 export function MapSettings({ map }: { map: GameMap }) {
   const p = useProject()
   const [size, setSize] = useState<{ w: number; h: number; ax: number; ay: number } | null>(null)
+  const [extra, setExtra] = useState<Edge | null>(null)
   const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
   const remove = () => { if (p.mapOrder.length < 2) return toast('A game needs at least one map.', { tone: 'error' }); const name = map.name; edit(`Delete ${name}`, (d) => removeMap(d, map.id)); openMap(p.mapOrder.find((m) => m !== map.id)!); toast(`${name} deleted.`, { undo: true }) }
   return <div className="inspector" key={map.id}>
@@ -164,9 +173,13 @@ export function MapSettings({ map }: { map: GameMap }) {
     {!map.indoor && map.backdrop !== 'cave' && <Landing map={map} />}
     <WildPokemon map={map} />
     <section><h3>Joined maps</h3><p className="hint">Walk off one edge and straight onto the next map.</p>
-      {EDGES.map(({ id: e, name }) => <div key={e} className="row joined"><span>{name}</span>
-        <Picker label={`Map to the ${e}`} value={map.connections[e]?.map ?? ''} none="Nothing" choices={() => mapChoices(p).filter((c) => c.id !== map.id)} onChange={(v) => edit('Join maps', (d) => connect(d, map.id, e, v || null, map.connections[e]?.map === v ? map.connections[e]!.offset : 0))} />
-        {map.connections[e] && <NumberInput label={`Shift of the map to the ${e}`} value={map.connections[e]!.offset} min={-200} max={200} onChange={(v) => edit('Shift joined map', (d) => connect(d, map.id, e, map.connections[e]!.map, v), `shift:${map.id}:${e}`)} />}</div>)}
+      {EDGES.map(({ id: e, name }) => { const here = joins(map).filter((j) => j.edge === e); return <div key={e} className="joinedside">
+        {[...here, null].slice(0, Math.max(1, here.length + (extra === e ? 1 : 0))).map((j, i) => <div key={j?.map ?? 'new'} className="row joined"><span>{i ? '' : name}</span>
+          <Picker label={i ? `Another map to the ${e}` : `Map to the ${e}`} value={j?.map ?? ''} none="Nothing" choices={() => mapChoices(p).filter((c) => c.id !== map.id && !here.some((x) => x !== j && x.map === c.id))}
+            onChange={(v) => { setExtra(null); edit('Join maps', (d) => connect(d, map.id, e, v || null, j?.map === v ? j.offset : here.length && !j ? nextTo(p, e, here) : (j?.offset ?? 0), j?.map ?? null)) }} />
+          {j && <NumberInput label={`Shift of ${p.maps[j.map]?.name ?? 'the map'}`} value={j.offset} min={-200} max={200} onChange={(v) => edit('Shift joined map', (d) => connect(d, map.id, e, j.map, v, j.map), `shift:${map.id}:${e}:${j.map}`)} />}</div>)}
+        {here.length > 0 && extra !== e && <button type="button" className="linky" onClick={() => setExtra(e)}>Join another on this side</button>}
+      </div> })}
     </section>
     <Below map={map} />
     {size && <Dialog title="Resize map" size="small" onClose={() => setSize(null)} actions={<><Button onClick={() => setSize(null)}>Cancel</Button><Button look="primary" onClick={() => {

@@ -185,7 +185,17 @@ export interface TriggerObject extends ObjectBase {
   when?: 'step' | 'arrive' | 'before'
   script: Block[]
 }
-export type MapObject = CharacterObject | DoorObject | SignObject | ItemObject | TriggerObject
+/** Arms on a post that turn when someone walks into them. */
+export interface GateObject extends ObjectBase {
+  kind: 'gate'
+  /** How many tiles long each arm is: up, right, down, left. */
+  arms: [number, number, number, number]
+  /** Quarter turns clockwise at the start of each visit. */
+  turn: 0 | 1 | 2 | 3
+}
+export type MapObject = CharacterObject | DoorObject | SignObject | ItemObject | TriggerObject | GateObject
+/** Ground, detail and over tiles, then whether people can go there (as in a map's `solid`). */
+export type Cells = [number, number, number, number]
 export type ObjectKind = MapObject['kind']
 
 export interface Encounter {
@@ -203,6 +213,17 @@ export interface Connection {
   map: string
   /** Shift of the neighbour along the shared edge, in tiles. */
   offset: number
+  /** A long side can lead to several maps. */
+  also?: Connection[]
+}
+export type Join = { edge: Edge; map: string; offset: number }
+/** Every map joined to this one, however many share a side. */
+export const joins = (m: Pick<GameMap, 'connections'>): Join[] =>
+  (Object.entries(m.connections) as [Edge, Connection][]).flatMap(([edge, c]) => (c ? [c, ...(c.also ?? [])].map(({ map, offset }) => ({ edge, map, offset })) : []))
+export function joinUp(list: Join[]): GameMap['connections'] {
+  const out: GameMap['connections'] = {}
+  for (const { edge, map, offset } of list) { const c = out[edge]; if (c) (c.also ??= []).push({ map, offset }); else out[edge] = { map, offset } }
+  return out
 }
 
 export const WEATHERS = [
@@ -319,6 +340,8 @@ export type Block =
   | { t: 'vanish'; who: string; gone: boolean; brief?: boolean }
   /** Changes one tile: a cell for each layer, then the mark that says whether it's walkable. Lasts until the player leaves unless kept. */
   | { t: 'tile'; x: number; y: number; cells: [number, number, number, number]; keep?: boolean }
+  /** Tiles with two looks change from one to the other, or all to one of them. */
+  | { t: 'swap'; cells: { x: number; y: number; a: Cells; b: Cells }[]; to?: 'a' | 'b'; keep?: boolean }
   | { t: 'cry'; species: string }
   | { t: 'place'; who: string; x: number; y: number; dir: Dir }
   | { t: 'fade'; to: 'clear' | 'black' | 'white'; ms: number }
@@ -873,8 +896,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
     out.push({ severity: 'error', text: `The player starts inside something solid in ${start.name}.`, map: start.id })
   for (const m of Object.values(p.maps)) {
     const at = (o: MapObject) => ({ map: m.id, object: o.id })
-    for (const [edge, c] of Object.entries(m.connections))
-      if (c && !p.maps[c.map]) out.push({ severity: 'error', text: `${m.name} joins a map to the ${edge} that no longer exists.`, map: m.id })
+    for (const { edge, map } of joins(m))
+      if (!p.maps[map]) out.push({ severity: 'error', text: `${m.name} joins a map to the ${edge} that no longer exists.`, map: m.id })
     for (const e of m.encounters.list)
       if (!p.species[e.species]) out.push({ severity: 'error', text: `${m.name} has a wild Pokémon that no longer exists.`, map: m.id })
     for (const o of m.objects) {

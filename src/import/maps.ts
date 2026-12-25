@@ -7,7 +7,8 @@
 import { layGround } from './ground'
 import { once } from './gifts'
 import { Story, tidy, unstick, type StoryPlace } from './story'
-import { cell, emptyMap, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
+import { gatesOf, groundRoutine } from './puzzles'
+import { cell, emptyMap, joins, joinUp, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
 import { pixelsOf, readPal } from './png'
 import { sourceMoves } from './tile-anims'
@@ -238,6 +239,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   sheets.settle()
 
   /* Second pass: everything else */
+  const gates = await read('src/rotating_gate.c')
   const told = await storyteller({ t, story, shared, raw, sheets, hidden })
   n = 0
   for (const { j, name, id, p, grid, w, h } of raw.values()) {
@@ -299,7 +301,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (blocks.length) put({ kind: 'sign', name: 'Sign', x: e.x, y: e.y, script: blocks }, k)
     })
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
-    for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side && !m.connections[side]) m.connections[side] = { map: to.id, offset: Number(c.offset) }; if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
+    for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side) m.connections = joinUp([...joins(m), { edge: side, map: to.id, offset: Number(c.offset) }]); if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
     for (const [, how, where, x, y] of (await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*set(dive|hole)warp\s+(\w+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?/gm)) {
       const to = raw.get(where), under = j.map_type === 'MAP_TYPE_UNDERWATER', k = how === 'hole' ? 'hole' : under ? 'surface' : 'dive'
       if (to) m[k] ??= { map: to.id, ...(x ? { at: { x: Number(x), y: Number(y) } } : {}) }
@@ -324,6 +326,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     const rods = field('fishing_mons')?.groups
     if (all?.fishing_mons && rods) m.fishing = (['old_rod', 'good_rod', 'super_rod'] as const).flatMap((r, i) => table('fishing_mons', rods[r] ?? []).list.map((e) => ({ ...e, rod: (i + 1) as 1 | 2 | 3 })))
     maps[id] = m
+    m.objects.push(...gatesOf(gates, name))
     told.map(raw.get(j.id)!, m, s)
   }
   await told.finish()
@@ -364,6 +367,13 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
   const temp = (name: string) => { const n = number(name); return n !== null && (/^FLAG/.test(name) ? n < 0x20 : n >= 0x4000 && n < 0x4010) }
   const lost = new Map<string, string>()
 
+  // Scenes that cross map edges, such as a boat trip, name people on the maps they pass through.
+  const owners = new Map<string, Raw>()
+  for (const r of raw.values()) for (const o of r.j.object_events ?? []) if (/^LOCALID/.test(o.local_id ?? '') && !owners.has(o.local_id)) owners.set(o.local_id, r)
+  const outdoors = (r: Raw) => (r.j.connections ?? []).length > 0
+
+  const fields = clean(await read('src/field_specials.c'))
+
   const place = (r: Raw, s: Scripts): StoryPlace => {
     const kanto = /_Frlg$/.test(r.name)
     const at = (id: string): number => { const n = number(id), l = r.j.object_events ?? []; const k = l.findIndex((o: any) => o.local_id === id); return k >= 0 ? k : n && n <= l.length ? n - 1 : -1 }
@@ -377,10 +387,12 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
         if (id === 'VAR_LAST_TALKED') return 'self'
         if (/^(LOCALID|OBJ_EVENT_ID)_PLAYER$/.test(id) || id === '255') return 'player'
         if (/^(LOCALID|OBJ_EVENT_ID)_CAMERA$/.test(id) || id === '127') return 'camera'
+        const far = owners.get(id)
+        if (far && far !== r && outdoors(far) && outdoors(r) && !r.j.object_events?.some((o: any) => o.local_id === id)) return `${far.id}/character${far.j.object_events.findIndex((o: any) => o.local_id === id) + 1}`
         const k = at(id)
         return k < 0 ? '' : `character${k + 1}`
       },
-      flagOf: (w) => { const f = r.j.object_events?.[Number(w.replace('character', '')) - 1]?.flag; return /^FLAG_/.test(f ?? '') ? f : '' },
+      flagOf: (w) => { const [m, k] = w.includes('/') ? w.split('/') : ['', w], from = m ? [...raw.values()].find((q) => q.id === m) : r, f = from?.j.object_events?.[Number(k.replace('character', '')) - 1]?.flag; return /^FLAG_/.test(f ?? '') ? f : '' },
       tile: (name, solid) => { const n = number(name), l = n === null ? null : r.p.look(n & 0x3ff); return l ? [cell(l.slot, l.ground), 0, l.over >= 0 ? cell(l.slot, l.over) : 0, sheets.mark(r.p, l, solid)] : null },
       warp: (map, a, b) => {
         const to = raw.get(map)
@@ -389,6 +401,12 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
         if (!w || w.x === null || w.y === null) return null
         const x = w.x < 0 || w.x >= to.w ? to.w >> 1 : w.x, y = w.y < 0 || w.y >= to.h ? to.h >> 1 : w.y, exit = exitOf(to.p.look(to.grid[y * to.w + x] & 0x3ff)?.does ?? '')
         return { map: to.id, x, y, dir: exit ? BACK[exit] : 'down' }
+      },
+      routine: (name, arg) => {
+        // Code of the shape "if (0x8004) go here; else go there".
+        const trips = /^\w+Warp$/.test(name) ? [...(new RegExp(`\\b${name}\\(void\\)\\s*\\{([\\s\\S]*?)\\n\\}`).exec(fields)?.[1] ?? '').matchAll(/SetWarpDestination\(MAP_GROUP\((\w+)\)[^;]*?WARP_ID_NONE,\s*(\d+),\s*(\d+)\)/g)] : [], trip = trips[trips.length > 1 && arg === 0 ? 1 : 0], to = trip && here.warp(trip[1], trip[2], trip[3])
+        if (to) return [{ t: 'warp', ...to }]
+        return groundRoutine(fields, name, arg, { map: r.name, w: r.w, h: r.h, at: (x, y) => { const v = r.grid[y * r.w + x]; return { id: v & 0x3ff, solid: !!((v >> 10) & 3) } }, number, tile: (id, solid) => here.tile(String(id), solid) })
       },
       safari: (id) => { const z = safaris.get(id) ?? safaris.values().next().value; return z ? { balls: z.balls, steps: z.steps, exit: here.warp(z.map, z.warp) } : null },
       choices: (id) => menus.get(id) ?? [],
@@ -426,7 +444,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
     const byId = new Map(m.objects.map((o) => [o.id, o]))
     // Doors, things lying about and wild grass are the same either way.
-    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.name === 'Storage computer'))
+    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.kind === 'gate' || o.name === 'Storage computer'))
     const varies: [CharacterObject, string][] = []
     ;(j.object_events ?? []).forEach((o: any, k: number) => {
       if (o.type === 'clone' || !o.graphics_id || !inside(o)) return

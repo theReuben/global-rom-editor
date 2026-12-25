@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { copyArea, pasteArea, placeMap, snap } from '../src/engine/area'
 import { cellSlot, cellTile, emptyMap } from '../src/engine/project'
+import { connect } from '../src/engine/build'
+import { neighbours } from '../src/engine/world'
 import { regionOf } from '../src/engine/region'
 import { starterProject } from '../src/starter'
 
@@ -46,6 +48,18 @@ describe('joining maps by place', () => {
     placeMap(p, r, 'b', r.maps[0].x, r.maps[0].y + 10)
     expect(placeMap(p, regionOf(p), 'b', 200, 200)).toEqual([])
     expect(p.maps.a.connections).toEqual({})
+    expect(p.maps.b.connections).toEqual({})
+  })
+  it('lets one long side lead to several maps', () => {
+    const p = world()
+    p.maps.a = emptyMap('a', 'a', 10, 30, 'outdoors')
+    connect(p, 'a', 'west', 'b', 0)
+    connect(p, 'a', 'west', 'c', 15, null)
+    expect(neighbours(p, p.maps.a).map((n) => [n.map.id, n.dx, n.dy])).toEqual([['b', -10, 0], ['c', -10, 15]])
+    expect(p.maps.c.connections.east).toEqual({ map: 'a', offset: -15 })
+    // Sliding one onto the other takes the other away.
+    connect(p, 'a', 'west', 'c', 5, 'c')
+    expect(neighbours(p, p.maps.a).map((n) => n.map.id)).toEqual(['c'])
     expect(p.maps.b.connections).toEqual({})
   })
 })

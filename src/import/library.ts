@@ -1,5 +1,5 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import { conditions, walkBlocks, wildLists, type Condition, type Assets, type Block, type Edge, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
+import { conditions, joins, joinUp, walkBlocks, wildLists, type Condition, type Assets, type Block, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
 export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'art', 'maps', 'events'] as const
@@ -46,7 +46,7 @@ export function byJourney(p: Project, from: string): string[] {
   const enter = (id: string) => {
     const m = p.maps[id]
     if (!m) return
-    for (const x of [...Object.values(m.connections).map((c) => c?.map), ...m.objects.flatMap((o) => (o.kind === 'door' ? [o.to?.map] : [])), ...leads(m)]) {
+    for (const x of [...joins(m).map((c) => c.map), ...m.objects.flatMap((o) => (o.kind === 'door' ? [o.to?.map] : [])), ...leads(m)]) {
       if (!x || !p.maps[x] || seen.has(x)) continue
       if (p.maps[x].indoor) { seen.add(x); enter(x) } else if (!queue.includes(x)) queue.push(x)
     }
@@ -142,13 +142,13 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
 /** The map as it can be in this game: links to places that aren't here are left open. */
 function linked(m: GameMap, maps: Table): GameMap {
   const { dive, surface, hole, ...rest } = m, below = Object.fromEntries(Object.entries({ dive, surface, hole }).filter(([, b]) => b && maps[b.map]))
-  return { ...rest, ...below, connections: Object.fromEntries(Object.entries(m.connections).filter(([, c]) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
+  return { ...rest, ...below, connections: joinUp(joins(m).filter((c) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
 }
 /** Joins places up again when both ends have arrived, without touching links the maker made. */
 function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): GameMap {
-  const connections = { ...m.connections }
-  let same = true
-  for (const [e, c] of Object.entries(from.connections)) if (!connections[e as Edge] && fresh.has(c.map) && maps[c.map]) { connections[e as Edge] = c; same = false }
+  const mine = joins(m), more = joins(from).filter((c) => fresh.has(c.map) && maps[c.map] && !mine.some((x) => x.edge === c.edge && (x.map === c.map || !joins(from).some((y) => y.edge === x.edge && y.map === x.map))))
+  const connections = more.length ? joinUp([...mine, ...more]) : m.connections
+  let same = !more.length
   const objects = m.objects.map((o) => {
     const was = o.kind === 'door' && !o.to ? from.objects.find((x) => x.id === o.id) : undefined
     if (was?.kind !== 'door' || !was.to || !fresh.has(was.to.map)) return o

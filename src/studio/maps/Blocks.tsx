@@ -47,6 +47,7 @@ const KINDS: { t: BlockType; name: string; group: string; icon: string; make: (p
   { t: 'shared', name: 'Run a shared event', group: 'Story', icon: 'flag', make: (p) => ({ t: 'shared', id: first(p.events ?? {}) }) },
   { t: 'word', name: 'Fill in a word', group: 'Story', icon: 'sign', make: (p) => ({ t: 'word', id: first(p.texts ?? {}), text: '' }) },
   { t: 'beat', name: 'Mark a trainer as beaten', group: 'Story', icon: 'flag', make: (p) => ({ t: 'beat', trainer: first(p.trainers), on: true }) },
+  { t: 'swap', name: 'Swap tiles', group: 'Story', icon: 'map', make: () => ({ t: 'swap', cells: [] }) },
   { t: 'tile', name: 'Change a tile', group: 'Story', icon: 'map', make: () => ({ t: 'tile', x: 0, y: 0, cells: [0, 0, 0, 0] }) },
   { t: 'fame', name: 'Enter the Hall of Fame', group: 'Story', icon: 'flag', make: () => ({ t: 'fame' }) },
   { t: 'credits', name: 'End the game with credits', group: 'Story', icon: 'stop', make: () => ({ t: 'credits' }) },
@@ -200,6 +201,7 @@ function BlockCard({ block: b, path, index, count, set, remove, shift, duplicate
     case 'settle': body = <p className="hint">Use it after “Don't wait” to let several people walk at the same time.</p>; break
     case 'beat': body = <div className="row">{pick('Trainer', 'trainer', () => trainerChoices(p))}<Select label="What to do" value={b.on ? 'on' : 'off'} options={[{ id: 'on', name: 'Is beaten' }, { id: 'off', name: 'Can be fought again' }]} onChange={(v) => set((d) => { d.on = v === 'on' })} /></div>; break
     case 'cry': body = pick('Pokémon', 'species', () => speciesChoices(p)); break
+    case 'swap': body = <SwapStep b={b} set={set} />; break
     case 'tile': body = <TileStep b={b} set={set} />; break
     case 'wait': body = secs; break
     case 'sound': body = pick('Sound', 'id', () => soundChoices(p)); break
@@ -224,6 +226,17 @@ function Moves({ b, set, who }: { b: Extract<Block, { t: 'move' }>; set: (fn: (b
     <div className="row wrap"><Select label="How" value={pace} options={PACES} onChange={setPace} />{DIRS.map((d) => <IconButton key={d} icon={d} label={`Add: ${PACES.find((x) => x.id === pace)!.name.toLowerCase()} ${d}`} onClick={() => set((x) => { x.steps.push(pace ? `${pace} ${d}` : d) })} />)}{OTHER.map((o) => <Button key={o.id} small look="quiet" onClick={() => set((x) => { x.steps.push(o.id) })}>{o.name}</Button>)}</div>
     <Check label="Don't wait for this" hint="The next step starts at once" checked={!!b.meanwhile} onChange={(v) => set((d) => { d.meanwhile = v || undefined })} />
     <Check label="Go through walls and people" checked={!!b.through} onChange={(v) => set((d) => { d.through = v || undefined })} /></>
+}
+/** Doors and barriers a switch opens and shuts. */
+function SwapStep({ b, set }: { b: Extract<Block, { t: 'swap' }>; set: (fn: (b: any) => void) => void }) {
+  const p = useProject(), [ask, setAsk] = useState<{ what: 'where' | 'like'; i: number } | null>(null), id = studio().mapId, m = p.maps[id], at = ask && b.cells[ask.i]
+  const cellsAt = (x: number, y: number) => { const i = y * m.w + x; return [m.layers.ground[i], m.layers.detail[i], m.layers.over[i], m.solid[i]] }
+  return <><p className="hint">Each tile changes between how it looks now and a second look, so one switch can shut some barriers and open others.</p>
+    {b.cells.length > 0 && <ul className="steplist" aria-label="Tiles that change">{b.cells.map((q, i) => <li key={i} className="row"><span>{q.x}, {q.y}</span><Button small onClick={() => setAsk({ what: 'like', i })}>{q.a.join() === q.b.join() ? 'Choose the second look…' : 'Change the second look…'}</Button><IconButton icon="x" label={`Remove tile ${q.x}, ${q.y}`} onClick={() => set((d) => { d.cells.splice(i, 1) })} /></li>)}</ul>}
+    <Button small icon="plus" onClick={() => setAsk({ what: 'where', i: -1 })}>Add a tile…</Button>
+    <Select label="Change them" value={b.to ?? ''} options={[{ id: '', name: 'each to its other look' }, { id: 'a', name: 'all to the first look' }, { id: 'b', name: 'all to the second look' }]} onChange={(v) => set((d) => { d.to = v || undefined })} />
+    <Check label="Stays like that" hint="Otherwise it goes back when the player leaves" checked={!!b.keep} onChange={(v) => set((d) => { d.keep = v || undefined })} />
+    {ask && <MapPoint plain stay title={ask.what === 'where' ? 'Which tile changes?' : 'Click a tile that has the second look'} value={{ map: id, x: at?.x ?? 0, y: at?.y ?? 0 }} onClose={() => setAsk(null)} onPick={(to) => { const c = cellsAt(to.x, to.y); set((d) => { if (ask.what === 'like') d.cells[ask.i].b = c; else if (!d.cells.some((q: any) => q.x === to.x && q.y === to.y)) d.cells.push({ x: to.x, y: to.y, a: c, b: c }) }); setAsk(null) }} />}</>
 }
 /** Tiles are picked by pointing at one that already looks right. */
 function TileStep({ b, set }: { b: Extract<Block, { t: 'tile' }>; set: (fn: (b: any) => void) => void }) {
