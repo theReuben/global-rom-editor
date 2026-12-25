@@ -139,9 +139,9 @@ variables become named switches and numbers, and several people can walk at
 once. A map's own scripts become triggers for arriving, stepping, or just
 before the map is seen.
 
-- What only the original's code can do is left out and counted in the notes:
-  fan club visitors, reporters, the phrases people pick from a list, size
-  records. Contests, coin games, Secret Bases and link play use the studio's
+- What only the original's code can do is left out and counted in the notes.
+  `extras.ts` rebuilds the small side scenes: the fan club, reporters,
+  phrase-picking and size records. Contests, coin games, Secret Bases and link play use the studio's
   own versions (`engine/attractions.ts`, `engine/friends.ts`).
 - **Furniture:** dolls use their sprites; everything else is drawn from the top
   layer of the Secret Base tiles (`furniturePic`). It can stand, lie flat or hang
