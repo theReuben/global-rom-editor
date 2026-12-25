@@ -332,7 +332,7 @@ export type Block =
   /** One battle after another with borrowed strength: the real party is untouched. Level 0 keeps everyone's own. */
   | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[]; /** Everyone borrows Pokémon instead of bringing their own. */ borrow?: boolean; /** Judged after three turns, or fought by the Pokémon's own choices. */ rule?: 'judged' | 'instinct'; /** A number that keeps count of the battles won. */ wins?: string;
       /** A knockout tournament of 2 to 4 rounds, rooms with three doors each, or floors of a dark maze; left out, simply in a row. */ shape?: 'bracket' | 'doors' | 'maze'; /** In a tournament: how many to enter with, to pick `team` from before each battle. */ bring?: number;
-      /** Maps of one size that floors are put together from. */ pieces?: string[]; /** Opponents are listed from weakest to strongest, and get harder as wins add up. */ climb?: boolean; /** Someone who waits at this number of wins. */ bosses?: { trainer: string; at: number }[] }
+      /** Maps of one size that floors are put together from. */ pieces?: string[]; /** Two at a time. */ double?: boolean; /** Opponents are listed from weakest to strongest, and get harder as wins add up. */ climb?: boolean; /** Someone who waits at this number of wins. */ bosses?: { trainer: string; at: number }[] }
   /** Honours the party, and remembers it. */
   | { t: 'fame' }
   | { t: 'heal'; /** Leaves where the player wakes up after losing as it was. */ stay?: boolean }

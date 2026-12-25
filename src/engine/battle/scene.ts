@@ -181,6 +181,7 @@ export class BattleScene {
         if (a && (await fine(a))) return a
         ask()
       } else if (i === 1 && s.setup.friend) { await this.say("You can't use items when battling a friend."); ask()
+      } else if (i === 1 && s.setup.noItems) { await this.say("You can't use items here."); ask()
       } else if (i === 1) {
         const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', ...(s.setup.sealed ? [] : ['ball']), 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
         if (!id) continue

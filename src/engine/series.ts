@@ -57,7 +57,7 @@ async function choose(g: Game, from: Mon[], n: number, what = 'Choose'): Promise
 }
 async function face(g: Game, b: SeriesBlock, t: Trainer, mons: Mon[]): Promise<boolean> {
   if (t.before) await g.ui.say(t.before, { name: t.name })
-  return (await g.fight(mons, { ...t, money: 0 }, t.music || musicFor(g.p, 'trainer'), true, { noExp: true, double: t.double, rule: b.rule })) === 'win'
+  return (await g.fight(mons, { ...t, money: 0 }, t.music || musicFor(g.p, 'trainer'), true, { noExp: true, noItems: !g.s.maze, double: b.double || t.double, rule: b.rule })) === 'win'
 }
 
 /** True once every battle is won. A maze goes on by itself and says nothing here. */
@@ -216,7 +216,7 @@ async function doors(g: Game, b: SeriesBlock): Promise<boolean> {
         if (what === 'strong' && !boss) { await ui.say('That was a tough one! Your Pokémon are given a rest.'); heal(false) }
       } else if (what === 'wild') {
         const mon = atLevel(g, g.make(wild[Math.floor(g.random() * wild.length)], b.level || Math.max(...s.party.map((m) => m.level))), 0)
-        if ((await g.fight([mon], null, musicFor(p, 'wild'), true, { noExp: true, sealed: true })) === 'lose') return false
+        if ((await g.fight([mon], null, musicFor(p, 'wild'), true, { noExp: true, noItems: true, sealed: true })) === 'lose') return false
       } else if (what === 'rest') { heal(g.random() < 0.5); await ui.say('Someone offers you a seat and some tea. Your Pokémon feel better!') }
       else if (what === 'trap') {
         const well = s.party.filter((m) => m.hp > 0 && !m.status), hit = pickSome(g, well, 1 + Math.floor(g.random() * 2)), kind = (['tox', 'par', 'brn', 'slp', 'frz'] as const)[Math.floor(g.random() * 5)]
@@ -224,7 +224,7 @@ async function doors(g: Game, b: SeriesBlock): Promise<boolean> {
         for (const m of hit) if (!immune(m)) m.status = kind
         g.sound.play('down')
         const got = hit.filter((m) => m.status)
-        await ui.say(got.length ? `A wild Pokémon springs out of the dark! ${got.map((m) => monName(p, m)).join(' and ')} ${{ tox: 'was badly poisoned', par: 'was paralyzed', brn: 'was burned', slp: 'fell asleep', frz: 'was frozen' }[kind]}!` : 'A wild Pokémon springs out of the dark, but nobody is hurt!')
+        await ui.say(got.length ? `A wild Pokémon springs out of the dark! ${got.map((m) => monName(p, m)).join(' and ')} ${kind === 'slp' ? 'fell asleep' : `${got.length > 1 ? 'were' : 'was'} ${{ tox: 'badly poisoned', par: 'paralyzed', brn: 'burned', frz: 'frozen' }[kind]}`}!` : 'A wild Pokémon springs out of the dark, but nobody is hurt!')
       } else await ui.say('There is nobody here.')
       break
     }

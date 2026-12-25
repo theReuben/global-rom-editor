@@ -5,6 +5,7 @@
  * which half of a tileset follows fieldmap.c.
  */
 import { layGround } from './ground'
+import { ORIGIN } from './frontier'
 import { once } from './gifts'
 import { Story, tidy, unstick, type StoryPlace } from './story'
 import { gatesOf, groundRoutine, puzzlesOf, type Puzzles } from './puzzles'
@@ -225,12 +226,14 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   for (const e of group?.encounters ?? []) if (e.map && !wild.has(e.map)) wild.set(e.map, e)
 
   /* First pass: the ground */
-  const names = [...new Set([...t.have].map((f) => /^data\/maps\/([^/]+)\/map\.json$/.exec(f)?.[1]).filter((x): x is string => !!x))].sort()
+  // Floors of the Pyramid are put together from pieces that aren't places of their own.
+  const parts = new Map([...layouts.values()].flatMap((l) => { const n = /^LAYOUT_BATTLE_PYRAMID_SQUARE(\d+)$/.exec(l.id)?.[1]; return n ? [[`BattlePyramidSquare${n}`, { id: `MAP_BATTLE_PYRAMID_SQUARE${n}`, layout: l.id, map_type: 'MAP_TYPE_INDOOR' }] as [string, any]] : [] }))
+  const names = [...new Set([...parts.keys(), ...t.have].map((f) => (parts.has(f) ? f : /^data\/maps\/([^/]+)\/map\.json$/.exec(f)?.[1])).filter((x): x is string => !!x))].sort()
   const raw = new Map<string, Raw>()
   let n = 0
   for (const name of names) {
     if (++n % 20 === 0) await t.tick((n / names.length) * 0.5)
-    const j = await json(`data/maps/${name}/map.json`), l = layouts.get(j?.layout)
+    const j = parts.get(name) ?? (await json(`data/maps/${name}/map.json`)), l = layouts.get(j?.layout)
     // Rooms for playing over a cable, which games here don't do.
     if (!j || !l || /^(UnionRoom|TradeCenter|RecordCorner|BattleColosseum)/.test(name)) continue
     const p = await pair(l), b = await bytes(l.blockdata_filepath), w = Number(l.width), h = Number(l.height)
@@ -316,6 +319,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       put({ kind: 'character', name: fight ? fight.name : words(String(o.script ?? '').replace(/^.*EventScript_/, '')).replace(/^0x0$/, '') || 'Person', x: o.x, y: o.y, sprite, dir,
         movement: /WANDER|WALK_/.test(mv) ? 'wander' : /LOOK_AROUND|ROTATE|FACE_\w+_AND_/.test(mv) ? 'look' : 'still', script: fight ? [] : once(r.blocks, () => s.play(o.script, r.set).blocks, `${id}-gift${k + 1}`, words(String(o.script ?? '').replace(/^.*EventScript_/, '')) || 'someone', switches),
         trainer: fight ? { id: fight.id, sight: o.trainer_type === 'TRAINER_TYPE_NONE' ? 0 : Math.max(0, Math.min(9, Number(o.trainer_sight_or_berry_tree_id) || 0)) } : null }, k)
+      const placed = m.objects[m.objects.length - 1]
+      if (placed?.id === `character${k + 1}`) ORIGIN.set(placed, String(o.script ?? ''))
     })
     ;(j.bg_events || []).forEach((e: any, k: number) => {
       if (e.type === 'hidden_item') { const it = item(e.item); if (it) put({ kind: 'item', name: 'Hidden item', x: e.x, y: e.y, item: it, qty: Number(e.quantity) || 1, hidden: true }, 500 + k); return }

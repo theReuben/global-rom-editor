@@ -9,6 +9,7 @@ import { walkBlocks, wildLists, type Block } from '../engine/project'
 import type { BattleForm, CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
+import { readFrontier } from './frontier'
 import { readMaps } from './maps'
 import { readArt } from './screens'
 import { NATURES } from '../engine/battle/formulas'
@@ -21,7 +22,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|decoration\/header)\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|decoration\/header)\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|frontier_util|battle_tower|battle_tent|trainer_hill|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop)\.h|src\/data\/(battle_frontier\/battle_frontier_(trainers|trainer_mons|mons)\.h|pokemon\/trainer_class_lookups\.h|pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -470,6 +471,13 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     move: (c) => { const m = Dex.moves.get(c.replace(/^(FIELD_)?MOVE_/, '')); return m.exists ? m.id : '' },
     item: (by) => { if (by.startsWith('DECOR_')) return furniture(by); const c = same(by); if (!itemsUsed.has(c)) itemsUsed.set(c, 'found'); return toID(c.replace('ITEM_', '')) },
     tick: async (d) => { say('Reading maps', 0.89 + d * 0.06); await pause() },
+  })
+
+  await readFrontier({
+    read, note, trainers, maps, title, species: speciesId, objects: story.objects, variables: story.variables, switches: story.switches,
+    move: moveId, item: (c) => { const k = same(c); if (!itemsUsed.has(k)) itemsUsed.set(k, 'held'); return toID(k.replace('ITEM_', '')) },
+    prize: (c) => { if (c.startsWith('DECOR_')) return furniture(c); const k = same(c); if (!itemsUsed.has(k)) itemsUsed.set(k, 'found'); return toID(k.replace('ITEM_', '')) },
+    portrait: (s) => portraitBySlug.get(toID(s)) ?? '', character: (c) => { const id = cast.get(c) ?? ''; return characters[id] ? id : '' }, music: (c) => heard.against(c),
   })
 
   /* Items the above rely on */
