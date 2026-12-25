@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { gen3EncodeText } from '../src/core/text'
 import { findMenus, findStarters, RomLines } from '../src/import/rom-story'
 import { FAMILIES } from '../src/import/rom-tables'
-import { GATE_MAPS, PUZZLES, TRIPS } from '../src/import/rom-puzzles'
+import { GATE_MAPS, OLDER, PUZZLES, TRIPS } from '../src/import/rom-puzzles'
 
 const half = (v: number) => [v & 255, v >> 8], ptr = (o: number) => [o & 255, (o >> 8) & 255, (o >> 16) & 255, 8]
 const text = (s: string) => [...gen3EncodeText(s)!, 0xff], F = FAMILIES.emerald
@@ -57,9 +57,19 @@ describe('what a ROM keeps in tables', () => {
 })
 
 it('puzzle facts are whole', () => {
+  expect(OLDER.beams!.switches).toHaveLength(3)
+  expect(OLDER.beams!.toggle).toEqual(PUZZLES.beams!.toggle)
   expect(PUZZLES.beams!.switches).toHaveLength(4)
   expect(Object.keys(PUZZLES.doors!.rooms)).toHaveLength(8)
   expect(PUZZLES.arrows.every((a) => typeof a === 'number')).toBe(true)
   expect(Object.keys(PUZZLES.gates).sort()).toEqual(Object.keys(GATE_MAPS).sort())
   expect(TRIPS.emerald.CableCarWarp).toHaveLength(2)
+})
+
+it('older names for a routine mean the same thing', () => {
+  const old = FAMILIES.ruby, b = new Uint8Array(0x400), at = old.specials.findIndex((n) => n === 'StartRayquazaBattle'), sp = old.commands.findIndex((c) => c.split(' ')[0] === 'special')
+  b.set([sp, ...half(at), old.commands.findIndex((c) => c.split(' ')[0] === 'end')], 0x100)
+  const l = new RomLines(b, old, false, [])
+  expect(at).toBeGreaterThan(0)
+  expect(l.find(l.script(0x100))![0].join('\n')).toMatch(/special BattleSetup_StartLegendaryBattle/)
 })

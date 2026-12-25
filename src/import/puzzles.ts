@@ -44,7 +44,7 @@ export function puzzlesOf(code: string, gates: string, number: (name: string) =>
 }
 
 /** The names Ruby and Sapphire's source has for the same routines. */
-const OLD: Record<string, string> = { MauvilleGymSpecial1: 'MauvilleGymPressSwitch', MauvilleGymSpecial2: 'MauvilleGymSetDefaultBarriers', MauvilleGymSpecial3: 'MauvilleGymDeactivatePuzzle', PetalburgGymOpenDoorsInstantly: 'PetalburgGymUnlockRoomDoors', PetalburgGymSlideOpenDoors: 'PetalburgGymSlideOpenRoomDoors' }
+export const OLD: Record<string, string> = { MauvilleGymSpecial1: 'MauvilleGymPressSwitch', MauvilleGymSpecial2: 'MauvilleGymSetDefaultBarriers', MauvilleGymSpecial3: 'MauvilleGymDeactivatePuzzle', PetalburgGymOpenDoorsInstantly: 'PetalburgGymUnlockRoomDoors', PetalburgGymSlideOpenDoors: 'PetalburgGymSlideOpenRoomDoors' }
 
 /** What a routine does to the ground, by its name; null when this isn't one of them. */
 export function groundRoutine(z: Puzzles, name: string, arg: number | null, p: PuzzlePlace): Block[] | null {

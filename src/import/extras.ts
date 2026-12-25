@@ -143,8 +143,8 @@ export function extras(name: string, into: string, s: Scene): boolean {
     }
     case 'BufferFanClubTrainerName': set('STR_VAR_1', { c: (frlg ? { 5: 'Lt. Surge', 7: 'Koga' }[fan()] ?? '{text:ex-rival}' : { 3: 'Winona', 4: 'Steven', 6: 'Phoebe', 7: 'Glacia' }[fan()]) ?? 'Wallace' }); return true
     /* The biggest of its kind */
-    case 'GetSeedotSizeRecordInfo': case 'GetLotadSizeRecordInfo': case 'GetHeracrossSizeRecordInfo': case 'GetMagikarpSizeRecordInfo': case 'CompareSeedotSize': case 'CompareLotadSize': case 'CompareHeracrossSize': case 'CompareMagikarpSize': {
-      const kind = /(Seedot|Lotad|Heracross|Magikarp)/.exec(name)![1], v = s.number(`VAR_${kind.toUpperCase()}_RECORD`), usual = { Seedot: 500, Lotad: 500, Heracross: 1500 }[kind] ?? 0, holder = `ex-big-${kind.toLowerCase()}`, compare = name[0] === 'C'
+    case 'GetSeedotSizeRecordInfo': case 'GetLotadSizeRecordInfo': case 'GetHeracrossSizeRecordInfo': case 'GetMagikarpSizeRecordInfo': case 'GetBarboachSizeRecordInfo': case 'GetShroomishSizeRecordInfo': case 'CompareBarboachSize': case 'CompareShroomishSize': case 'CompareSeedotSize': case 'CompareLotadSize': case 'CompareHeracrossSize': case 'CompareMagikarpSize': {
+      const kind = /(Seedot|Lotad|Heracross|Magikarp|Barboach|Shroomish)/.exec(name)![1], v = s.number(`VAR_${kind.toUpperCase()}_RECORD`), usual = { Seedot: 500, Lotad: 500, Barboach: 1000, Shroomish: 400, Heracross: 1500 }[kind] ?? 0, holder = `ex-big-${kind.toLowerCase()}`, compare = name[0] === 'C'
       if (usual) push(when(count(v, '=', 0), [vars(v, 'set', usual)]))
       if (compare) {
         const sp = t.species(`SPECIES_${kind.toUpperCase()}`), r = s.number('VAR_MEASURED')
@@ -176,7 +176,8 @@ export function extras(name: string, into: string, s: Scene): boolean {
     case 'CountPlayerMuseumPaintings': return amount(s.number('VAR_MUSEUM_PAINTINGS'))
     case 'IsStarterInParty': case 'GetStarterPokemon': {
       const firsts = (t.events['ex-choose-starter']?.script[0] as Extract<Block, { t: 'choose' }> | undefined)?.options.map((o) => o.then.find((b) => b.t === 'givePokemon')) ?? []
-      if (name[0] === 'G' || !firsts.length) return false
+      if (name[0] === 'G') { set(into, { c: 'YOUR_FIRST' }); return true }
+      if (!firsts.length) return false
       const v = s.number('VAR_STILL_WITH_YOU')
       push(vars(v, 'set', 0), ...firsts.flatMap((b, k) => (b?.t === 'givePokemon' ? [when({ ...count('ex-starter-mon', '=', k), and: [{ kind: 'species', id: b.species, value: true }] }, [vars(v, 'set', 1)])] : []))); return yes(count(v, '=', 1))
     }
@@ -233,6 +234,7 @@ export const STAND_INS: [RegExp, string][] = [[/_MauvilleOldMan$/, 'OBJ_EVENT_GF
 
 /** Our own words, for when the original's can't be told apart. */
 const OWN: Record<string, string> = {
+  UltimateMoveThatMon: 'I spent my life on one perfect move, and nobody to pass it on to… Wait. That {lead}!', JustMistaken: 'No… My old eyes fooled me. Bring me a fully grown first partner who trusts you with all its heart.', AllowMeToTeachMonUltimateMove: 'It is the one! May I teach your {lead} the ultimate move, %?', LetMeConferUltimateMove: 'Then watch closely!', TaughtMove: 'My life’s work lives on. Use it well!', YouRejectIt: 'You turn it down? What a waste…', FeelRejuvenated: 'All my moves have found a home. I feel young again!',
   WouldYouLikeToHearMySong: 'I sing for anyone who will listen. Would you like to hear my song?', WouldYouLikeToWriteSomeLyrics: 'The tune is good, but the words! Would you write me some new ones?', LetMeSingItForYou: 'Let me try that…', IllSingThisSongForAWhile: 'Lovely! I will sing that from now on.', WishICouldPlaySongForOthers: 'I wish the whole world could hear it!', BardFeelingTheBlues1: 'Oh… Maybe next time.', BardFeelingTheBlues2: 'Oh… The old words will have to do.',
   TeachWhatsHipAndHappening: 'Hey! I know everything that is cool right now.', HaveYouHeardOfWord: 'Have you heard about “{text:ex-trendy-phrase}”? Everyone says it!', IAlreadyTaughtYou: 'I told you all I know. Come back tomorrow!',
   WantToTradeDecor: 'I collect things for the home. Would you like to swap something?', WeveAlreadyTraded: 'We have already made our swap. Thank you!', YouDontWantAnything: 'Nothing you like? A pity.', YouDontWantToTrade: 'No swap? A pity.', TraderFeelingTheBlues: 'Oh… Nobody wants to swap.', PickTheDecorToTrade: 'What will you give me for it?',
@@ -254,6 +256,22 @@ export const ownLady = (has: (id: string) => boolean): Lady => {
 /** People who are someone else in every game. */
 export function people(label: string, t: StoryPlace, lady: Lady | null): Block[] | null {
   const n = (id: string, name: string) => { t.numbers[id] ??= name; return id }, sw = (id: string, name: string) => { t.switches[id] ??= name; return id }
+  if (/CapeBrink\w*_StarterTutor$|^S_\w*_StarterTutor$/.test(label)) {
+    const line = (k: string, move = '') => say(t.text(`Text_${k}`, (q) => (q === 'STR_VAR_2' ? move : '{lead}')) || (OWN[k] ?? '').replace('%', move))
+    const taught = [['VENUSAUR', 'FRENZY_PLANT', 'Frenzy Plant'], ['CHARIZARD', 'BLAST_BURN', 'Blast Burn'], ['BLASTOISE', 'HYDRO_CANNON', 'Hydro Cannon']].flatMap(([sp, mv, called]) => {
+      const species = t.species(`SPECIES_${sp}`), move = t.move(`MOVE_${mv}`)
+      return species && move ? [{ species, move, called, done: sw(`ex-taught-${mv.toLowerCase().replace('_', '-')}`, `Taught ${called}`) }] : []
+    })
+    if (!taught.length) return null
+    const each = (k: number): Block[] => {
+      const x = taught[k]
+      if (!x) return line('JustMistaken')
+      return [when({ kind: 'first', id: x.species, value: true, and: [{ kind: 'friendship', id: '', op: '>=', value: 255 }, { kind: 'switch', id: x.done, value: false }] },
+        [{ t: 'ask', text: t.text('Text_AllowMeToTeachMonUltimateMove', (q) => (q === 'STR_VAR_2' ? x.called : '{lead}')) || OWN.AllowMeToTeachMonUltimateMove.replace('%', x.called), yes: [...line('LetMeConferUltimateMove'), { t: 'teach', move: x.move, then: [{ t: 'switch', id: x.done, on: true }, ...line('TaughtMove')] }], no: line('YouRejectIt') }], each(k + 1))]
+    }
+    const all: Condition = { kind: 'switch', id: taught[0].done, value: true, and: taught.slice(1).map((x) => ({ kind: 'switch', id: x.done, value: true })) }
+    return [when(all, line('FeelRejuvenated'), [...line('UltimateMoveThatMon'), ...each(0)])]
+  }
   if (/_MauvilleOldMan$/.test(label)) {
     const line = (k: string) => t.text(`MauvilleCity_PokemonCenter_1F_Text_${k}`) || OWN[k] || '', x = (k: string) => say(line(k)), ask = (k: string, yes: Block[], no: Block[]): Block[] => [{ t: 'ask', text: line(k) || 'Yes or no?', yes, no }]
     const who = n('ex-mauville-man', 'Who sits in the Mauville Pokémon Center'), wrote = sw('ex-song-changed', 'Wrote the bard’s song')

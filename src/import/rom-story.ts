@@ -25,6 +25,13 @@ const SKIP = new Set('nop nop1 loadbyte loadword setptr loadbytefromptr setptrby
 export interface Header { key: string; at: number }
 export interface Call { name: string; args: number[]; next: number; kind?: number; flags?: number }
 
+/** What the older games call routines that later ones have under another name. */
+const NOW: Record<string, string> = {
+  StartLegendaryBattle: 'BattleSetup_StartLegendaryBattle', StartRayquazaBattle: 'BattleSetup_StartLegendaryBattle', StartSouthernIslandBattle: 'BattleSetup_StartLatiBattle',
+  AreLeadMonEVsMaxedOut: 'Special_AreLeadMonEVsMaxedOut', GivLeadMonEffortRibbon: 'GiveLeadMonEffortRibbon', LeadMonNicknamed: 'IsLeadMonNicknamedOrNotEnglish', BeginCyclingRoadChallenge: 'Special_BeginCyclingRoadChallenge', ViewWallClock: 'Special_ViewWallClock', ShowDiploma: 'Special_ShowDiploma',
+  GetPartyMonSpecies: 'ScriptGetPartyMonSpecies', GetStarterSpecies: 'GetStarterPokemon', DoDeoxysTriangleInteraction: 'DoDeoxysRockInteraction', ShakeScreenInElevator: 'ShakeScreen', DoSealedChamberShakingEffect1: 'DoSealedChamberShakingEffect_Long', DoSealedChamberShakingEffect2: 'DoSealedChamberShakingEffect_Short',
+  ShouldMoveLilycoveFanClubMember: 'IsFanClubMemberFanOfPlayer', GetNumMovedLilycoveFanClubMembers: 'GetNumFansOfPlayerInTrainerFanClub', UpdateMovedLilycoveFanClubMembers: 'TryLoseFansFromPlayTime', sub_810FF48: 'UpdateTrainerFanClubGameClear', sub_810FF60: 'TryGainNewFanFromCounter',
+}
 export class RomLines implements Lines {
   private seen = new Map<string, [string[], number]>()
   private sizes: ({ name: string; args: number[] } | null)[]
@@ -268,7 +275,7 @@ export class RomLines implements Lines {
     }
     return [...out, 'end']
   }
-  private special(n: number): string { const s = this.f.specials[n]; return s && s !== '-' ? s : `Routine${n}` }
+  private special(n: number): string { const s = this.f.specials[n]; return s && s !== '-' ? NOW[s] ?? s : `Routine${n}` }
   /** Someone, and which map they're on when it's said. */
   private who(n: number, at: number[]): string { return at.length === 2 ? `MAP_${at[0]}_${at[1]}/${value0(n)}` : this.value(n) }
 }

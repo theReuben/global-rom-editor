@@ -418,7 +418,7 @@ export class Story {
             return join([...list, { t: 'choose', text: text || 'Where to?', options: trips.map((o, k) => ({ label: o.label, then: o.when ? [{ t: 'if', cond: o.when, then: outs[k].list, else: [{ t: 'say', text: 'You need a special ticket to go there.' }] } as Block] : outs[k].list })) }], ...outs)
           }
           // Menus the original draws from code, with an answer like any other.
-          const found = a[0] === 'ListMenu' || a[0] === 'ShowScrollableMultichoice' ? this.t.choices(`scroll-${this.num(env, 'VAR_0x8004')}`) : [], here = this.num(env, 'VAR_0x8004')
+          const found = a[0] === 'ListMenu' || a[0] === 'ShowScrollableMultichoice' ? this.t.choices(`scroll-${this.num(env, 'VAR_0x8004')}`) : a[0] === 'ShowGlassWorkshopMenu' ? ['Blue Flute', 'Yellow Flute', 'Red Flute', 'White Flute', 'Black Flute', 'Pretty Chair', 'Pretty Desk', 'Exit'] : [], here = this.num(env, 'VAR_0x8004')
           const go = a[0] === 'DrawSeagallopDestinationMenu' ? this.t.ferry.slice(0, 8).map((f, k) => ({ label: f.name, k })).filter((f) => f.label && f.k !== here) : found.map((label, k) => ({ label, k }))
           if (go.length) {
             if (a[0] === 'DrawSeagallopDestinationMenu') go.push({ label: 'Exit', k: 127 })
@@ -450,7 +450,7 @@ export class Story {
         case 'bufferitemname': case 'bufferspeciesname': case 'bufferstdstring': case 'bufferstring': case 'buffernumberstring': case 'buffermovename': case 'bufferleadmonspeciesname': case 'bufferpartymonnick': case 'bufferitemnameplural': case 'buffertrainername': case 'buffertrainerclassname': {
           const k = /^STR_VAR/.test(a[0]) ? a[0] : `STR_VAR_${Number(/\d/.exec(a[0])?.[0] ?? 0) + 1}`, v = this.raw(env, a[1] ?? '')
           const held = env.get(a[1] ?? ''), amount = held && 'amount' in held && !held.steps ? held.amount : null
-          const w = op === 'buffernumberstring' && v[0] === '{' ? v : op === 'buffernumberstring' && amount && (amount.kind === 'var' || amount.kind === 'owned') ? (amount.kind === 'owned' ? '{caught}' : `{var:${amount.id}}`) : op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
+          const w = v === 'YOUR_FIRST' ? 'your first Pokémon' : op === 'buffernumberstring' && v[0] === '{' ? v : op === 'buffernumberstring' && amount && (amount.kind === 'var' || amount.kind === 'owned') ? (amount.kind === 'owned' ? '{caught}' : `{var:${amount.id}}`) : op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
             : this.t.called && /^\d+$/.test(v) ? this.t.called(op, v) : /^(ITEM|SPECIES|MOVE|STDSTRING)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
           set(k, w ? { c: w } : null)
           continue
@@ -604,6 +604,8 @@ export class Story {
       case 'IsGrassTypeInParty': return yes({ kind: 'type', id: 'Grass', value: true })
       case 'DoesPlayerPartyContainSpecies': case 'PlayerPartyContainsSpeciesWithPlayerID': return yes(species() ? { kind: 'species', id: species(), value: true } : null)
       case 'HasAllHoennMons': return yes({ kind: 'owned', id: '', op: '>=', value: 200 })
+      case 'HasAllMons': return yes({ kind: 'owned', id: '', op: '>=', value: 380 })
+      case 'CheckFreePokemonStorageSpace': case 'IsThereRoomInAnyBoxForMorePokemon': set(into, { c: '1' }); return true
       case 'HasAllKantoMons': return yes({ kind: 'owned', id: '', op: '>=', value: 150 })
       case 'IsNationalPokedexEnabled': return yes({ kind: 'switch', id: this.flag('FLAG_SYS_NATIONAL_DEX'), value: true })
       case 'GetPlayerAvatarBike': set(into, { yes: 2, no: 0, when: { kind: 'riding', id: '', value: true } }); return true
@@ -709,6 +711,7 @@ export class Story {
         if (deal) push({ t: 'trade', want: deal.want, species: deal.species, nickname: deal.nickname, then: [], else: [{ t: 'end' }] }); else this.t.left('trades that couldn’t be read')
         return
       }
+      case 'CreateEnemyEventMon': { const s = this.t.species(this.raw(env, 'VAR_0x8004')); this.wild = s ? { species: s, level: this.num(env, 'VAR_0x8005') ?? 5 } : null; return }
       case 'DoInGameTradeScene': return
       case 'ChooseMonForMoveTutor': { const m = this.t.move(this.raw(env, 'VAR_0x8005')); if (m) push({ t: 'teach', move: m }); set(into, { c: '1' }); return }
       case 'EnterSafariMode': { const z = this.t.safari(''); if (z) push({ t: 'safari', balls: z.balls, steps: z.steps, then: z.exit ? [{ t: 'say', text: "Time's up! Your safari game is over." }, { t: 'warp', ...z.exit }] : [] }); return }

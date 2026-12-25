@@ -29,7 +29,7 @@ import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlante
 import { unstick } from './story'
 import { mapSong, romMusic } from './music'
 import { NATURES } from '../engine/battle/formulas'
-import { CLEARING, GATE_MAPS, PUZZLES, TRIPS } from './rom-puzzles'
+import { CLEARING, GATE_MAPS, OLDER, PUZZLES, TRIPS } from './rom-puzzles'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
 import { romMoves } from './tile-anims'
 import { BACK, exitOf, opens, TileSheets, type Half, type Pair } from './tiles'
@@ -606,7 +606,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
           // Ordinary places borrow the odd routine from there; the real thing uses plenty.
           return did.some((c) => c.name === 'startcontest' || c.name === 'showcontestresults' || /^(Call(Battle\w*|TrainerHill\w*|TrainerTower\w*|\w*Tent\w*)Func\w*|SetBattleTower\w*|StartSpecialBattle|ChooseBattleTower\w*|sub_8135\w*)$/.test(name(c))) || did.filter((c) => /^CallFrontier\w*Func/.test(name(c))).length > 4
         },
-        puzzles: { ...PUZZLES, gates: {} }, clearing: ((c) => c && { map: `MAP_${c.map.replace('.', '_')}`, steps: c.steps })(CLEARING[wide ? 'emerald' : familyName!]), trips: Object.fromEntries(Object.entries(TRIPS[wide ? 'emerald' : familyName!] ?? {}).map(([k, l]) => [k, l.map(([m, x, y]) => [`MAP_${m.replace('.', '_')}`, String(x), String(y)])])), safari: { balls: 30, steps: frlg ? 600 : 500 },
+        puzzles: { ...PUZZLES, ...(familyName === 'ruby' ? OLDER : {}), gates: {} }, clearing: ((c) => c && { map: `MAP_${c.map.replace('.', '_')}`, steps: c.steps })(CLEARING[wide ? 'emerald' : familyName!]), trips: Object.fromEntries(Object.entries(TRIPS[wide ? 'emerald' : familyName!] ?? {}).map(([k, l]) => [k, l.map(([m, x, y]) => [`MAP_${m.replace('.', '_')}`, String(x), String(y)])])), safari: { balls: 30, steps: frlg ? 600 : 500 },
         start: starting && boy && girl ? starting : null,
       }
       if (!given.menus.size) note('Not found in this ROM', 'the menus people offer')
@@ -624,11 +624,11 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         for (const c of lines.all(s)) if (c.name === 'call') { const to = c.args[0] - 0x08000000; if ([...lines.all(to)].some((x) => x.name === 'yesnobox' || (x.name === 'callstd' && x.args[0] === 5))) lines.nurse.add(to); break }
       }
       // Others who are more than their script says, told by the routines or things in it.
-      for (const r of places.values()) if (!frlg) for (const o of events(r, 0)) {
+      for (const r of places.values()) for (const o of events(r, 0)) {
         const s = ptr(bytes, o + 16)
         if (s === null) continue
         const own = [...lines.all(s)], uses = own.map((c) => (c.name === 'special' ? F.specials[c.args[0]] : c.name === 'specialvar' ? F.specials[c.args[1]] : '') ?? ''), checks = own.filter((c) => c.name === 'checkitem').map((c) => itemId(c.args[0]))
-        const job = uses.some((u) => /GetCurrentMauvilleMan$/.test(u)) ? 'MauvilleOldMan' : uses.includes('Script_GetLilycoveLadyId') ? 'LilycoveLady' : ['redshard', 'yellowshard', 'blueshard', 'greenshard'].every((i) => checks.includes(i)) ? 'TreasureHunter' : ''
+        const job = uses.some((u) => /GetCurrentMauvilleMan$/.test(u)) ? 'MauvilleOldMan' : uses.includes('Script_GetLilycoveLadyId') ? 'LilycoveLady' : uses.includes('CapeBrinkGetMoveToTeachLeadPokemon') ? 'StarterTutor' : ['redshard', 'yellowshard', 'blueshard', 'greenshard'].every((i) => checks.includes(i)) ? 'TreasureHunter' : ''
         if (job) lines.jobs.set(s, job)
       }
       const raw = new Map<string, StoryRaw>(), code2 = (b: number, n: number) => (b === 127 && n === 127 ? 'MAP_DYNAMIC' : `MAP_${b}_${n}`)
