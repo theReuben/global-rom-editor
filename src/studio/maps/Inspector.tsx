@@ -162,6 +162,7 @@ export function MapSettings({ map }: { map: GameMap }) {
         <Picker label={`Map to the ${e}`} value={map.connections[e]?.map ?? ''} none="Nothing" choices={() => mapChoices(p).filter((c) => c.id !== map.id)} onChange={(v) => edit('Join maps', (d) => connect(d, map.id, e, v || null, map.connections[e]?.map === v ? map.connections[e]!.offset : 0))} />
         {map.connections[e] && <NumberInput label={`Shift of the map to the ${e}`} value={map.connections[e]!.offset} min={-200} max={200} onChange={(v) => edit('Shift joined map', (d) => connect(d, map.id, e, map.connections[e]!.map, v), `shift:${map.id}:${e}`)} />}</div>)}
     </section>
+    <Below map={map} />
     {size && <Dialog title="Resize map" size="small" onClose={() => setSize(null)} actions={<><Button onClick={() => setSize(null)}>Cancel</Button><Button look="primary" onClick={() => {
       edit('Resize map', (d) => { const m = d.maps[map.id]; const fill = groundFill(m); resizeMap(d, m, size.w, size.h, Math.round(((size.w - map.w) * size.ax) / 2), Math.round(((size.h - map.h) * size.ay) / 2), fill) })
       setSize(null)
@@ -171,6 +172,26 @@ export function MapSettings({ map }: { map: GameMap }) {
       {(size.w < map.w || size.h < map.h) && <p className="hint">Anything outside the new size is removed. You can undo this.</p>}
     </Dialog>}
   </div>
+}
+function Below({ map }: { map: GameMap }) {
+  const p = useProject(), [spot, setSpot] = useState<'dive' | 'surface' | 'hole' | null>(null)
+  const others = () => mapChoices(p).filter((c) => c.id !== map.id)
+  const link = (k: 'dive' | 'surface' | 'hole', v: string) => edit('Link maps', (d) => {
+    const m = d.maps[map.id], back = k === 'dive' ? 'surface' : k === 'surface' ? 'dive' : null, was = m[k] && d.maps[m[k]!.map]
+    if (back && was?.[back]?.map === map.id) delete was[back]
+    if (!v) { delete m[k]; return }
+    m[k] = { map: v }
+    // Going down and coming up again should lead to the same place.
+    if (back) { d.maps[v][back] = { map: map.id }; const low = k === 'dive' ? d.maps[v] : m; low.weather ??= 'bubbles' }
+  })
+  const row = (k: 'dive' | 'surface' | 'hole', name: string, hint: string) => <><Field label={name} hint={hint}>{(id) => <Picker id={id} label={name} value={map[k]?.map ?? ''} none="Nowhere" choices={others} onChange={(v) => link(k, v)} />}</Field>
+    {map[k] && p.maps[map[k]!.map] && <div className="row"><small>{map[k]!.at ? `Arrives at ${map[k]!.at!.x}, ${map[k]!.at!.y}` : 'Arrives at the matching spot'}</small><Button small onClick={() => setSpot(k)}>Choose a spot…</Button></div>}</>
+  return <section><h3>Above and below</h3>
+    {row('dive', 'Diving leads to', 'From tiles marked as deep water')}
+    {row('surface', 'Surfacing leads to', 'For places under water')}
+    {row('hole', 'Falling leads to', 'When a thin or cracked floor gives way')}
+    {spot && map[spot] && <MapPoint plain title="Where do players arrive?" value={{ map: map[spot]!.map, ...(map[spot]!.at ?? { x: 0, y: 0 }) }} onClose={() => setSpot(null)} onPick={(to) => { editMap('Choose a spot', map.id, (m) => { m[spot] = { map: to.map, at: { x: to.x, y: to.y } } }); setSpot(null) }} />}
+  </section>
 }
 function Landing({ map }: { map: GameMap }) {
   const p = useProject(), [spot, setSpot] = useState(false), at = landingOf(p, map)

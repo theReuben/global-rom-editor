@@ -19,7 +19,7 @@ import { Images, spriteFrame } from './images'
 import { Input, type Button } from './input'
 import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
 import { openSaves, type SaveFile } from './saves'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, walkerOf, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type Tileset, type Trainer, type Weather } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
@@ -293,6 +293,7 @@ export class Game {
     this.overlays = []
     this.stage = { veil: 0, color: '0,0,0', shake: 0, flash: 0, cam: [0, 0], picture: '' }
     const pl = entity('player', this.s.x, this.s.y, this.s.dir)
+    pl.high = !!this.s.high
     this.world = new World(this.p, this.s, pl)
     this.inWorld = true
     this.busy = false
@@ -313,6 +314,7 @@ export class Game {
       if (this.next) { await this.scene(() => this.follow()); continue }
       if (this.arrived) { this.arrived = false; if (await this.welcome()) continue }
       if (input.hit('start')) { input.swallow(); await this.scene(() => this.menu()); continue }
+      if (this.pull) { const d = this.pull; this.pull = null; await this.step(d, true); continue }
       if (input.hit('a')) { input.swallow(); await this.interact(); continue }
       const dir = input.dir
       if (!dir) { turning = 0; continue }
@@ -337,22 +339,26 @@ export class Game {
     return false
   }
   private walked = false
+  /** The ground is about to carry the player this way. */
+  private pull: Dir | null = null
 
-  private async step(dir: Dir) {
+  private async step(dir: Dir, carried = false) {
     const { world, input } = this
     const me = world.player
-    me.dir = dir
+    if (!carried || !world.spinning) me.dir = dir
     const mat = world.objectAt(me.x, me.y, 'door')
-    if (mat?.kind === 'door' && mat.exit === dir && mat.to) return this.scene(() => this.useDoor(mat))
+    if (mat?.kind === 'door' && mat.exit === dir && mat.to && !carried) return this.scene(() => this.useDoor(mat))
     let r = world.tryStep(me, dir)
     if (r.kind === 'blocked' && this.o.testing?.ghost) { const x = me.x + DELTA[dir][0], y = me.y + DELTA[dir][1]; if (x >= 0 && y >= 0 && x < world.map.w && y < world.map.h) r = { kind: 'ok', tile: 'floor' } }
+    // Whatever carried you stops at a wall; now you choose again.
+    if (carried && (r.kind === 'blocked' || r.kind === 'push')) { world.spinning = null; this.walked = false; return }
     if (r.kind === 'blocked') {
       this.sound.play('bump')
       me.foot = me.foot ? 0 : 1
       await this.wait(14)
       return
     }
-    const frames = this.s.riding ? RIDE : this.p.rules.running && (!this.p.rules.runAfter || this.s.switches[this.p.rules.runAfter]) && input.held('run') ? RUN : WALK
+    const frames = carried ? RUN : this.s.riding ? RIDE : this.p.rules.running && (!this.p.rules.runAfter || this.s.switches[this.p.rules.runAfter]) && input.held('run') ? RUN : WALK
     if (r.kind === 'hop') { this.sound.play('hop'); world.begin(me, dir, 26, true) }
     else if (r.kind === 'push') {
       this.sound.play('bump')
@@ -362,7 +368,7 @@ export class Game {
     } else if (r.kind === 'cross') {
       world.begin(me, dir, frames)
       if (world.pal) { world.pal.x += r.x - me.x; world.pal.y += r.y - me.y }
-      me.x = r.x; me.y = r.y
+      me.x = r.x; me.y = r.y; me.high = r.high
       world.enter(r.map.id)
       this.arrive()
     } else {
@@ -371,6 +377,8 @@ export class Game {
       // Back on land with a hop.
       if (afloat && !world.wet(me)) { this.sound.play('hop'); me.mv!.hop = true; me.mv!.total = 18 }
     }
+    // Spinning round and round, wherever you're headed.
+    if (world.spinning) { const o: Dir[] = ['down', 'left', 'up', 'right']; me.dir = o[(o.indexOf(me.dir) + 1) % 4] }
     if (this.s.party[0]) this.s.party[0].steps = (this.s.party[0].steps ?? 0) + 1
     this.sync()
     await this.settle(me)
@@ -378,7 +386,7 @@ export class Game {
     this.walked = input.dir !== null
     await this.landed()
   }
-  sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir }) }
+  sync() { const m = this.world.player; Object.assign(this.s, { x: m.x, y: m.y, dir: m.dir, high: m.high || undefined }) }
   async settle(e: Entity) { while (e.mv) await this.frame() }
 
   /** Everything that can happen on arriving at a new tile. */
@@ -393,18 +401,40 @@ export class Game {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null, world.key(t)))
     }
+    if (await this.giveWay()) return
+    if ((this.pull = world.pull())) return
     if (ready) await this.scene(() => this.hatch())
     if (this.s.repel && !--this.s.repel) await this.scene(() => this.ui.say('The repellent wore off.'))
     if (!this.o.testing?.calm && this.s.party.some((m) => m.hp > 0)) {
       const seen = world.spotted()[0]
       if (seen) return this.scene(() => this.challenge(seen.e, seen.steps))
-      const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random)
+      const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y, me.high), this.random)
       if (wild) return this.scene(async () => {
         const two = this.random() * 100 < (this.p.rules.doubleWild ?? 0) ? world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random, true) : null
         await this.wild(wild.species, wild.level, { second: two ?? undefined })
       })
     }
   }
+
+  /** Floor that can't hold the player. */
+  private async giveWay(): Promise<boolean> {
+    const { world } = this, me = world.player, i = me.y * world.map.w + me.x, k = kindAt(this.p, world.map, me.x, me.y, me.high)
+    if (k !== 'thin' && k !== 'cracked') return false
+    if (k === 'cracked' ? this.s.riding : !world.cracks.has(i)) { world.cracks.add(i); this.sound.play('bump'); return false }
+    world.cracks.add(i)
+    const to = world.map.hole
+    if (!to || !this.p.maps[to.map]) return false
+    await this.scene(async () => {
+      this.sound.play('hit')
+      for (let t = 0; t < 20; t++) { this.lift = -t; me.dir = (['down', 'left', 'up', 'right'] as Dir[])[(t >> 2) % 4]; await this.frame() }
+      me.hidden = true
+      this.lift = 0
+      await this.warp(this.below(to))
+    })
+    return true
+  }
+  /** The matching spot on the map above or below. */
+  private below(b: Below) { const me = this.world.player; return { map: b.map, ...(b.at ?? { x: me.x, y: me.y }), dir: me.dir } }
 
   /** Freezes the world while something plays out. */
   private async scene(f: () => Promise<unknown>) {
@@ -430,7 +460,7 @@ export class Game {
     const [dx, dy] = DELTA[me.dir]
     let x = me.x + dx, y = me.y + dy
     if (kindAt(this.p, world.map, x, y) === 'counter' && !world.entityAt(x, y)) { x += dx; y += dy }
-    const e = world.entityAt(x, y)
+    const e = world.entityAt(x, y, me.high)
     if (e?.obj && !e.mv) return this.scene(() => this.touch(e))
     const pal = world.pal
     if (pal && !pal.mv && pal.x === x && pal.y === y && !world.wet(me)) return this.scene(async () => {
@@ -445,15 +475,17 @@ export class Game {
     if (hidden?.kind === 'item' && !this.s.done[world.key(hidden)]) return this.scene(() => this.pickUp(hidden))
     const ahead = world.tryStep(me, me.dir)
     if (ahead.kind === 'blocked' && !world.wet(me) && this.waterAhead() && world.can('surf')) return this.scene(() => this.surf())
+    const { dive, surface } = world.map, [go, down] = surface ? [surface, false] : [dive, true]
+    if (go && this.p.maps[go.map] && (down ? kindAt(this.p, world.map, me.x, me.y, me.high) === 'deep' : this.openAbove(go))) return this.scene(() => this.dive(go, down))
   }
 
   /* ------------------------------------------------------- field moves */
 
   private waterAhead(): boolean {
     const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir], x = me.x + dx, y = me.y + dy, m = world.map
-    if (world.entityAt(x, y)) return false
-    if (x >= 0 && y >= 0 && x < m.w && y < m.h) return kindAt(this.p, m, x, y) === 'water'
-    return neighbours(this.p, m).some((n) => kindAt(this.p, n.map, x - n.dx, y - n.dy) === 'water')
+    if (me.high || world.entityAt(x, y)) return false
+    if (x >= 0 && y >= 0 && x < m.w && y < m.h) return swims(kindAt(this.p, m, x, y))
+    return neighbours(this.p, m).some((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
   }
   /** "Leafy used Cut!", or just the tool's name. */
   private async useField(move: FieldMove) {
@@ -468,13 +500,22 @@ export class Game {
     await this.useField('surf')
     const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir]
     const x = me.x + dx, y = me.y + dy
-    const over = x >= 0 && y >= 0 && x < world.map.w && y < world.map.h ? null : neighbours(this.p, world.map).find((n) => kindAt(this.p, n.map, x - n.dx, y - n.dy) === 'water')
+    const over = x >= 0 && y >= 0 && x < world.map.w && y < world.map.h ? null : neighbours(this.p, world.map).find((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
     this.sound.play('hop')
     world.begin(me, me.dir, 18, false)
     me.mv!.hop = true
     if (over) { me.x -= over.dx; me.y -= over.dy; if (world.pal) { world.pal.x -= over.dx; world.pal.y -= over.dy } world.enter(over.map.id); this.arrive() }
     this.sync()
     await this.settle(me)
+  }
+  /** Is there water to come up in? */
+  private openAbove(b: Below) { const t = this.below(b); return isWater(kindAt(this.p, this.p.maps[t.map], t.x, t.y)) }
+  private async dive(to: Below, down: boolean) {
+    if (down && !this.world.can('dive')) return this.ui.say('The sea is deep here. A Pokémon could go underwater.')
+    if (!(await this.ui.ask(down ? 'The sea is deep here. Would you like to dive?' : 'Light is filtering down from above. Would you like to surface?'))) return
+    if (down) await this.useField('dive')
+    this.sound.play('hop')
+    await this.warp(this.below(to))
   }
   private async clear(e: Entity, how: 'cut' | 'rocksmash' | 'strength') {
     const { world } = this
@@ -704,7 +745,7 @@ export class Game {
     if (!this.p.maps[to.map]) return
     await this.fadeTo(1)
     const me = this.world.player
-    Object.assign(me, { x: to.x, y: to.y, dir: to.dir, mv: null, hidden: false })
+    Object.assign(me, { x: to.x, y: to.y, dir: to.dir, mv: null, hidden: false, high: false })
     this.world.enter(to.map, true)
     this.arrive()
     this.sync()
@@ -808,7 +849,7 @@ export class Game {
     const lost = Math.floor((s.money * this.p.rules.blackoutLoss) / 100)
     s.money -= lost
     for (const m of s.party) healMon(this.p, m, this.gd.ppOf)
-    Object.assign(this.world.player, { x: s.rest.x, y: s.rest.y, dir: s.rest.dir, mv: null })
+    Object.assign(this.world.player, { x: s.rest.x, y: s.rest.y, dir: s.rest.dir, mv: null, high: false })
     this.world.enter(s.rest.map, true)
     this.sync()
     const dark = this.overlay(() => { this.c.fillStyle = '#000'; this.c.fillRect(0, 0, this.W, this.H) })
@@ -1121,12 +1162,18 @@ export class Game {
     if (!me.hidden) people.push({ e: me, q: parts[0] })
     const footY = ({ e, q }: (typeof people)[0]) => (e.y + q.dy) * TILE + this.shift(e)[1]
     people.sort((a, b) => footY(a) - footY(b))
-    for (const { e, q } of people) {
+    const draw = (high: boolean) => { for (const { e, q } of people) {
+      if (e.high !== high) continue
       const [sx, sy] = this.shift(e)
       const x = (e.x + q.dx) * TILE + sx - camX, y = (e.y + q.dy) * TILE + sy - camY
       if (x > -48 && y > -48 && x < W + 48 && y < H + 64) this.drawEntity(e, q.map, Math.round(x), Math.round(y))
-    }
+    } }
+    this.drawCracks(camX, camY)
+    draw(false)
+    // Bridges cover those below, whichever layer they're painted on.
+    for (const q of parts) if (q.map.solid.some((v) => v >= 3)) q.map.solid.forEach((v, i) => { if (v >= 3 && !q.map.layers.over[i]) this.drawTile(q.map, q.map.layers.detail[i], Math.round((q.dx + (i % q.map.w)) * TILE - camX), Math.round((q.dy + Math.floor(i / q.map.w)) * TILE - camY)) })
     for (const q of parts) this.drawLayer(q.map, 'over', q.dx * TILE - camX, q.dy * TILE - camY)
+    draw(true)
     if (this.sunlit) multiply(c, W, H, lightAt(dayTime(this.s)))
     if (this.sky) drawWeather(c, W, H, this.sky, this.ticks, camX, camY)
     if (world.map.dark) this.drawDark(Math.round(me.x * TILE + ox + 8 - camX), Math.round(me.y * TILE + oy - camY))
@@ -1139,6 +1186,11 @@ export class Game {
     }
   }
 
+  private drawCracks(camX: number, camY: number) {
+    const { c, world } = this
+    c.fillStyle = 'rgba(20,30,50,.75)'
+    for (const i of world.cracks) { const x = Math.round((i % world.map.w) * TILE - camX), y = Math.round(Math.floor(i / world.map.w) * TILE - camY); for (const [a, b, w, h] of [[7, 2, 2, 4], [5, 6, 3, 2], [8, 6, 4, 2], [3, 8, 2, 3], [11, 8, 2, 4], [6, 10, 2, 4]]) c.fillRect(x + a, y + b, w, h) }
+  }
   private frameNow(t: Tileset, i: number) {
     const m = t.moving?.[i]
     return m ? m.frames[Math.floor((this.ticks * 1000) / 60 / m.ms) % m.frames.length] ?? i : i
@@ -1218,7 +1270,7 @@ export class Game {
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
     }
     if (!o && !pal) lift += Math.round(this.lift)
-    const afloat = !o && !pal && isWater(kindAt(this.p, map, e.x, e.y))
+    const afloat = !o && !pal && isWater(kindAt(this.p, map, e.x, e.y, e.high))
     if (afloat) {
       const bob = Math.floor(this.ticks / 24) % 2
       this.raft(x + TILE / 2, y + 10 + bob, e.dir)
@@ -1232,12 +1284,14 @@ export class Game {
     if (f.flip) { c.save(); c.translate(px + s.frameW, py); c.scale(-1, 1); c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, 0, 0, s.frameW, s.frameH); c.restore() }
     else c.drawImage(img, f.sx, f.sy, s.frameW, s.frameH, px, py, s.frameW, s.frameH)
     // Tall grass hides your feet.
-    if (!e.mv?.hop && kindAt(this.p, map, e.x, e.y) === 'grass') {
+    if (!e.mv?.hop && kindAt(this.p, map, e.x, e.y, e.high) === 'grass') {
       const i = e.y * map.w + e.x
       for (const l of LAYERS.slice(0, 2)) if (this.p.tilesets[map.tilesets[cellSlot(map.layers[l][i])]]?.kinds[cellTile(map.layers[l][i])] === 'grass') this.drawTile(map, map.layers[l][i], x, y, 7)
     }
   }
 }
 
+/** Water you can set out on. */
+const swims = (k: TileKind) => isWater(k) && k !== 'waterfall'
 /** A key's name as people know it. */
 const keyName = (code: string) => ({ Escape: 'Esc', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow', ArrowLeft: 'Left arrow', ArrowRight: 'Right arrow', ShiftLeft: 'Left Shift', ShiftRight: 'Right Shift' } as Record<string, string>)[code] ?? code.replace(/^Key|^Digit/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2')

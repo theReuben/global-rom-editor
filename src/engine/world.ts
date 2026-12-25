@@ -1,5 +1,5 @@
 /** Where things are and where they may go. No drawing, no input. */
-import { DELTA, isWater, kindAt, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type MapObject, type Project, type TileKind } from './project'
+import { bridgeAt, DELTA, isWater, kindAt, onto, walled, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type MapObject, type Project, type TileKind } from './project'
 import { timeOfDay } from './evolution'
 import { holds, hourOf, type GameState } from './state'
 
@@ -16,10 +16,12 @@ export interface Entity {
   foot: 0 | 1
   emote: string
   hidden: boolean
+  /** Up on a bridge that others can pass under. */
+  high: boolean
 }
 
 export const entity = (id: string, x: number, y: number, dir: Dir, obj: MapObject | null = null): Entity =>
-  ({ id, obj, x, y, home: [x, y], dir, mv: null, foot: 0, emote: '', hidden: false })
+  ({ id, obj, x, y, home: [x, y], dir, mv: null, foot: 0, emote: '', hidden: false, high: false })
 
 export interface Neighbour { map: GameMap; dx: number; dy: number; edge: Edge }
 
@@ -44,9 +46,9 @@ export type StepResult =
   | { kind: 'hop' }
   /** Something heavy the player can shove along. */
   | { kind: 'push'; e: Entity }
-  | { kind: 'cross'; map: GameMap; x: number; y: number; tile: TileKind }
+  | { kind: 'cross'; map: GameMap; x: number; y: number; tile: TileKind; high: boolean }
 
-const passable = (k: TileKind) => k === 'floor' || k === 'grass' || k === 'cave'
+const passable = (k: TileKind) => k === 'floor' || k === 'grass' || k === 'cave' || k === 'ice' || k === 'thin' || k === 'cracked' || k.startsWith('push-') || k.startsWith('spin-')
 const LEDGE: Partial<Record<TileKind, Dir>> = { 'ledge-down': 'down', 'ledge-left': 'left', 'ledge-right': 'right' }
 
 export class World {
@@ -54,6 +56,10 @@ export class World {
   entities: Entity[] = []
   /** The Pokémon walking behind the player. */
   pal: Entity | null = null
+  /** Which way the player is spinning. */
+  spinning: Dir | null = null
+  /** Floor that won't take another step, by cell. */
+  cracks = new Set<number>()
   private cache = new Map<string, Entity[]>()
 
   constructor(readonly p: Project, readonly s: GameState, readonly player: Entity) {
@@ -73,6 +79,7 @@ export class World {
     return list
   }
   enter(id: string, fresh = false) {
+    if (this.map.id !== id || fresh) { this.cracks.clear(); this.spinning = null }
     this.map = this.p.maps[id]
     this.s.map = id
     if (fresh) this.cache.clear()
@@ -88,8 +95,10 @@ export class World {
     if (o.kind === 'item' && this.s.done[`${map.id}/${o.id}`]) return false
     return holds(this.s, o.showIf)
   }
-  entityAt(x: number, y: number): Entity | null {
-    return this.entities.find((e) => e.x === x && e.y === y && this.present(e) && !(e.obj?.kind === 'item' && e.obj.hidden)) ?? null
+  /** `high` matters only on a bridge, where one can be above and another below. */
+  entityAt(x: number, y: number, high = false): Entity | null {
+    const two = bridgeAt(this.map, x, y)
+    return this.entities.find((e) => e.x === x && e.y === y && (!two || e.high === high) && this.present(e) && !(e.obj?.kind === 'item' && e.obj.hidden)) ?? null
   }
   /** Signs, doors, triggers and hidden items, which aren't drawn or solid. */
   objectAt(x: number, y: number, kind: MapObject['kind']): MapObject | null {
@@ -112,10 +121,25 @@ export class World {
       Object.keys(this.s.bag).some((id) => { const e = this.p.items[id]?.effect; return e?.kind === 'tool' && e.move === move })
   }
   /** Is this one on the water? Nobody needs to remember that they are surfing. */
-  wet(e: Entity, map = this.map) { return isWater(kindAt(this.p, map, e.x, e.y)) }
+  wet(e: Entity, map = this.map) { return isWater(kindAt(this.p, map, e.x, e.y, e.high)) }
+  /** Up on the bridge or below it, after a step this way? null when there's no way through. */
+  private level(e: Entity, dir: Dir, map: GameMap, x: number, y: number): boolean | null {
+    const from = bridgeAt(this.map, e.x, e.y), to = bridgeAt(map, x, y)
+    if (from && to) return e.high
+    // Off a bridge at its ends only, and out from under it at the sides.
+    if (from && onto(from, dir) !== e.high) return null
+    return !!to && onto(to, dir)
+  }
+  /** Where the ground itself takes the player next. */
+  pull(): Dir | null {
+    const me = this.player, k = kindAt(this.p, this.map, me.x, me.y, me.high), [what, way] = k.split('-') as [string, Dir]
+    if (what === 'spin') this.spinning = k === 'spin-stop' ? null : way
+    if (what === 'push' || what === 'current') return way
+    return k === 'ice' ? me.dir : this.spinning
+  }
   private canEnter(e: Entity, tile: TileKind, dir: Dir) {
     if (!isWater(tile)) return passable(tile) && (e === this.player || !this.wet(e))
-    return this.wet(e) && (tile === 'water' || (e === this.player && (dir === 'down' || this.can('waterfall'))))
+    return this.wet(e) && (tile !== 'waterfall' || (e === this.player && (dir === 'down' || this.can('waterfall'))))
   }
 
   tryStep(e: Entity, dir: Dir): StepResult {
@@ -127,20 +151,24 @@ export class World {
       for (const n of neighbours(this.p, m)) {
         const nx = x - n.dx, ny = y - n.dy
         if (nx < 0 || ny < 0 || nx >= n.map.w || ny >= n.map.h) continue
-        const tile = kindAt(this.p, n.map, nx, ny)
+        const high = this.level(e, dir, n.map, nx, ny)
+        if (high === null) return { kind: 'blocked' }
+        const tile = kindAt(this.p, n.map, nx, ny, high)
         const busy = this.entitiesOf(n.map.id).some((o) => o.x === nx && o.y === ny && this.present(o, n.map))
-        return this.canEnter(e, tile, dir) && !busy ? { kind: 'cross', map: n.map, x: nx, y: ny, tile } : { kind: 'blocked' }
+        return this.canEnter(e, tile, dir) && !busy ? { kind: 'cross', map: n.map, x: nx, y: ny, tile, high } : { kind: 'blocked' }
       }
       return { kind: 'blocked' }
     }
-    const there = this.entityAt(x, y)
+    const high = this.level(e, dir, m, x, y)
+    if (high === null || (walled(m, e.x, e.y, dir) && !(e.high && high))) return { kind: 'blocked' }
+    const there = this.entityAt(x, y, high)
     if (there?.obj?.kind === 'character' && there.obj.obstacle === 'strength' && e === this.player && !there.mv && this.can('strength')) {
       const nx = x + dx, ny = y + dy
       const free = kindAt(this.p, m, nx, ny) === 'floor' || kindAt(this.p, m, nx, ny) === 'cave'
       return free && nx >= 0 && ny >= 0 && nx < m.w && ny < m.h && !this.entityAt(nx, ny) && !this.objectAt(nx, ny, 'door') ? { kind: 'push', e: there } : { kind: 'blocked' }
     }
-    if (there || (e !== this.player && this.player.x === x && this.player.y === y)) return { kind: 'blocked' }
-    const tile = kindAt(this.p, m, x, y)
+    if (there || (e !== this.player && this.player.x === x && this.player.y === y && (!bridgeAt(m, x, y) || this.player.high === high))) return { kind: 'blocked' }
+    const tile = kindAt(this.p, m, x, y, high)
     if (LEDGE[tile] === dir) {
       const lx = x + dx, ly = y + dy
       const land = kindAt(this.p, m, lx, ly)
@@ -158,12 +186,13 @@ export class World {
     if (e === this.player && pal && (pal.x !== e.x || pal.y !== e.y)) {
       const px = e.x - pal.x, py = e.y - pal.y
       // Left behind by a warp or an event: it catches up at once.
-      if (Math.abs(px) + Math.abs(py) > 2) Object.assign(pal, { x: e.x, y: e.y, mv: null })
+      if (Math.abs(px) + Math.abs(py) > 2) Object.assign(pal, { x: e.x, y: e.y, mv: null, high: e.high })
       else {
         pal.dir = Math.abs(px) > Math.abs(py) ? (px > 0 ? 'right' : 'left') : py > 0 ? 'down' : 'up'
-        Object.assign(pal, { x: e.x, y: e.y, foot: pal.foot ? 0 : 1, mv: { dx: px, dy: py, t: 0, total: frames, hop: Math.abs(px) + Math.abs(py) > 1 } })
+        Object.assign(pal, { x: e.x, y: e.y, high: e.high, foot: pal.foot ? 0 : 1, mv: { dx: px, dy: py, t: 0, total: frames, hop: Math.abs(px) + Math.abs(py) > 1 } })
       }
     }
+    e.high = !!this.level(e, dir, this.map, e.x + dx * k, e.y + dy * k)
     e.dir = dir
     e.x += dx * k
     e.y += dy * k
@@ -178,12 +207,12 @@ export class World {
       const o = e.obj
       if (o?.kind !== 'character' || !o.trainer || !this.p.trainers[o.trainer.id]?.party.length || this.s.beaten[o.trainer.id] || !this.present(e) || e.mv) continue
       const [dx, dy] = DELTA[e.dir], wet = this.wet(e)
-      if (wet !== this.wet(this.player)) continue
+      if (wet !== this.wet(this.player) || e.high !== this.player.high) continue
       for (let i = 1; i <= o.trainer.sight; i++) {
         const x = e.x + dx * i, y = e.y + dy * i
         if (x === this.player.x && y === this.player.y) { out.push({ e, steps: i - 1 }); break }
-        const k = kindAt(this.p, this.map, x, y)
-        if (!(wet ? k === 'water' : passable(k)) || this.entityAt(x, y)) break
+        const k = kindAt(this.p, this.map, x, y, e.high)
+        if (!(wet ? isWater(k) && k !== 'waterfall' : passable(k)) || this.entityAt(x, y, e.high) || walled(this.map, x - dx, y - dy, e.dir)) break
       }
     }
     return out.sort((a, b) => a.steps - b.steps)
@@ -191,7 +220,7 @@ export class World {
 
   /** Something wild appears? `random` returns 0..1. */
   rollEncounter(tile: TileKind, random: () => number, sure = false): { species: string; level: number } | null {
-    const { rate, list } = (tile === 'water' ? this.map.water : tile === 'grass' || tile === 'cave' ? (this.map.night?.list.length && timeOfDay(hourOf(this.s)) === 'night' ? this.map.night : this.map.encounters) : null) ?? { rate: 0, list: [] }
+    const { rate, list } = (isWater(tile) && tile !== 'waterfall' ? this.map.water : tile === 'grass' || tile === 'cave' ? (this.map.night?.list.length && timeOfDay(hourOf(this.s)) === 'night' ? this.map.night : this.map.encounters) : null) ?? { rate: 0, list: [] }
     if (!list.length || (!sure && random() * 100 >= rate)) return null
     const wild = this.pick(list, random)
     // Repellent only holds off those weaker than whoever leads.

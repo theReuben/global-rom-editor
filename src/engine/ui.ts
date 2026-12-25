@@ -88,6 +88,7 @@ const FIELD_HINT: Record<FieldMove, string> = {
   waterfall: 'Surf up to a waterfall to use this.',
   cut: 'Stand facing something you could cut down to use this.',
   rocksmash: 'Stand facing something you could break to use this.',
+  dive: 'Surf over deep water and press the button to go under.',
   strength: 'With this you can push heavy things out of the way.',
   fly: '', flash: '', dig: '', teleport: '', sweetscent: '',
 }

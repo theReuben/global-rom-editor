@@ -27,6 +27,20 @@ export type TileKind =
   | 'ledge-right'
   /** Solid, but you can talk to someone standing behind it. */
   | 'counter'
+  /** Water you can dive into, where the map leads somewhere below. */
+  | 'deep'
+  /** You slide on in the same direction until something stops you. */
+  | 'ice'
+  /** Carries whoever stands on it; on water, a current. */
+  | `push-${Dir}`
+  | `current-${Dir}`
+  /** Sends you spinning until you hit a wall or a stopping tile. */
+  | `spin-${Dir}`
+  | 'spin-stop'
+  /** Cracks under the first step and gives way under the second. */
+  | 'thin'
+  /** Gives way at once, unless you ride across it. */
+  | 'cracked'
 
 export const TILE_KINDS: { id: TileKind; label: string; hint: string }[] = [
   { id: 'floor', label: 'Walkable', hint: 'Anyone can walk here' },
@@ -39,7 +53,18 @@ export const TILE_KINDS: { id: TileKind; label: string; hint: string }[] = [
   { id: 'ledge-left', label: 'Ledge ←', hint: 'Can only be hopped to the left' },
   { id: 'ledge-right', label: 'Ledge →', hint: 'Can only be hopped to the right' },
   { id: 'counter', label: 'Counter', hint: 'Solid, but you can talk across it' },
+  { id: 'deep', label: 'Deep water', hint: 'Water you can also dive into (see Map settings)' },
+  { id: 'ice', label: 'Ice', hint: 'You slide until something stops you' },
+  ...ways('push', 'Moving floor', 'Carries you along'),
+  ...ways('current', 'Current', 'Water that sweeps you along'),
+  ...ways('spin', 'Spinner', 'Sends you spinning until you hit a wall or a stopping tile'),
+  { id: 'spin-stop', label: 'Spinner stop', hint: 'Walkable; ends a spin' },
+  { id: 'thin', label: 'Thin floor', hint: 'Cracks at the first step, gives way at the second' },
+  { id: 'cracked', label: 'Cracked floor', hint: 'Gives way at once, unless you cycle across' },
 ]
+function ways<K extends 'push' | 'current' | 'spin'>(k: K, label: string, hint: string): { id: `${K}-${Dir}`; label: string; hint: string }[] {
+  return (['up', 'down', 'left', 'right'] as Dir[]).map((d) => ({ id: `${k}-${d}` as const, label: `${label} ${{ up: '↑', down: '↓', left: '←', right: '→' }[d]}`, hint }))
+}
 
 export type LayerName = 'ground' | 'detail' | 'over'
 export const LAYERS: LayerName[] = ['ground', 'detail', 'over']
@@ -117,7 +142,7 @@ interface ObjectBase {
 }
 /** Moves that do something outside battle. A tool item can stand in for each. */
 export const FIELD_MOVES = [{ id: 'surf', name: 'Surf' }, { id: 'waterfall', name: 'Waterfall' }, { id: 'cut', name: 'Cut' }, { id: 'rocksmash', name: 'Rock Smash' }, { id: 'strength', name: 'Strength' },
-  { id: 'fly', name: 'Fly' }, { id: 'flash', name: 'Flash' }, { id: 'dig', name: 'Dig' }, { id: 'teleport', name: 'Teleport' }, { id: 'sweetscent', name: 'Sweet Scent' }] as const
+  { id: 'fly', name: 'Fly' }, { id: 'flash', name: 'Flash' }, { id: 'dig', name: 'Dig' }, { id: 'teleport', name: 'Teleport' }, { id: 'sweetscent', name: 'Sweet Scent' }, { id: 'dive', name: 'Dive' }] as const
 export type FieldMove = (typeof FIELD_MOVES)[number]['id']
 export type Obstacle = 'cut' | 'rocksmash' | 'strength'
 
@@ -183,6 +208,8 @@ export const WEATHERS = [
 ] as const
 export type Weather = (typeof WEATHERS)[number]['id']
 
+export interface Below { map: string; at?: { x: number; y: number } }
+
 export interface GameMap {
   id: string
   name: string
@@ -191,8 +218,14 @@ export interface GameMap {
   /** Tileset ids; cells refer to them by position. */
   tilesets: string[]
   layers: Record<LayerName, number[]>
-  /** Per-cell override: 0 = follow the tiles, 1 = solid, 2 = walkable. */
+  /**
+   * Per-cell override: 0 = follow the tiles, 1 = solid, 2 = walkable,
+   * 3 = a bridge walked over from left to right, 4 = one from top to bottom.
+   * Others can pass underneath a bridge, on whatever the tiles are.
+   */
   solid: number[]
+  /** Sides nobody can cross, by cell: 1 = its right side, 2 = its bottom. */
+  edges?: Record<number, number>
   /** What fills the view beyond the edge of the map. */
   border: number
   objects: MapObject[]
@@ -213,6 +246,12 @@ export interface GameMap {
   dark?: boolean
   /** Where players flying here land; left out, outside a place that heals; null, nowhere. */
   landing?: { x: number; y: number } | null
+  /** Where diving in deep water leads; the same spot there unless one is given. */
+  dive?: Below
+  /** This place is under water, and this is what's above. */
+  surface?: Below
+  /** Where you land when the floor gives way. */
+  hole?: Below
   /** Replaces the wild Pokémon on land after dark. */
   night?: { rate: number; list: Encounter[] }
 }
@@ -708,15 +747,32 @@ export function emptyMap(id: string, name: string, w: number, h: number, tileset
   }
 }
 
-export const isWater = (k: TileKind) => k === 'water' || k === 'waterfall'
+export const isWater = (k: TileKind) => k === 'water' || k === 'waterfall' || k === 'deep' || k.startsWith('current-')
 
 /** Every list of wild Pokémon a map has. */
 export const wildLists = (m: GameMap): Encounter[][] => [m.encounters.list, m.night?.list ?? [], m.water?.list ?? [], m.fishing ?? []]
 
-/** Behaviour of a cell: the topmost tile with an opinion wins; `solid` overrides. */
-export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
+/** Where the side of a cell is kept: the cell and the bit. */
+export const sideOf = (m: GameMap, x: number, y: number, d: Dir): [number, number] => [(d === 'up' ? y - 1 : y) * m.w + (d === 'left' ? x - 1 : x), d === 'left' || d === 'right' ? 1 : 2]
+/** Is there something between this cell and the next one that way? */
+export function walled(m: GameMap, x: number, y: number, d: Dir): boolean {
+  if (!m.edges || x + DELTA[d][0] < 0 || y + DELTA[d][1] < 0) return false
+  const [i, bit] = sideOf(m, x, y, d)
+  return !!((m.edges[i] ?? 0) & bit)
+}
+/** Which way a bridge on this cell is walked, if there is one. */
+export const bridgeAt = (m: GameMap, x: number, y: number): 'across' | 'along' | null => {
+  const v = x < 0 || y < 0 || x >= m.w || y >= m.h ? 0 : m.solid[y * m.w + x]
+  return v === 3 ? 'across' : v === 4 ? 'along' : null
+}
+/** Do you get onto a bridge like this going this way, rather than under it? */
+export const onto = (b: 'across' | 'along', d: Dir) => (b === 'across') === (d === 'left' || d === 'right')
+
+/** Behaviour of a cell: the topmost tile with an opinion wins; `solid` overrides. `high` is up on a bridge. */
+export function kindAt(p: Project, m: GameMap, x: number, y: number, high = false): TileKind {
   if (x < 0 || y < 0 || x >= m.w || y >= m.h) return 'wall'
   const i = y * m.w + x
+  if (high && m.solid[i] >= 3) return 'floor'
   if (m.solid[i] === 1) return 'wall'
   let kind: TileKind = 'floor'
   for (const layer of ['ground', 'detail'] as const) {

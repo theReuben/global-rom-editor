@@ -4,6 +4,7 @@
  * the ROM editor's own adapters; anything they can't confirm is left out and
  * noted, never guessed.
  */
+import { layGround } from './ground'
 import { Dex } from '@pkmn/sim'
 import { buildAdapter } from '../core/games'
 import type { EvolutionEntry, GameAdapter, RenderedImage } from '../core/games/schema'
@@ -403,7 +404,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       const kind = bytes[r.header + 0x17], indoor = kind === 8 || kind === 9, id = idOf(r.key), base = r.area || `Map ${r.key}`, nth = (used.get(base) ?? 0) + 1
       used.set(base, nth)
       const m: GameMap = { ...emptyMap(id, nth > 1 ? `${base} ${nth}` : base, r.w, r.h, r.p.ids[0]), tilesets: r.p.ids, indoor, backdrop: indoor ? 'indoor' : kind === 4 ? 'cave' : 'field', music: heard.id(mapSong(bytes, r.header, family)), ...skyAt(r.header), objects: [], connections: {} }
-      r.grid.forEach((v, i) => { const k = r.p.look(v & 0x3ff); m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0; m.layers.detail[i] = 0; m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0; m.solid[i] = sheets.mark(r.p, k, (v & 0xc00) !== 0) })
+      layGround(m, r.p, r.grid, sheets)
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0
       // Some places keep people waiting beyond the edge for a scene.

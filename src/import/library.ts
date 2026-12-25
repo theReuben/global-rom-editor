@@ -61,6 +61,8 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       for (const x of m.tilesets) add('tilesets', x)
       add('audio', m.music)
       add('art', m.scene)
+      // Caves underneath and places under the sea come too.
+      for (const b of [m.dive, m.hole]) add('maps', b?.map)
       for (const l of wildLists(m)) for (const e of l) add('species', e.species)
       for (const o of m.objects) {
         if (o.kind === 'item') add('items', o.item)
@@ -77,7 +79,8 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
 
 /** The map as it can be in this game: links to places that aren't here are left open. */
 function linked(m: GameMap, maps: Table): GameMap {
-  return { ...m, connections: Object.fromEntries(Object.entries(m.connections).filter(([, c]) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
+  const { dive, surface, hole, ...rest } = m, below = Object.fromEntries(Object.entries({ dive, surface, hole }).filter(([, b]) => b && maps[b.map]))
+  return { ...rest, ...below, connections: Object.fromEntries(Object.entries(m.connections).filter(([, c]) => maps[c.map])), objects: m.objects.map((o) => (o.kind === 'door' && o.to && !maps[o.to.map] ? { ...o, to: null } : o)) }
 }
 /** Joins places up again when both ends have arrived, without touching links the maker made. */
 function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): GameMap {
@@ -90,7 +93,9 @@ function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): Gam
     same = false
     return { ...o, to: was.to }
   }) as GameMap['objects']
-  return same ? m : { ...m, connections, objects }
+  const below: Partial<GameMap> = {}
+  for (const k of ['dive', 'surface', 'hole'] as const) { const b = from[k]; if (!m[k] && b && fresh.has(b.map) && maps[b.map]) { below[k] = b; same = false } }
+  return same ? m : { ...m, ...below, connections, objects }
 }
 /** All assets. Maps are left for people to choose: there are hundreds, and they'd swamp a game. What only maps use waits for them. */
 export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && ((k !== 'tilesets' && k !== 'audio') || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))

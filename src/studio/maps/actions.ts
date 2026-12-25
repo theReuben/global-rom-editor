@@ -1,7 +1,7 @@
 /** Edits the map view can make, each a single undo step. */
 import { addBuilding, brush as paint, newObjectId, placeStamp, rectCells, setsOf, slotFor } from '../../engine/build'
 import { copyArea, pasteArea, type Clip } from '../../engine/area'
-import { cell, cellSlot, cellTile, type GameMap, type MapObject, type Project } from '../../engine/project'
+import { cell, cellSlot, cellTile, DELTA, sideOf, type Dir, type GameMap, type MapObject, type Project } from '../../engine/project'
 import { eraseCells, floodCells, terrainSet } from '../../engine/terrain'
 import { edit, editMap, select, studio } from '../store'
 import { toast } from '../ui'
@@ -67,6 +67,16 @@ export function erase(map: string, cells: Cells, key: string) {
 }
 export function setWalk(map: string, cells: Cells, value: number, key: string) {
   editMap('Change walkable tiles', map, (m) => { for (const [x, y] of cells) if (x >= 0 && y >= 0 && x < m.w && y < m.h) m.solid[y * m.w + x] = value }, key)
+}
+
+/** Closes or opens one side of a tile. */
+export function setEdge(map: string, x: number, y: number, d: Dir) {
+  editMap('Change walkable tiles', map, (m) => {
+    const [nx, ny] = [x + DELTA[d][0], y + DELTA[d][1]]
+    if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h) return
+    const [i, bit] = sideOf(m, x, y, d), v = ((m.edges ??= {})[i] ?? 0) ^ bit
+    if (v) m.edges[i] = v; else delete m.edges[i]
+  })
 }
 
 /** Puts an object, building or thing on the map; the drop end of drag and drop. */

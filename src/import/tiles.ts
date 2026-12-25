@@ -9,10 +9,17 @@ import { writePng } from './png'
 import type { PackFiles } from './pack'
 
 export const BACK: Record<Dir, Dir> = { up: 'down', down: 'up', left: 'right', right: 'left' }
-const GRASS = new Set(['TALL_GRASS', 'LONG_GRASS', 'ASHGRASS', 'CYCLING_ROAD_PULL_DOWN_GRASS']), CAVE = new Set(['CAVE', 'DEEP_SAND', 'INDOOR_ENCOUNTER', 'FOOTPRINTS'])
-const WATER = /^(POND_WATER|INTERIOR_DEEP_WATER|DEEP_WATER|WATERFALL|SOOTOPOLIS_DEEP_WATER|OCEAN_WATER|NO_SURFACING|SEAWEED|SEAWEED_NO_SURFACING|(EAST|WEST|NORTH|SOUTH)WARD_CURRENT|FAST_WATER|CYCLING_ROAD_WATER)$/
-export const kindOf = (b: string): TileKind =>
-  GRASS.has(b) ? 'grass' : CAVE.has(b) ? 'cave' : b === 'WATERFALL' ? 'waterfall' : WATER.test(b) ? 'water' : b === 'COUNTER' ? 'counter' : /^JUMP_SOUTH/.test(b) ? 'ledge-down' : b === 'JUMP_WEST' ? 'ledge-left' : b === 'JUMP_EAST' ? 'ledge-right' : /^JUMP_/.test(b) ? 'wall' : 'floor'
+const GRASS = new Set(['TALL_GRASS', 'LONG_GRASS', 'ASHGRASS', 'CYCLING_ROAD_PULL_DOWN_GRASS', 'SEAWEED', 'SEAWEED_NO_SURFACING']), CAVE = new Set(['CAVE', 'DEEP_SAND', 'INDOOR_ENCOUNTER', 'FOOTPRINTS'])
+const WATER = /^(POND_WATER|INTERIOR_DEEP_WATER|DEEP_WATER|WATERFALL|SOOTOPOLIS_DEEP_WATER|OCEAN_WATER|FAST_WATER|CYCLING_ROAD_WATER)$/
+const WAY: Record<string, Dir> = { EAST: 'right', WEST: 'left', NORTH: 'up', SOUTH: 'down', EASTWARD: 'right', WESTWARD: 'left', NORTHWARD: 'up', SOUTHWARD: 'down', RIGHT: 'right', LEFT: 'left', UP: 'up', DOWN: 'down' }
+/** Tiles that move people by themselves, from field_player_avatar.c. */
+function carries(b: string): TileKind | null {
+  const flow = /^(\w+WARD)_CURRENT$/.exec(b), walk = /^(?:WALK|SLIDE)_(NORTH|SOUTH|EAST|WEST)$/.exec(b), spin = /^SPIN_(RIGHT|LEFT|UP|DOWN)$/.exec(b)
+  return flow && WAY[flow[1]] ? `current-${WAY[flow[1]]}` : walk ? `push-${WAY[walk[1]]}` : spin ? `spin-${WAY[spin[1]]}`
+    : ({ ICE: 'ice', TRICK_HOUSE_PUZZLE_8_FLOOR: 'ice', STOP_SPINNING: 'spin-stop', THIN_ICE: 'thin', CRACKED_FLOOR: 'cracked', DEEP_WATER: 'deep', INTERIOR_DEEP_WATER: 'deep', SOOTOPOLIS_DEEP_WATER: 'deep' } as Record<string, TileKind>)[b] ?? null
+}
+export const kindOf = (b: string): TileKind => carries(b) ??
+  (GRASS.has(b) ? 'grass' : CAVE.has(b) ? 'cave' : b === 'WATERFALL' ? 'waterfall' : WATER.test(b) ? 'water' : b === 'COUNTER' ? 'counter' : /^JUMP_SOUTH/.test(b) ? 'ledge-down' : b === 'JUMP_WEST' ? 'ledge-left' : b === 'JUMP_EAST' ? 'ledge-right' : /^JUMP_/.test(b) ? 'wall' : 'floor')
 /** For exits you walk off: the way you press. */
 export function exitOf(b: string): Dir | null {
   const m = /^(?:(NORTH|SOUTH|EAST|WEST)_ARROW_WARP|WATER_(SOUTH)_ARROW_WARP|DEEP_(SOUTH)_WARP|(?:UP|DOWN)_(LEFT|RIGHT)_STAIR_WARP)$/.exec(b)
@@ -131,7 +138,7 @@ export class TileSheets {
   mark(p: Pair, k: Look | null, solid: boolean): number {
     const usual = k ? this.sheets.get(p.ids[k.slot])!.kinds.get(k.ground)! : 'wall'
     // Ledges, water and counters are solid in their own way.
-    return usual === 'floor' || usual === 'grass' || usual === 'cave' ? (solid ? 1 : 0) : usual === 'wall' && !solid ? 2 : 0
+    return usual === 'floor' || usual === 'grass' || usual === 'cave' || /^(ice|thin|cracked|push|spin)/.test(usual) ? (solid ? 1 : 0) : usual === 'wall' && !solid ? 2 : 0
   }
   finish(files: PackFiles, path: (id: string) => string): Record<string, Tileset> {
     const out: Record<string, Tileset> = {}

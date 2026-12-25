@@ -29,6 +29,8 @@ export interface GameState {
   /** Steps left before weak wild Pokémon come back. */
   repel?: number
   riding?: boolean
+  /** Up on a bridge. */
+  high?: boolean
   /** When each 'every so often' step last happened, in milliseconds. */
   timers?: Record<string, number>
   nursery?: Nursery

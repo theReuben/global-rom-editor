@@ -9,7 +9,7 @@ import { Inspector, MapSettings } from './Inspector'
 import { MapCanvas } from './MapCanvas'
 import { Palette } from './Palette'
 import { World } from './World'
-import { setTool, useTool, type Tool } from './tool'
+import { EDGE, setTool, useTool, type Tool } from './tool'
 
 const TOOLS: { id: Tool; name: string; icon: string; key: string; hint: string }[] = [
   { id: 'select', name: 'Select', icon: 'cursor', key: 'V', hint: 'Click to select, drag to move. Drag over empty tiles to pick an area to copy.' },
@@ -19,6 +19,14 @@ const TOOLS: { id: Tool; name: string; icon: string; key: string; hint: string }
   { id: 'erase', name: 'Erase', icon: 'eraser', key: 'E', hint: 'Drag to remove scenery. People and events stay.' },
   { id: 'walk', name: 'Walkable', icon: 'walk', key: 'C', hint: 'Red blocks the player. Click a tile to switch between automatic, solid and walkable.' },
   { id: 'test', name: 'Play here', icon: 'play', key: 'T', hint: 'Click a tile to start playing from it.' },
+]
+
+const MARKS: { id: number | null; name: string; hint: string }[] = [
+  { id: null, name: 'Switch', hint: 'Each click changes a tile between automatic, solid and walkable.' },
+  { id: 0, name: 'Automatic', hint: 'Follow what the tile does.' }, { id: 1, name: 'Solid', hint: 'Nobody can stand here.' }, { id: 2, name: 'Walkable', hint: 'Can be walked on, whatever the tile is.' },
+  { id: 3, name: 'Bridge ↔', hint: 'A bridge walked over from left to right. Others can pass underneath. Paint the bridge itself on the “Above people” layer.' },
+  { id: 4, name: 'Bridge ↕', hint: 'A bridge walked over from top to bottom. Others can pass underneath. Paint the bridge itself on the “Above people” layer.' },
+  { id: EDGE, name: 'Side', hint: 'Click near the side of a tile to stop anyone crossing it, like the edge of a cliff. Click again to open it.' },
 ]
 
 export function MapsTab() {
@@ -43,8 +51,9 @@ export function MapsTab() {
         <IconButton icon="map" label="Show grid" active={v.grid} onClick={() => setTool({ grid: !v.grid })} />
         <Button small aria-label="Zoom out" disabled={v.zoom <= 0.5} onClick={() => setTool({ zoom: Math.max(0.5, v.zoom - 0.5) })}>−</Button><output aria-label="Zoom">{Math.round(v.zoom * 100)}%</output><Button small aria-label="Zoom in" disabled={v.zoom >= 6} onClick={() => setTool({ zoom: Math.min(6, v.zoom + 0.5) })}>+</Button>
       </div>
+      {v.tool === 'walk' && <div className="toolbar marks" role="group" aria-label="What a click does">{MARKS.map((k) => <button key={k.name} type="button" className={`toolbtn ${v.mark === k.id ? 'on' : ''}`} aria-pressed={v.mark === k.id} title={k.hint} onClick={() => setTool({ mark: k.id })}><span>{k.name}</span></button>)}</div>}
       <MapCanvas />
-      <p className="status">{v.tool === 'paint' && v.brush.kind === 'clip' ? 'Click to put down the copy. Press Escape when done.' : TOOLS.find((t) => t.id === v.tool)!.hint}</p>
+      <p className="status">{v.tool === 'paint' && v.brush.kind === 'clip' ? 'Click to put down the copy. Press Escape when done.' : v.tool === 'walk' && v.mark !== null ? MARKS.find((k) => k.id === v.mark)!.hint : TOOLS.find((t) => t.id === v.tool)!.hint}</p>
     </div>
     <aside className="side" aria-label={object ? 'Selected object' : 'Palette'}>
       {object ? <><button type="button" className="back" onClick={() => select(null)}><Icon name="left" size={15} />Palette</button><Inspector map={map} object={object} /></> : <>

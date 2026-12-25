@@ -4,6 +4,7 @@
  * DrawMetatile in its field_camera.c; which palettes and tiles belong to
  * which half of a tileset follows fieldmap.c.
  */
+import { layGround } from './ground'
 import { once } from './gifts'
 import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
@@ -221,13 +222,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     const scene = t.scene?.(j.battle_scene)
     if (scene) m.scene = scene
     const does = (x: number, y: number) => (x < 0 || y < 0 || x >= w || y >= h ? '' : (p.look(grid[y * w + x] & 0x3ff)?.does ?? ''))
-    for (let i = 0; i < w * h; i++) {
-      const k = p.look(grid[i] & 0x3ff)
-      m.layers.ground[i] = k ? cell(k.slot, k.ground) : 0
-      m.layers.detail[i] = 0
-      m.layers.over[i] = k && k.over >= 0 ? cell(k.slot, k.over) : 0
-      m.solid[i] = sheets.mark(p, k, (grid[i] & 0xc00) !== 0)
-    }
+    layGround(m, p, grid, sheets)
     const edge = await bytes(layouts.get(j.layout).border_filepath), be = edge && edge.length > 1 ? p.look(u16(edge)[0] & 0x3ff) : null
     m.border = be ? cell(be.slot, be.ground) : 0
 
@@ -279,7 +274,11 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (blocks.length) put({ kind: 'sign', name: 'Sign', x: e.x, y: e.y, script: blocks }, k)
     })
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
-    for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side && !m.connections[side]) m.connections[side] = { map: to.id, offset: Number(c.offset) } }
+    for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side && !m.connections[side]) m.connections[side] = { map: to.id, offset: Number(c.offset) }; if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
+    for (const [, how, where, x, y] of (await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*set(dive|hole)warp\s+(\w+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?/gm)) {
+      const to = raw.get(where), under = j.map_type === 'MAP_TYPE_UNDERWATER', k = how === 'hole' ? 'hole' : under ? 'surface' : 'dive'
+      if (to) m[k] ??= { map: to.id, ...(x ? { at: { x: Number(x), y: Number(y) } } : {}) }
+    }
 
     const all = wild.get(j.id)
     /** One row per Pokémon, however many slots it fills. */
@@ -296,7 +295,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       return { rate: Math.max(1, Math.round(((all?.[type]?.encounter_rate ?? 0) * 1600) / 2880)), list: [...by.values()] }
     }
     if (all?.land_mons) m.encounters = table('land_mons')
-    if (all?.water_mons) m.water = table('water_mons')
+    if (all?.water_mons) { if (j.map_type === 'MAP_TYPE_UNDERWATER') m.encounters = table('water_mons'); else m.water = table('water_mons') }
     const rods = field('fishing_mons')?.groups
     if (all?.fishing_mons && rods) m.fishing = (['old_rod', 'good_rod', 'super_rod'] as const).flatMap((r, i) => table('fishing_mons', rods[r] ?? []).list.map((e) => ({ ...e, rod: (i + 1) as 1 | 2 | 3 })))
     maps[id] = m

@@ -12,8 +12,11 @@ export type Brush =
   | { kind: 'object'; object: ObjectKind; sprite?: string }
 export type Tool = 'select' | 'paint' | 'rect' | 'fill' | 'erase' | 'walk' | 'test'
 
-interface View { tool: Tool; brush: Brush; zoom: number; grid: boolean; panel: 'palette' | 'map'; /** Tiles picked out with the select tool. */ area: (Area & { map: string }) | null }
-let view: View = { tool: 'select', brush: { kind: 'terrain', tileset: 'outdoors', id: 'path' }, zoom: 2, grid: false, panel: 'palette', area: null }
+/** The walkable tool's mark for closing a side of a tile. */
+export const EDGE = 9
+
+interface View { tool: Tool; brush: Brush; zoom: number; grid: boolean; panel: 'palette' | 'map'; /** What the walkable tool leaves behind; null goes through the first three. */ mark: number | null; /** Tiles picked out with the select tool. */ area: (Area & { map: string }) | null }
+let view: View = { tool: 'select', brush: { kind: 'terrain', tileset: 'outdoors', id: 'path' }, zoom: 2, grid: false, panel: 'palette', mark: null, area: null }
 const subs = new Set<() => void>()
 export const tool = () => view
 export function setTool(over: Partial<View>) { view = { ...view, ...over }; subs.forEach((f) => f()) }

@@ -5,9 +5,9 @@ import { TILE, type MapObject } from '../../engine/project'
 import { edit, editMap, onImage, sealHistory, select, studio, useStudio } from '../store'
 import { Icon, Popover } from '../ui'
 import { playFrom } from '../play'
-import { clearArea, copy, deleteObject, drop, duplicateObject, erase, fillFrom, hasClip, holdClip, paintArea, paintCells, setWalk } from './actions'
+import { clearArea, copy, deleteObject, drop, duplicateObject, erase, fillFrom, hasClip, holdClip, paintArea, paintCells, setEdge, setWalk } from './actions'
 import { drawClip, drawKinds, drawMap, drawObject, drawStamp, drawTile } from './draw'
-import { dragging, DRAG_TYPE, setTool, tool, useTool, type Brush } from './tool'
+import { dragging, DRAG_TYPE, EDGE, setTool, tool, useTool, type Brush } from './tool'
 
 const PAD = 6 * TILE
 type Drag =
@@ -209,7 +209,11 @@ export function MapCanvas() {
       case 'erase': erase(m.id, [at], key); return setDrag({ mode: 'stroke', key, last: at, value: 0 })
       case 'walk': {
         if (!inside) return
-        const value = (m.solid[y * m.w + x] + 1) % 3
+        if (view.mark === EDGE) {
+          const r = e.currentTarget.getBoundingClientRect(), fx = (e.clientX - r.left) / (r.width / m.w) - x - 0.5, fy = (e.clientY - r.top) / (r.height / m.h) - y - 0.5
+          return setEdge(m.id, x, y, Math.abs(fx) > Math.abs(fy) ? (fx > 0 ? 'right' : 'left') : fy > 0 ? 'down' : 'up')
+        }
+        const value = view.mark ?? (m.solid[y * m.w + x] + 1) % 3
         setWalk(m.id, [at], value, key)
         return setDrag({ mode: 'stroke', key, last: at, value })
       }

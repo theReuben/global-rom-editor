@@ -57,6 +57,7 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
   }
   m.layers = { ground: move(m.layers.ground, fill), detail: move(m.layers.detail, 0), over: move(m.layers.over, 0) }
   m.solid = move(m.solid, 0)
+  if (m.edges) m.edges = Object.fromEntries(Object.entries(m.edges).map(([i, v]): [number, number, number] => [(Number(i) % m.w) + dx, Math.floor(Number(i) / m.w) + dy, v]).filter(([x, y]) => x >= 0 && y >= 0 && x < w && y < h).map(([x, y, v]) => [y * w + x, v]))
   m.w = w; m.h = h
   for (const o of m.objects) { o.x += dx; o.y += dy }
   m.objects = m.objects.filter((o) => o.x >= 0 && o.y >= 0 && o.x < w && o.y < h)
@@ -64,6 +65,7 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
   // Everything that points at this map moves with it.
   for (const other of Object.values(p.maps))
     for (const o of other.objects) if (o.kind === 'door' && o.to?.map === m.id) { o.to.x += dx; o.to.y += dy }
+  for (const other of Object.values(p.maps)) for (const b of [other.dive, other.surface, other.hole]) if (b?.map === m.id && b.at) b.at = { x: b.at.x + dx, y: b.at.y + dy }
   if (p.start.map === m.id) { p.start.x += dx; p.start.y += dy }
 }
 
@@ -88,6 +90,7 @@ export function removeMap(p: Project, id: string) {
   p.mapOrder = p.mapOrder.filter((m) => m !== id)
   for (const m of Object.values(p.maps)) {
     for (const e of Object.keys(m.connections) as Edge[]) if (m.connections[e]?.map === id) delete m.connections[e]
+    for (const k of ['dive', 'surface', 'hole'] as const) if (m[k]?.map === id) delete m[k]
     for (const o of m.objects) if (o.kind === 'door' && o.to?.map === id) o.to = null
   }
   if (p.start.map === id) {

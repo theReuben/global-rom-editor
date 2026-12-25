@@ -428,7 +428,7 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   // battle_script_commands.c: Great ×1.5, Ultra ×2, Master always.
   const BALLS: Record<string, number> = { greatball: 1.5, ultraball: 2, masterball: 255 }
   // Always worth having: rods, and what teaches the moves that open up the map.
-  for (const k of ['BICYCLE', 'BIKE', 'MACH_BIKE', 'ACRO_BIKE', 'OLD_ROD', 'GOOD_ROD', 'SUPER_ROD', 'HM_SURF', 'HM_WATERFALL', 'HM_CUT', 'HM_ROCK_SMASH', 'HM_STRENGTH']) if (!itemsUsed.has(`ITEM_${k}`)) itemsUsed.set(`ITEM_${k}`, 'found')
+  for (const k of ['BICYCLE', 'BIKE', 'MACH_BIKE', 'ACRO_BIKE', 'OLD_ROD', 'GOOD_ROD', 'SUPER_ROD', 'HM_SURF', 'HM_DIVE', 'HM_WATERFALL', 'HM_CUT', 'HM_ROCK_SMASH', 'HM_STRENGTH']) if (!itemsUsed.has(`ITEM_${k}`)) itemsUsed.set(`ITEM_${k}`, 'found')
   const stones = new Set(Object.values(species).flatMap((s) => s.mega?.map((m) => m.item) ?? []))
   /** What it does out in the world, from the function items.h names. */
   const outside = (k: string, f: Map<string, Tok[]>): Item['effect'] | null => {
