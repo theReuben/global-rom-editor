@@ -1,0 +1,27 @@
+/** What the mouse does on the map. Kept outside React so painting stays quick. */
+import { useSyncExternalStore } from 'react'
+import type { ObjectKind } from '../../engine/project'
+
+export type Brush =
+  | { kind: 'terrain'; tileset: string; id: string }
+  | { kind: 'stamp'; tileset: string; id: string }
+  | { kind: 'tiles'; tileset: string; tile: number; w: number; h: number; layer: 'ground' | 'detail' | 'over' }
+  | { kind: 'object'; object: ObjectKind; sprite?: string }
+export type Tool = 'select' | 'paint' | 'rect' | 'fill' | 'erase' | 'walk' | 'test'
+
+interface View { tool: Tool; brush: Brush; zoom: number; grid: boolean; panel: 'palette' | 'map' }
+let view: View = { tool: 'select', brush: { kind: 'terrain', tileset: 'outdoors', id: 'path' }, zoom: 2, grid: false, panel: 'palette' }
+const subs = new Set<() => void>()
+export const tool = () => view
+export function setTool(over: Partial<View>) { view = { ...view, ...over }; subs.forEach((f) => f()) }
+export const useTool = () => useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f) } }, () => view)
+
+/** The brush being dragged from the palette; drag events can't expose their data until dropped. */
+export const dragging: { brush: Brush | null } = { brush: null }
+export const DRAG_TYPE = 'application/x-studio-brush'
+
+/** Choosing a brush switches to a tool that can use it. */
+export function pickBrush(brush: Brush) {
+  const area = view.tool === 'rect' || view.tool === 'fill'
+  setTool({ brush, tool: area && (brush.kind === 'terrain' || brush.kind === 'tiles') ? view.tool : 'paint' })
+}
