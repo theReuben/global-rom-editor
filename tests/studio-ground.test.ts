@@ -2,7 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { emptyMap, kindAt, LAYERS, type Dir, type TileKind } from '../src/engine/project'
 import { connect, resizeMap } from '../src/engine/build'
 import { World, entity } from '../src/engine/world'
-import { newState } from '../src/engine/state'
+import { createMon } from '../src/engine/battle/mon'
+import { waysUp } from '../src/import/maps'
+import { holds, newState } from '../src/engine/state'
 import { gatesOf, groundRoutine, puzzlesOf } from '../src/import/puzzles'
 import { layGround } from '../src/import/ground'
 import { starterProject } from '../src/starter'
@@ -60,6 +62,24 @@ describe('ground that moves you', () => {
       for (let i = 0; i < 60 && g.game.s.map !== to; i++) { (g as any).key('keydown', 'KeyZ'); await g.run(3); (g as any).key('keyup', 'KeyZ'); await g.run(20) }
       expect(g.game.s.map).toBe(to)
     }
+  })
+  it('comes up somewhere else from a spot that has its own way up', async () => {
+    const { p } = room(['ddd'])
+    p.maps.cave = { ...emptyMap('cave', 'Cave', 3, 1, 'k'), layers: structuredClone(p.maps.room.layers), dive: { map: 'sea', at: { x: 2, y: 0 } } }
+    p.maps.sea = emptyMap('sea', 'Sea', 3, 1, 'k')
+    waysUp(p.maps, new Map([['sea', [{ map: 'room', at: { x: 1, y: 0 } }, { map: 'cave', at: { x: 1, y: 0 } }]]]))
+    expect(p.maps.sea.surface).toEqual({ map: 'room', at: { x: 1, y: 0 }, also: [{ x: 2, y: 0, map: 'cave', at: { x: 1, y: 0 } }] })
+    for (const [x, to] of [[0, 'room'], [2, 'cave']] as const) {
+      p.start = { ...p.start, map: 'sea', x, y: 0 }
+      g = new Player(p, {}); await g.run(30)
+      for (let i = 0; i < 60 && g.game.s.map === 'sea'; i++) { (g as any).key('keydown', 'KeyZ'); await g.run(3); (g as any).key('keyup', 'KeyZ'); await g.run(20) }
+      expect(g.game.s.map).toBe(to)
+    }
+  })
+  it('knows who leads the party and who comes last', () => {
+    const { p } = room(['..']), s = newState(p), [a, b] = Object.keys(p.species)
+    s.party = [createMon(p, a, 5, () => 5), createMon(p, b, 5, () => 5)]
+    expect([holds(s, { kind: 'first', id: a, value: true, and: [{ kind: 'last', id: b, value: true }] }), holds(s, { kind: 'first', id: b, value: true }), holds(s, { kind: 'last', id: a, value: false })]).toEqual([true, false, true])
   })
 })
 

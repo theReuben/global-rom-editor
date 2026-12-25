@@ -79,8 +79,8 @@ class Scripts {
     if (!a) return ''
     let s = ''
     for (let i = a[1]; i < a[0].length; i++) {
-      const m = /^\.string\s+"(.*)"$/.exec(a[0][i])
-      if (m) { s += m[1]; if (/\$$/.test(m[1])) break } else if (s || !/^(\.|$|#)/.test(a[0][i])) break
+      const m = /^\.(?:string|braille)\s+"(.*)"$/.exec(a[0][i])
+      if (m) { s += m[1]; if (/\$$/.test(m[1])) break } else if (s || !/^(\.|$|#|brailleformat)/.test(a[0][i])) break
     }
     if (fill) s = s.replace(/\{(STR_VAR_\d)\}/g, (_, k) => fill(k) || '…').replace(/\{RIVAL\}/g, '{text:ex-rival}').replace(/\{B_\w+\}/g, '…')
     // Words filled in by code we don't run would leave holes.
@@ -163,6 +163,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   const { read, bytes, note } = t
   const json = async (p: string) => { try { return JSON.parse(await read(p)) } catch { return null } }
   const layouts = new Map<string, any>(((await json('data/layouts/layouts.json'))?.layouts ?? []).filter((l: any) => l?.id).map((l: any) => [l.id, l]))
+  const ups = new Map<string, { map: string; at?: { x: number; y: number } }[]>()
   if (!layouts.size) return { maps, tilesets, switches, story }
 
   /* Tile pictures */
@@ -327,6 +328,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side) m.connections = joinUp([...joins(m), { edge: side, map: to.id, offset: Number(c.offset) }]); if (to && c.direction === 'dive') m.dive = { map: to.id }; if (to && c.direction === 'emerge') m.surface = { map: to.id } }
     for (const [, how, where, x, y] of (await read(`data/maps/${name}/scripts.inc`)).matchAll(/^\s*set(dive|hole)warp\s+(\w+)(?:\s*,\s*(\d+)\s*,\s*(\d+))?/gm)) {
       const to = raw.get(where), under = j.map_type === 'MAP_TYPE_UNDERWATER', k = how === 'hole' ? 'hole' : under ? 'surface' : 'dive'
+      if (to && k === 'surface') ups.set(m.id, [...(ups.get(m.id) ?? []), { map: to.id, ...(x ? { at: { x: Number(x), y: Number(y) } } : {}) }])
       if (to) m[k] ??= { map: to.id, ...(x ? { at: { x: Number(x), y: Number(y) } } : {}) }
     }
     const said = await read(`data/maps/${name}/scripts.inc`), falls = raw.get(/^\s*warphole\s+(MAP_\w+)/m.exec(said)?.[1] ?? '')
@@ -361,6 +363,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   // A few maps have nothing in one of their two halves.
   for (const m of Object.values(maps)) if (m.tilesets.some((x) => !tilesets[x])) { note('Maps that couldn’t be read', m.name); delete maps[m.id] }
   for (const k of Object.keys(story.objects)) if (!maps[k]) delete story.objects[k]
+  waysUp(maps, ups)
   return { maps, tilesets, switches, story }
 }
 
@@ -648,6 +651,7 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   for (const k of [...values.keys(), ...cpp.macros.keys()]) if (/^OBJ_EVENT_GFX_(?!VAR_)/.test(k)) { const n = number(k), c = n === null || gfx.has(n) ? '' : t.character(k); if (c) gfx.set(n!, c) }
 
   const finish = async () => {
+    openRuins(story)
     for (const [k, text] of lost) if (/^I lost!$/.test(t.trainers[k].defeat)) t.trainers[k].defeat = text
     const name = (f: string) => `ex-${f.toLowerCase().replace(/^flag_/, '').replace(/_/g, '-')}`
     for (const f of hidden) if (story.switches[name(f)]) story.on.push(name(f))
@@ -669,3 +673,37 @@ export async function storyteller({ t, story, shared, raw, sheets, hidden, given
   return { map, finish, number }
 }
 const title = (x: string, c: Cpp) => { const s = c.name(c.expand([x])).replace('SPECIES_', '').toLowerCase(); return s.replace(/^./, (y) => y.toUpperCase()) }
+
+/** Walls that open once you do what's written on them; the originals watch for it in code. */
+const WALLS: Record<string, [move: string, name: string]> = {
+  'ex-sys-braille-dig': ['dig', 'Dig'], 'ex-sys-regirock-puzzle-completed': ['rocksmash', 'Rock Smash'], 'ex-sys-registeel-puzzle-completed': ['flash', 'Flash'],
+  'ex-sys-braille-strength': ['strength', 'Strength'], 'ex-sys-braille-fly': ['fly', 'Fly'], 'ex-sys-braille-wait': ['', ''], 'ex-sys-braille-regice-completed': ['', ''],
+}
+/** The corners of a lap around the small ruin, close to its wall. */
+const LAP = [[12, 22], [13, 25], [8, 29], [3, 25]]
+function openRuins(story: StoryPack) {
+  for (const [map, list] of Object.entries(story.objects)) for (const o of [...list]) {
+    if (o.kind !== 'sign') continue
+    const find = (l: Block[]): Extract<Block, { t: 'if' }> | undefined => { for (const b of l) if (b.t === 'if' && b.cond.kind === 'switch' && WALLS[b.cond.id] && b.cond.value !== false && b.then.some((x) => x.t === 'say')) return b; return undefined }
+    const wall = find(o.script)
+    if (!wall) continue
+    const [move, name] = WALLS[wall.cond.id], done = wall.cond.id
+    // Coming in again is what shows the way through.
+    const open: Block[] = [{ t: 'switch', id: done, on: true }, { t: 'shake', ms: 700 }, { t: 'fade', to: 'black', ms: 200 }, { t: 'warp', map, x: o.x, y: o.y + 1, dir: 'up' }]
+    if (move) { wall.else.push({ t: 'if', cond: { kind: 'knows', id: move, value: true }, then: [{ t: 'ask', text: `Use ${name} here?`, yes: open, no: [] }], else: [] }); continue }
+    const laps = LAP.map((_, k) => `ex-lap-${k + 1}`)
+    laps.forEach((id, k) => {
+      story.switches[id] = `Ran past corner ${k + 1}`
+      list.push({ kind: 'trigger', id: `lap${k + 1}`, name: `Corner ${k + 1}`, x: LAP[k][0], y: LAP[k][1], w: 1, h: 1, once: false, when: 'step', script: [{ t: 'switch', id, on: true }], showIf: { kind: 'switch', id: done, value: false } })
+    })
+    wall.else.push({ t: 'if', cond: { kind: 'switch', id: laps[0], value: true, and: laps.slice(1).map((id) => ({ kind: 'switch' as const, id, value: true })) }, then: open, else: [] })
+    list.unshift({ kind: 'trigger', id: 'lap', name: 'Forget the lap', x: 0, y: 0, w: 1, h: 1, once: false, when: 'before', script: laps.map((id) => ({ t: 'switch' as const, id, on: false })), showIf: null })
+  }
+}
+/** Some places under water have two ways up: the spot below another room, and everywhere else. */
+export function waysUp(maps: Record<string, GameMap>, ups: Map<string, { map: string; at?: { x: number; y: number } }[]>) {
+  for (const [id, list] of ups) {
+    const m = maps[id], back = (b: { map: string }) => { const d = maps[b.map]?.dive; return d?.map === id && d.at ? d.at : null }, rest = list.filter((b) => !back(b)), some = list.filter(back)
+    if (m && list.length > 1 && rest.length && some.length) m.surface = { ...rest[0], also: some.map((b) => ({ ...back(b)!, ...b })) }
+  }
+}

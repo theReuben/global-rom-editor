@@ -126,6 +126,8 @@ function test(s: GameState, c: Condition): boolean {
     case 'money': return amount(s.money)
     case 'coins': return amount(s.coins ?? 0)
     case 'knows': return is(s.party.some((m) => m.egg === undefined && m.moves.some((x) => x.id === c.id)))
+    case 'first': return is(s.party.length > 0 && s.party[0].egg === undefined && s.party[0].species === c.id)
+    case 'last': { const m = s.party[s.party.length - 1]; return is(!!m && m.egg === undefined && m.species === c.id) }
     case 'owned': return amount(Object.keys(s.owned).length)
     case 'var': return amount(s.vars[c.id] ?? 0)
   }

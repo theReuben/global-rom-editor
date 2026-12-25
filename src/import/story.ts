@@ -64,7 +64,7 @@ const OPS: Record<string, string> = { eq: '=', ne: '!', lt: '<', le: '<=', gt: '
 const FACING: Record<string, Dir> = { DIR_SOUTH: 'down', DIR_NORTH: 'up', DIR_WEST: 'left', DIR_EAST: 'right', 1: 'down', 2: 'up', 3: 'left', 4: 'right' }
 const OUTCOME: Record<string, string> = { B_OUTCOME_WON: 'win', B_OUTCOME_LOST: 'lose', B_OUTCOME_DREW: 'lose', B_OUTCOME_RAN: 'run', B_OUTCOME_CAUGHT: 'caught', 1: 'win', 2: 'lose', 3: 'lose', 4: 'run', 7: 'caught' }
 /** Things that only matter to the original's own workings. */
-const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor braillemsgbox incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
+const QUIET = new Set(('lock lockall release releaseall waitmessage closemessage waitse waitfanfare waitmoncry waitstate waitdooranim waitbuttonpress waitbuttonpressorpress faceplayer textcolor closebraillemessage incrementgamestat famechecker nop savebgm copyobjectxytoperm showmoneybox hidemoneybox updatemoneybox showcoinsbox hidecoinsbox updatecoinsbox setrespawn setescapewarp setdivewarp setholewarp setwarp ' +
   'initrotatingtilepuzzle turnrotatingtileobjects freerotatingtilepuzzle ' +
   'register_matchcall waitfieldeffect setfieldeffectargument dofieldeffect dofieldeffectsparkle setobjectsubpriority resetobjectsubpriority erasebox drawbox hidemonpic setstepcallback lockfortrainer dotimebasedevents setflashlevel animateflash messageautoscroll createvobject turnvobject waitdoor selectapproachingtrainer initclock gettime cleartrainerflags_ fadescreenswapbuffers clearstepcallback setobjectasrespawn').split(' '))
 const SPECIAL_QUIET = /^(CableCar$|DrawWholeMapView|PlayerFaceTrainerAfterBattle|(Update|Remove|Spawn|Hide|Show)?FollowingPokemon|\w*CameraObject|Script_FacePlayer|Script_ClearHeldMovement|PlayTrainerEncounterMusic|SetTrainerFacingDirection|SetUnlockedPokedexFlags|WaitWeather|TurnOffTVScreen|TurnOnTVScreen|DoPCTurn\w+|CloseDept\w+|Set\w*Flags?|Loop\w+SE|InitBirchState|EnableNationalPokedex|ShowMapNamePopup|Buffer\w+|Get\w+String|TryUpdate\w+|UpdateFollowingPokemon|SavePlayerParty|LoadPlayerParty|ObjectEventInteraction\w+|SetHiddenItemFlag|Script_\w*Flavor\w*|SetCB2WhiteOut|DisableMsBoat|ResetTVShowState|CleanupLinkRoomState)$/
@@ -97,6 +97,8 @@ export class Story {
   /** A special took over a dark screen; the original brightens it again afterwards. */
   private dark = false
   private budget = 0
+  /** The last thing read from raised dots. */
+  private carved = ''
   private zone = ''
   private stack: string[] = []
   /** Pokémon readied by setwildbattle. */
@@ -105,7 +107,7 @@ export class Story {
 
   /** A whole script as an event. */
   event(label: string): Block[] {
-    this.budget = 900
+    this.budget = 4000
     this.dark = false
     this.stack = []
     const { list } = this.play(label, new Map(), 0)
@@ -348,6 +350,12 @@ export class Story {
           if (x !== null && y !== null && cells) push({ t: 'tile', x, y, cells })
           continue
         }
+        case 'braillemsgbox': case 'braillemessage': {
+          const said = this.t.text(a[0] ?? '').replace(/\n/g, ' ')
+          if (said) push({ t: 'say', text: `The dots on the wall read:\n“${said}”` })
+          this.carved = said
+          continue
+        }
         case 'special': if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env); continue
         case 'specialvar': this.special(a[1], a[0], push, set, env); continue
         case 'getpartysize': set(RESULT, { amount: { kind: 'team', id: '' } }); continue
@@ -523,6 +531,11 @@ export class Story {
       case 'ChooseMonForMoveTutor': { const m = this.t.move(this.raw(env, 'VAR_0x8005')); if (m) push({ t: 'teach', move: m }); set(into, { c: '1' }); return }
       case 'EnterSafariMode': { const z = this.t.safari(''); if (z) push({ t: 'safari', balls: z.balls, steps: z.steps, then: z.exit ? [{ t: 'say', text: "Time's up! Your safari game is over." }, { t: 'warp', ...z.exit }] : [] }); return }
       case 'ExitSafariMode': push({ t: 'safari', balls: 0, steps: 0, then: [] }); return
+      case 'ChooseHalfPartyForBattle': set(RESULT, { c: '1' }); return
+      case 'CheckRelicanthWailord': {
+        const [first, last] = /FIRST COMES REL/i.test(this.carved) ? ['relicanth', 'wailord'] : ['wailord', 'relicanth']
+        set(into, { yes: 1, no: 0, when: { kind: 'first', id: first, value: true, and: [{ kind: 'last', id: last, value: true }] } }); return
+      }
       case 'HealPlayerParty': case 'ScrSpecial_HealPlayerParty': push({ t: 'heal' }); return
       case 'ShowPokemonStorageSystemPC': push({ t: 'storage' }); return
       case 'BattleSetup_StartLegendaryBattle': case 'StartGroudonKyogreBattle': case 'StartRegiBattle': case 'BattleSetup_StartLatiBattle': case 'StartSpecialBattle': this.fightWild(push, set); return

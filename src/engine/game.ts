@@ -457,7 +457,7 @@ export class Game {
     return true
   }
   /** The matching spot on the map above or below. */
-  private below(b: Below) { const me = this.world.player; return { map: b.map, ...(b.at ?? { x: me.x, y: me.y }), dir: me.dir } }
+  private below(b: Below) { const me = this.world.player; return { map: b.map, ...(b.at ? { x: b.at.x, y: b.at.y } : { x: me.x, y: me.y }), dir: me.dir } }
 
   /** Freezes the world while something plays out. */
   private async scene(f: () => Promise<unknown>) {
@@ -500,7 +500,7 @@ export class Game {
     if (hidden?.kind === 'item' && !this.s.done[world.key(hidden)]) return this.scene(() => this.pickUp(hidden))
     const ahead = world.tryStep(me, me.dir)
     if (ahead.kind === 'blocked' && !world.wet(me) && this.waterAhead() && world.can('surf')) return this.scene(() => this.surf())
-    const { dive, surface } = world.map, [go, down] = surface ? [surface, false] : [dive, true]
+    const { dive } = world.map, from = world.map.surface, surface = from?.also?.find((b) => b.x === me.x && b.y === me.y) ?? from, [go, down] = surface ? [surface, false] : [dive, true]
     if (go && this.p.maps[go.map] && (down ? kindAt(this.p, world.map, me.x, me.y, me.high) === 'deep' : this.openAbove(go))) return this.scene(() => this.dive(go, down))
   }
 

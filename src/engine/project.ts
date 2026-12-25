@@ -116,14 +116,15 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team' | 'form' | 'coins' | 'knows' | 'first' | 'last'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
    * 'badge' one badge, 'badges', 'money' and 'owned' (kinds caught) an amount, 'species' who is in the party,
    * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character,
    * 'facing' which way the player looks, 'team' how many Pokémon are in the party,
-   * 'form' which of its other looks this place has, 'coins' an amount, 'knows' a move someone in the party has.
+   * 'form' which of its other looks this place has, 'coins' an amount, 'knows' a move someone in the party has,
+   * 'first' and 'last' who leads the party and who comes at the end.
    */
   kind: ConditionKind
   /** What it tests: a switch, item, trainer… */
@@ -239,7 +240,7 @@ export const WEATHERS = [
 ] as const
 export type Weather = (typeof WEATHERS)[number]['id']
 
-export interface Below { map: string; at?: { x: number; y: number } }
+export interface Below { map: string; at?: { x: number; y: number }; /** From these tiles it leads elsewhere. */ also?: { x: number; y: number; map: string; at?: { x: number; y: number } }[] }
 
 /** Another look for a map: another map the same size to copy the ground of, or the tiles that differ (across, down, ground, detail, over, solid). */
 export interface MapForm { id: string; name: string; map?: string; cells: [number, number, number, number, number, number][] }

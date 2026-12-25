@@ -66,7 +66,8 @@ export function resizeMap(p: Project, m: GameMap, w: number, h: number, dx = 0, 
   // Everything that points at this map moves with it.
   for (const other of Object.values(p.maps))
     for (const o of other.objects) if (o.kind === 'door' && o.to?.map === m.id) { o.to.x += dx; o.to.y += dy }
-  for (const other of Object.values(p.maps)) for (const b of [other.dive, other.surface, other.hole]) if (b?.map === m.id && b.at) b.at = { x: b.at.x + dx, y: b.at.y + dy }
+  for (const b of m.surface?.also ?? []) { b.x += dx; b.y += dy }
+  for (const other of Object.values(p.maps)) for (const b of [other.dive, other.surface, other.hole, ...(other.surface?.also ?? [])]) if (b?.map === m.id && b.at) b.at = { x: b.at.x + dx, y: b.at.y + dy }
   if (p.start.map === m.id) { p.start.x += dx; p.start.y += dy }
 }
 
@@ -110,6 +111,7 @@ export function removeMap(p: Project, id: string) {
   p.mapOrder = p.mapOrder.filter((m) => m !== id)
   for (const m of Object.values(p.maps)) {
     if (joins(m).some((j) => j.map === id)) m.connections = joinUp(joins(m).filter((j) => j.map !== id))
+    if (m.surface?.also) m.surface.also = m.surface.also.filter((b) => b.map !== id)
     for (const k of ['dive', 'surface', 'hole'] as const) if (m[k]?.map === id) delete m[k]
     if (m.forms) m.forms = m.forms.filter((f) => f.map !== id)
     for (const o of m.objects) if (o.kind === 'door' && o.to?.map === id) o.to = null

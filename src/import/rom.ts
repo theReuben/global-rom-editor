@@ -21,10 +21,11 @@ import { writePng } from './png'
 import { dexPages, itemEffects, itemIcons, monIcons, newGameFlags, ptr, s16, tilesToPic, trainerPics, expansionExtras, u16, u32, unpack, type Pic } from './rom-bytes'
 import { RomScripts, type Told } from './rom-scripts'
 import { Cpp } from './cpp'
-import { formsOf, skyOf, storyteller, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
-import { findBases, findLayouts, findMenus, findStarters, findTrades, RomLines, weather } from './rom-story'
+import { formsOf, skyOf, storyteller, waysUp, type Given, type MapTools, type Raw as StoryRaw, type StoryPack } from './maps'
+import { findBases, findLayouts, findBerries, findMenus, findPartner, findPlanted, findStarters, findTrades, findTrees, RomLines, weather } from './rom-story'
 import { unstick } from './story'
 import { mapSong, romMusic } from './music'
+import { NATURES } from '../engine/battle/formulas'
 import { CLEARING, GATE_MAPS, PUZZLES, TRIPS } from './rom-puzzles'
 import { FAMILIES, ROM_ITEMS, type FamilyName } from './rom-tables'
 import { romMoves } from './tile-anims'
@@ -288,6 +289,8 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
   }
 
   /* ------------------------------------------------ people and places */
+  const orchard = new Map<number, string>()
+  let planted: Map<number, number> | undefined
   const characters: Record<string, CharacterSprite> = {}
   const switches: Record<string, string> = {}
   let maps: Record<string, GameMap> = {}, tilesets: Pack['tilesets'] = {}, story: StoryPack | undefined
@@ -334,10 +337,23 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       characters[id] = { id, name, image: draw(`rom/characters/${n}.png`, { w: w * use, h, px }, readPalette(bytes, pal)), frameW: w, frameH: h, layout: use === 9 ? 'walk9' : use === 3 ? 'stand3' : 'still', group: block.has(n) ? 'Obstacles' : title }
       cast.set(n, id); seen.set(info, id)
     })
+    // Berries follow each other in the bag just as they do in their own list; the names have to agree.
+    const first = [...itemIds].find(([, k]) => k === 'cheriberry')?.[0], berries = first ? findBerries(bytes) : [], looks = berries.length ? findTrees(bytes) : []
+    berries.forEach((x, i) => {
+      const it = items[itemIds.get(first! + i) ?? '']
+      if (!it || !toID(it.name).startsWith(toID(x.name))) return
+      const look = looks[i], pal = look && o.paletteFor(0x1101 + look.slot), id = `${P}-${it.id}-tree`
+      if (look && pal !== undefined) characters[id] = { id, name: `${it.name} tree`, image: draw(`rom/characters/${it.id}.png`, tilesToPic(bytes.subarray(look.pic, look.pic + 256), 16, 32), readPalette(bytes, pal)), frameW: 16, frameH: 32, layout: 'still', group: 'Plants' }
+      it.grows = { hours: x.hours * 4, crop: x.crop, ...(characters[id] ? { sprite: id } : {}) }
+      if (x.flavour.some(Boolean)) it.flavour = Object.fromEntries((['cool', 'beauty', 'cute', 'smart', 'tough'] as const).map((k, j) => [k, x.flavour[j]]))
+      orchard.set(i + 1, it.id)
+    })
     return cast
   }
+  function patch(tree: number) { planted ??= findPlanted(bytes, family!.commands.findIndex((c) => c.startsWith('setberrytree '))); return orchard.get(planted.get(tree) ?? 0) ?? '' }
 
   async function readPlaces(cast: Map<number, string>): Promise<{ maps: Record<string, GameMap>; tilesets: NonNullable<Pack['tilesets']>; story?: StoryPack } | null> {
+    const ups = new Map<string, { map: string; at?: { x: number; y: number } }[]>()
     const index = g!.mapModule && discoverMaps(bytes)
     if (!index) { note('Not found in this ROM', 'maps'); return null }
     const F = family!, frlg = familyName === 'firered', behaviours = new Map(F.behaviours.map((b, i) => [i, b === '-' ? '' : b])), sheets = new TileSheets(behaviours)
@@ -447,9 +463,12 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         if (c.name === 'setmetatile') { const k = `${c.args[0]},${c.args[1]}`; opening.set(k, [...(opening.get(k) ?? []), c.args[2]]) }
         const to = /^set(dive|hole)warp$|^warphole$/.test(c.name) ? places.get(`${c.args[0]}.${c.args[1]}`) : undefined
         if (!to) continue
-        const slot = c.name === 'setdivewarp' ? (kind === 5 ? 'surface' : 'dive') : 'hole', at = c.args.length === 5 && c.args[2] === 255 && c.args[3] < to.w && c.args[4] < to.h ? { at: { x: c.args[3], y: c.args[4] } } : {}
+        const slot = c.name === 'setdivewarp' ? (kind === 5 ? 'surface' : 'dive') : 'hole', at = c.args.length === 5 && c.args[2] === 255 && (c.name === 'setdivewarp' || c.args[3] || c.args[4]) && c.args[3] < to.w && c.args[4] < to.h ? { at: { x: c.args[3], y: c.args[4] } } : {}
+        if (slot === 'surface') ups.set(id, [...(ups.get(id) ?? []), { map: idOf(to.key), ...at }])
         m[slot] ??= { map: idOf(to.key), ...at }
       }
+      // Thin ice that counts your steps, and the number it counts them in.
+      if (!frlg && calls.get(r.key)!.some((c) => c.name === 'setstepcallback' && c.args[0] === 4)) { const v = heads.get(r.key)!.flatMap((h) => h.rows ?? []).find(([, n]) => n > 1)?.[0]; if (v) m.cracks = `ex-${lines.variable(v).slice(4).toLowerCase().replace(/_/g, '-')}` }
       const edge = ptr(bytes, r.layout + 8), be = edge === null ? null : r.p.look(u16(bytes, edge) & 0x3ff)
       m.border = be ? cell(be.slot, be.ground) : 0
       // Some places keep people waiting beyond the edge for a scene.
@@ -474,7 +493,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         if (F.movements[bytes[o + 9]] === 'INVISIBLE') { if (t.blocks.length && !t.fight) put({ kind: 'sign', name: 'Hidden event', x, y, script: t.blocks }, k); return }
         if (F.pictures.ball.includes(look)) { const it = itemId(wide && u16(bytes, o + 14) ? u16(bytes, o + 14) : (found?.item ?? 0)); if (it) put({ kind: 'item', name: 'Item', x, y, item: it, qty: found?.qty ?? 1 }, k); return }
         // 240 to 255 stand for whoever the story puts there (OBJ_EVENT_GFX_VAR_0 on).
-        if (/^BERRY_TREE/.test(F.looks[look] ?? '')) { note('Left out, as the studio has nothing like them yet', 'berry trees'); return }
+        if (/^BERRY_TREE/.test(F.looks[look] ?? '')) { const it = patch(u16(bytes, o + 14)); put({ kind: 'character', name: 'Berry patch', x, y, sprite: items[it]?.grows?.sprite ?? [...orchard.values()].map((i) => items[i].grows?.sprite).find(Boolean) ?? '', dir: 'down', movement: 'still', trainer: null, script: [], patch: { item: it } }, k); return }
         const sprite = !wide && look >= 240 ? undefined : cast.get(look)
         if (!sprite) { note('Things on maps without a matching character', F.looks[look] && F.looks[look] !== '-' ? calm(F.looks[look].replace(/_/g, ' ')) : look >= 240 && !wide ? 'people whose looks depend on the story' : `number ${look}`); return }
         const block = (['cut', 'rocksmash', 'strength'] as const).find((b) => F.pictures[b].includes(look))
@@ -512,12 +531,13 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
         return { rate: Math.max(1, Math.round(((w?.rate ?? 0) * 1600) / 2880)), list: [...by.values()] }
       }
       if (table('Land').list.length) m.encounters = table('Land')
-      if (table('Water').list.length) m.water = table('Water')
+      if (table('Water').list.length) m[kind === 5 ? 'encounters' : 'water'] = table('Water')
       const fish = ([[0, 2, 1], [2, 5, 2], [5, 10, 3]] as const).flatMap(([a, b, rod]) => table('Fishing', a, b).list.map((e) => ({ ...e, rod })))
       if (fish.length) m.fishing = fish
       out[id] = m
     }
     await say('Reading the story', 0.94)
+    waysUp(out, ups)
     const story = await readStory()
     const sets = sheets.finish(files, (id) => `rom/tilesets/${id.slice(P.length + 1)}.png`)
     for (const m of Object.values(out)) if (m.tilesets.some((x) => !sets[x])) { note('Maps that couldn’t be read', m.name); delete out[m.id] }
@@ -542,6 +562,12 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       if (familyName !== 'firered' && !first.length) note('Not found in this ROM', 'the choice of a first Pokémon')
       const starting = begins && begins.w === at.w && begins.h === at.h ? { map: `MAP_${begins.key.replace('.', '_')}`, x: at.x < 0 ? at.w >> 1 : at.x, y: at.y < 0 ? at.h >> 1 : at.y } : null
       if (!starting || !boy || !girl) note('Not found in this ROM', 'where a new game begins')
+      const partner = () => {
+        const id = `${P}-partner`, l = trainers[id] ? null : findPartner(bytes, (n) => monIds.has(n)), like = Object.values(trainers).find((t) => /^steven$/i.test(t.name))
+        // Their training is listed with Speed fourth, as everywhere in these games.
+        if (l && like) trainers[id] = { ...like, id, title: '', party: l.map((m) => ({ species: monIds.get(m.species)!, level: m.level, item: '', moves: m.moves.flatMap((x) => moveIds.get(x) ?? []), nature: Object.keys(NATURES)[m.nature], ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, evs: { hp: m.evs[0], atk: m.evs[1], def: m.evs[2], spe: m.evs[3], spa: m.evs[4], spd: m.evs[5] } })) }
+        return trainers[id] ? id : ''
+      }
       const foe = first.length ? [...monIds.values()].find((k) => species[k]?.name === (familyName === 'ruby' ? 'Poochyena' : 'Zigzagoon')) : undefined
       /* People whose job is a screen of its own, told by the routines they use. */
       const jobs: [RegExp, () => Block[]][] = [
@@ -558,7 +584,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
       const helped = new Map<string, Block[] | null>()
       const given: Given = {
         values, menus: findMenus(bytes), trades, firsts: first.map((n) => ({ species: monIds.get(n)!, name: name(n) })), foe: foe ? { species: foe, level: 2 } : null, boy, girl, rivals: frlg ? ['Blue', 'Blue'] : ['May', 'Brendan'],
-        trainer: (c) => (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
+        trainer: (c) => c === 'TRAINER_PARTNER' ? partner() : (/^TRAINER_N\d+$/.test(c) && trainers[`${P}-${num(c)}`] ? `${P}-${num(c)}` : ''),
         label: (l, map) => { if (!titles.has(l)) { const n = (many.get(map) ?? 0) + 1; many.set(map, n); titles.set(l, `${map || 'Scene'}: scene ${n}`) } return titles.get(l)! },
         called: (op, n) => { const v = Number(n); return /item/.test(op) ? (items[itemId(v)]?.name ?? '') : /species/.test(op) ? name(v) : /move/.test(op) ? (moves[moveIds.get(v) ?? '']?.name ?? (moveIds.has(v) ? gen3.moves.get(moveIds.get(v)!).name : '')) : /trainername/.test(op) ? (trainers[`${P}-${v}`]?.name ?? '') : '' },
         helper: (l) => {
@@ -566,7 +592,13 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
           return structuredClone(helped.get(l) ?? null)
         },
         // Challenges and contests are run from code; people there keep to what they say first.
-        skip: (id) => { const r = byId.get(id)!; return bytes[r.header + (moved ? 0x16 : 0x17)] === 9 || (inside(r) && calls.get(r.key)!.some((c) => c.name === 'startcontest' || c.name === 'showcontestresults' || ((c.name === 'special' || c.name === 'specialvar') && /^(Call(Battle\w*|Frontier\w*|TrainerHill\w*|TrainerTower\w*|\w*Tent\w*)Func\w*|SetBattleTower\w*|StartSpecialBattle|ChooseBattleTower\w*|sub_8135\w*)$/.test(F.specials[c.args[c.name === 'special' ? 0 : 1]] ?? '')))) },
+        skip: (id) => {
+          const r = byId.get(id)!, did = calls.get(r.key)!, name = (c: (typeof did)[number]) => (c.name === 'special' || c.name === 'specialvar' ? (F.specials[c.args[c.name === 'special' ? 0 : 1]] ?? '') : '')
+          if (bytes[r.header + (moved ? 0x16 : 0x17)] === 9) return true
+          if (!inside(r)) return false
+          // Ordinary places borrow the odd routine from there; the real thing uses plenty.
+          return did.some((c) => c.name === 'startcontest' || c.name === 'showcontestresults' || /^(Call(Battle\w*|TrainerHill\w*|TrainerTower\w*|\w*Tent\w*)Func\w*|SetBattleTower\w*|StartSpecialBattle|ChooseBattleTower\w*|sub_8135\w*)$/.test(name(c))) || did.filter((c) => /^CallFrontier\w*Func/.test(name(c))).length > 4
+        },
         puzzles: { ...PUZZLES, gates: {} }, clearing: ((c) => c && { map: `MAP_${c.map.replace('.', '_')}`, steps: c.steps })(CLEARING[wide ? 'emerald' : familyName!]), trips: Object.fromEntries(Object.entries(TRIPS[wide ? 'emerald' : familyName!] ?? {}).map(([k, l]) => [k, l.map(([m, x, y]) => [`MAP_${m.replace('.', '_')}`, String(x), String(y)])])), safari: { balls: 30, steps: frlg ? 600 : 500 },
         start: starting && boy && girl ? starting : null,
       }

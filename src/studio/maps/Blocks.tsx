@@ -325,7 +325,7 @@ export function SwitchPicker({ value, onChange, variables, kind }: { value: stri
 
 const CHECKS: { id: ConditionKind; name: string }[] = [
   { id: 'switch', name: 'Story switch' }, { id: 'var', name: 'Number' }, { id: 'item', name: 'Item in the bag' }, { id: 'badge', name: 'A badge' }, { id: 'badges', name: 'How many badges' },
-  { id: 'party', name: 'Has any Pokémon' }, { id: 'species', name: 'Pokémon in the party' }, { id: 'owned', name: 'Kinds of Pokémon caught' }, { id: 'beaten', name: 'Trainer beaten' }, { id: 'result', name: 'Last battle' },
+  { id: 'party', name: 'Has any Pokémon' }, { id: 'species', name: 'Pokémon in the party' }, { id: 'first', name: 'First Pokémon in the party' }, { id: 'last', name: 'Last Pokémon in the party' }, { id: 'owned', name: 'Kinds of Pokémon caught' }, { id: 'beaten', name: 'Trainer beaten' }, { id: 'result', name: 'Last battle' },
   { id: 'money', name: 'Money' }, { id: 'coins', name: 'Coins' }, { id: 'knows', name: 'Someone knows a move' }, { id: 'time', name: 'Time of day' }, { id: 'look', name: "The player's look" }, { id: 'facing', name: 'Which way the player looks' }, { id: 'team', name: 'How many Pokémon in the party' }, { id: 'form', name: 'How this place looks' },
 ]
 const AMOUNTS: ConditionKind[] = ['var', 'badges', 'owned', 'money', 'team', 'coins']
@@ -344,6 +344,7 @@ export function ConditionEditor({ value: c, onChange, inner }: { value: Conditio
     {c.kind === 'knows' && <>{pick('Move', () => moveChoices(p))}{bool('yes', 'no')}</>}
     {c.kind === 'badge' && <>{pick('Badge', () => (p.badges ?? []).map((b) => ({ id: b.id, name: b.name })))}{bool('is earned', 'is not earned')}</>}
     {c.kind === 'species' && <>{pick('Pokémon', () => speciesChoices(p))}{bool('is there', 'is not there')}</>}
+    {(c.kind === 'first' || c.kind === 'last') && <>{pick('Pokémon', () => speciesChoices(p))}{bool('is this', "isn't this")}</>}
     {c.kind === 'beaten' && <>{pick('Trainer', () => trainerChoices(p))}{bool('is beaten', 'is not beaten')}</>}
     {c.kind === 'time' && <><Select label="Time" value={c.id} options={[{ id: 'morning', name: 'Morning' }, { id: 'day', name: 'Day' }, { id: 'evening', name: 'Evening' }, { id: 'night', name: 'Night' }]} onChange={(id) => onChange({ ...c, id })} />{bool('it is', "it isn't")}</>}
     {c.kind === 'result' && <><Select label="Result" value={c.id} options={[{ id: 'win', name: 'was won' }, { id: 'lose', name: 'was lost' }, { id: 'caught', name: 'ended in a catch' }, { id: 'run', name: 'ended by running away' }]} onChange={(id) => onChange({ ...c, id })} />{bool('yes', 'no')}</>}

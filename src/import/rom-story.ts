@@ -35,7 +35,7 @@ export class RomLines implements Lines {
     this.sizes = f.commands.map((c) => { const [name, ...a] = c.split(' '); return name ? { name, args: a[0] === '?' ? [] : a.map(Number) } : null })
   }
   private to = (v: number) => (v >= 0x08000000 && v < 0x08000000 + this.b.length ? v - 0x08000000 : null)
-  private label = (kind: 'S' | 'T' | 'M' | 'I', v: number): string => {
+  private label = (kind: 'S' | 'T' | 'M' | 'I' | 'B', v: number): string => {
     const p = this.to(v)
     return p === null ? 'NULL' : `${kind}_${hex(p)}${kind === 'S' && this.nurse.has(p) ? '_PkmnCenterNurse' : ''}`
   }
@@ -156,6 +156,8 @@ export class RomLines implements Lines {
     return ''
   }
   text(label: string, sign = false, fill?: (slot: string) => string): string {
+    // Raised dots, after six numbers about the box they're in.
+    if (/^B_/.test(label)) { let s = ''; for (let o = parseInt(label.slice(2), 16) + 6, n = 0; n < 300 && this.b[o] !== 0xff; o++, n++) s += this.b[o] === 0xfe || this.b[o] === 0xfb || this.b[o] === 0xfa ? '\n' : (DOTS[this.b[o]] ?? ''); return s.trim() }
     if (!/^T_/.test(label)) return ''
     const at = parseInt(label.slice(2), 16), s = words(this.b, at, sign, fill && ((n) => (n >= 2 && n <= 4 ? fill(`STR_VAR_${n - 1}`) || '…' : n === 6 ? '{text:ex-rival}' : n >= 7 && n <= 13 ? this.names[n - 7] : null)))
     return s ?? ''
@@ -170,6 +172,12 @@ export class RomLines implements Lines {
     const out: string[] = []
     for (let o = at; o < at + 100 && u16(this.b, o); o += 2) out.push(`.2byte ITEM_N${u16(this.b, o)}`)
     return [...out, '']
+  }
+  /** Two opponents at once: code picks them up from two lone lines near the script that asks for it. */
+  private pair(from: number): [number, number][] | null {
+    const at = (o: number, kind: number) => this.b[o] === 0x5c && this.b[o + 1] === kind && this.to(u32(this.b, o + 6)) !== null && this.to(u32(this.b, o + 10)) !== null && this.b[o + 14] === 2
+    for (let o = from; o < from + 0x800; o++) if (at(o, 10)) for (let p = o + 15; p < o + 24; p++) if (at(p, 11)) return [o, p].map((q) => [u16(this.b, q + 2), u32(this.b, q + 10)])
+    return null
   }
   private write(start: number): string[] {
     const out: string[] = [], { label, value, variable, flag } = this
@@ -216,9 +224,14 @@ export class RomLines implements Lines {
           break
         }
         case 'message': case 'messageinstant': case 'messageautoscroll': out.push(`message ${label('T', a[0] || loaded)}`); break
-        case 'braillemessage': break
+        case 'braillemessage': put(label('B', a[0])); break
         case 'pokenavcall': out.push(`message ${label('T', a[0])}`); break
-        case 'special': put(this.special(a[0])); break
+        case 'special': {
+          const pair = this.special(a[0]) === 'DoSpecialTrainerBattle' ? this.pair(o) : null
+          if (pair) out.push(`multi_2_vs_2 ${pair.map(([n, t]) => `TRAINER_N${n}, ${label('T', t)}`).join(', ')}, TRAINER_PARTNER`)
+          else put(this.special(a[0]))
+          break
+        }
         case 'specialvar': put(variable(a[0]), this.special(a[1])); break
         case 'applymovement': put(this.who(a[0], a.slice(2)), label('M', a[1])); break
         case 'removeobject': case 'addobject': case 'showobjectat': case 'hideobjectat': put(this.who(a[0], a.slice(1))); break
@@ -257,6 +270,8 @@ export class RomLines implements Lines {
   /** Someone, and which map they're on when it's said. */
   private who(n: number, at: number[]): string { return at.length === 2 ? `MAP_${at[0]}_${at[1]}/${value0(n)}` : this.value(n) }
 }
+/** Raised dots by number, each bit a dot. */
+const DOTS: Record<number, string> = Object.fromEntries([...' A,CBIFE'.split('').map((c, i) => [[0, 1, 4, 3, 5, 6, 7, 9][i], c]), ...'DHJGKMLSPONRTQ.W-UXVZY'.split('').map((c, i) => [[11, 13, 14, 15, 17, 19, 21, 22, 23, 25, 27, 29, 30, 31, 44, 46, 48, 49, 51, 53, 57, 59][i], c])])
 const SKY = ['NONE', 'SUNNY_CLOUDS', 'SUNNY', 'RAIN', 'SNOW', 'RAIN_THUNDERSTORM', 'FOG_HORIZONTAL', 'VOLCANIC_ASH', 'SANDSTORM', 'FOG_DIAGONAL', 'UNDERWATER', 'SHADE', 'DROUGHT', 'DOWNPOUR', 'UNDERWATER_BUBBLES']
 export const weather = (n: number) => `WEATHER_${SKY[n] ?? 'NONE'}`
 const value0 = (n: number) => String(n)
@@ -313,6 +328,61 @@ export function findStarters(b: Uint8Array): number[] | null {
     if (names < o || names - o > 8) { const s = o >= 16 ? three(o - 16) : null; if (s && !u16(b, o - 10)) return s }
   }
   return null
+}
+
+/** The three Pokémon of someone who fights at your side: twenty bytes each, with full potential and a proper spread of training. */
+export function findPartner(b: Uint8Array, known: (species: number) => boolean): { species: number; level: number; nature: number; evs: number[]; moves: number[] }[] | null {
+  const at = (o: number) => {
+    const evs = [...b.subarray(o + 5, o + 11)], moves = [12, 14, 16, 18].map((k) => u16(b, o + k)), sum = evs.reduce((x, y) => x + y, 0)
+    if (b[o + 2] !== 31 || b[o + 3] < 1 || b[o + 3] > 100 || b[o + 4] > 24 || b[o + 11] || sum < 500 || sum > 510 || !known(u16(b, o)) || new Set(moves).size !== 4 || moves.some((m) => !m || m > 1500)) return null
+    return { species: u16(b, o), level: b[o + 3], nature: b[o + 4], evs, moves }
+  }
+  for (let o = 0; o + 60 <= b.length; o += 2) if (b[o + 2] === 31 && b[o + 22] === 31 && b[o + 42] === 31) { const l = [at(o), at(o + 20), at(o + 40)]; if (l.every(Boolean)) return l as NonNullable<ReturnType<typeof at>>[] }
+  return null
+}
+
+export interface RomBerry { name: string; hours: number; crop: number; flavour: [number, number, number, number, number] }
+/** Every berry, in the order of the items: 28 bytes each, told by their names, two descriptions and small numbers. */
+export function findBerries(b: Uint8Array): RomBerry[] {
+  const at = (o: number): RomBerry | null => {
+    if (o + 28 > b.length || ptr(b, o + 12) === null || ptr(b, o + 16) === null || b[o] < 0xa1 || b[o] === 255 || b[o + 7] > 5 || !b[o + 11] || b[o + 10] < b[o + 11] || b[o + 10] > 30 || !b[o + 20] || b[o + 20] > 48 || b.subarray(o + 21, o + 26).some((x) => x > 60) || !b.subarray(o, o + 7).includes(255)) return null
+    const name = words(b, o)
+    return name ? { name, hours: b[o + 20], crop: b[o + 11], flavour: [...b.subarray(o + 21, o + 26)] as RomBerry['flavour'] } : null
+  }
+  for (let o = 0; o + 28 * 20 <= b.length; o += 4) {
+    if (b[o + 15] !== 8 && b[o + 15] !== 9) continue
+    if (!at(o) || !at(o + 28) || !at(o + 56)) continue
+    const out: RomBerry[] = []
+    for (let p = o; ; p += 28) { const x = at(p); if (!x) break; out.push(x) }
+    if (out.length >= 20) return out
+  }
+  return []
+}
+/** What full-grown trees look like: lists of nine pictures, then for each the colours it uses as it grows. */
+export function findTrees(b: Uint8Array): { pic: number; slot: number }[] {
+  const list = (o: number) => { const p = ptr(b, o); return p !== null && [0, 1, 2, 3, 4, 5, 6, 7, 8].every((i) => ptr(b, p + i * 8) !== null && u16(b, p + i * 8 + 4) === (i < 3 ? 128 : 256)) ? p : null }
+  const slots = (o: number) => { const p = ptr(b, o); return p !== null && [0, 1, 2, 3, 4].every((i) => b[p + i] >= 2 && b[p + i] <= 5) ? b[p + 4] : null }
+  for (let o = 0; o + 160 <= b.length; o += 4) {
+    if ((b[o + 3] !== 8 && b[o + 3] !== 9) || list(o) === null) continue
+    let n = 0
+    while (list(o + n * 4) !== null) n++
+    if (n < 20) { o += n * 4; continue }
+    const looks = Array.from({ length: n }, (_, i) => ({ pic: ptr(b, list(o + i * 4)! + 64)!, slot: slots(o + (n + i) * 4) }))
+    return looks.every((x) => x.slot !== null) ? (looks as { pic: number; slot: number }[]) : []
+  }
+  return []
+}
+/** What grows where when a game begins: tree, then which berry. */
+export function findPlanted(b: Uint8Array, op: number): Map<number, number> {
+  const ok = (o: number) => b[o] === op && b[o + 1] > 0 && b[o + 1] < 128 && b[o + 2] > 0 && b[o + 2] < 100 && b[o + 3] <= 5
+  for (let o = 0; op > 0 && o + 40 <= b.length; o++) {
+    if (!ok(o) || !ok(o + 4) || !ok(o + 8)) continue
+    let n = 0
+    while (ok(o + n * 4)) n++
+    if (n >= 20) return new Map(Array.from({ length: n }, (_, i) => [b[o + i * 4 + 1], b[o + i * 4 + 2]]))
+    o += n * 4
+  }
+  return new Map()
 }
 
 /** Trades people offer: sixty bytes each, told by their potentials, names and Pokémon. */

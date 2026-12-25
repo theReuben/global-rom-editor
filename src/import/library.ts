@@ -72,7 +72,7 @@ export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
     case 'if': yield* asks(b.cond); break
   }
 }
-function* asks(c: Condition | null | undefined): Generator<[Kind, string | undefined]> { for (const x of conditions(c)) if (x.kind === 'item') yield ['items', x.id]; else if (x.kind === 'beaten') yield ['trainers', x.id]; else if (x.kind === 'species') yield ['species', x.id]; else if (x.kind === 'knows') yield ['moves', x.id] }
+function* asks(c: Condition | null | undefined): Generator<[Kind, string | undefined]> { for (const x of conditions(c)) if (x.kind === 'item') yield ['items', x.id]; else if (x.kind === 'beaten') yield ['trainers', x.id]; else if (x.kind === 'species' || x.kind === 'first' || x.kind === 'last') yield ['species', x.id]; else if (x.kind === 'knows') yield ['moves', x.id] }
 const scripts = (m: GameMap): Block[][] => m.objects.flatMap((o) => ('script' in o ? [o.script] : []))
 
 /** The pack with its maps as the original story has them. */
