@@ -6,7 +6,7 @@
  * `frame()`; drawing is a stack of overlays above the world.
  */
 import { GameDex } from './battle/dex'
-import { createMon, evolveMon, healMon, monName, monStats, type Mon } from './battle/mon'
+import { createMon, evolveMon, healMon, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { companions, type Around } from './evolution'
 import type { BattleSetup, Result } from './battle/session'
 import { BattleScene } from './battle/scene'
@@ -19,11 +19,12 @@ import { Images, spriteFrame } from './images'
 import { Input, type Button } from './input'
 import { careCost, comeHome, fondness, grownLevel, layEgg, nurseryStep } from './nursery'
 import { openSaves, type SaveFile } from './saves'
-import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, musicFor, OPPOSITE, TILE, VIEWS, walkBlocks, type Assets, walkerOf, type Below, type Block, type CharacterSprite, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project, type TileKind, type Tileset, type Trainer, type Weather } from './project'
 import { BATTLE_WEATHER, drawWeather, lightAt, multiply } from './sky'
 import { landingOf } from './region'
-import { playerCard, pokedex, regionMap } from './screens'
+import { hallOfFame, playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
+import { expForLevel } from './battle/formulas'
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
 import { entity, World, type Entity } from './world'
 
@@ -416,6 +417,7 @@ export class Game {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null, world.key(t)))
     }
+    if (this.s.safari && --this.s.safari.steps <= 0) return this.scene(() => this.leaveSafari())
     if (await this.giveWay()) return
     if ((this.pull = world.pull())) return
     if (ready) await this.scene(() => this.hatch())
@@ -426,7 +428,7 @@ export class Game {
       const wild = world.rollEncounter(kindAt(this.p, world.map, me.x, me.y, me.high), this.random)
       if (wild) return this.scene(async () => {
         const two = this.random() * 100 < (this.p.rules.doubleWild ?? 0) ? world.rollEncounter(kindAt(this.p, world.map, me.x, me.y), this.random, true) : null
-        await this.wild(wild.species, wild.level, { second: two ?? undefined })
+        await this.meet(wild, two)
       })
     }
   }
@@ -468,6 +470,7 @@ export class Game {
     if (!m.dark) { this.s.lit = undefined; this.glow = 0 }
     this.arrived = true
     this.greeted.clear()
+    if (this.s.roaming?.length) this.wander()
   }
 
   private async interact() {
@@ -561,9 +564,21 @@ export class Game {
       this.next = async () => { s.riding = !s.riding; this.sound.play(s.riding ? 'up' : 'cancel'); await this.ui.say(s.riding ? `{player} got on the ${it.name}.` : `{player} got off the ${it.name}.`, { auto: 24 }) }
       return null
     }
+    if (e.kind === 'finder') {
+      this.next = async () => {
+        const me = world.player, near = world.map.objects.filter((o) => o.kind === 'item' && o.hidden && !s.done[world.key(o)] && holds(s, o.showIf) && Math.abs(o.x - me.x) <= 7 && Math.abs(o.y - me.y) <= 5).sort((a, b) => Math.hypot(a.x - me.x, a.y - me.y) - Math.hypot(b.x - me.x, b.y - me.y))[0]
+        if (!near) return this.ui.say('…Nope! There’s no response.')
+        const dx = near.x - me.x, dy = near.y - me.y, far = Math.abs(dx) + Math.abs(dy)
+        for (let i = 0; i < Math.max(1, 4 - Math.floor(far / 3)); i++) { this.sound.play('alert'); await this.wait(18) }
+        if (!far) return this.ui.say(`The ${it.name} is shaking wildly! There’s something right underfoot!`)
+        me.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down'
+        await this.ui.say(far === 1 ? `The ${it.name} is shaking wildly! There’s something right here!` : `The ${it.name} is responding! There’s something buried this way.`)
+      }
+      return null
+    }
     if (e.kind === 'escape') {
       const out = s.out
-      if (!out || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
+      if (!out || s.safari || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
       this.next = async () => { addItem(s, it.id, -1); await this.ui.say(`{player} used the ${it.name}!`, { auto: 30 }); await this.spin(); await this.warp(out) }
       return null
     }
@@ -575,7 +590,7 @@ export class Game {
         if (!fish || !s.party.some((m) => m.hp > 0)) return this.ui.say('Not even a nibble…')
         this.sound.play('alert')
         await this.ui.say('Oh! A bite!', { auto: 30 })
-        await this.wild(fish.species, fish.level)
+        await this.meet(fish)
       }
       return null
     }
@@ -587,7 +602,7 @@ export class Game {
     const { world, s, p } = this, map = world.map, name = FIELD_MOVES.find((f) => f.id === move)!.name
     if (!world.allowed(move)) { const b = p.badges?.find((x) => x.id === p.rules.fieldBadges?.[move]); return `You need the ${b?.name} to use ${name} out here.` }
     const used = () => this.ui.say(by ? `${monName(p, by)} used ${name}!` : `{player} used the ${tool}!`, { auto: 30 })
-    const outside = !map.indoor && map.backdrop !== 'cave'
+    const outside = !map.indoor && map.backdrop !== 'cave' && !s.safari
     if (move === 'fly') {
       if (!outside) return "You can't fly from here."
       this.next = async () => {
@@ -620,7 +635,7 @@ export class Game {
         await used()
         await this.wait(40)
         const me = world.player, wild = world.rollEncounter(kindAt(p, map, me.x, me.y), this.random, true)
-        if (wild) await this.wild(wild.species, wild.level)
+        if (wild) await this.meet(wild)
         else await this.ui.say('Nothing came.')
       }
       return null
@@ -820,6 +835,76 @@ export class Game {
     if (o.second && this.s.party.filter((m) => m.hp > 0).length > 1) foes.push(this.make(o.second.species, o.second.level))
     return this.fight(foes, null, musicFor(this.p, 'wild'), o.canLose, { double: foes.length > 1 })
   }
+  /** Something out of the grass: usually a local, sometimes a wanderer passing through. */
+  private async meet(w: { species: string; level: number }, two?: { species: string; level: number } | null) {
+    const { s } = this
+    if (s.safari) {
+      const { safari } = s, r = await this.fight([this.make(w.species, w.level)], null, musicFor(this.p, 'wild'), false, { safari })
+      if (s.safari && safari.balls <= 0) await this.leaveSafari()
+      return r
+    }
+    const far = s.roaming?.find((r) => r.map === s.map)
+    if (!far || this.random() >= 0.25) return this.wild(w.species, w.level, { second: two ?? undefined })
+    const r = await this.fight([far.mon], null, musicFor(this.p, 'wild'), false, { shy: true })
+    if (r === 'win' || r === 'caught' || far.mon.hp <= 0) s.roaming = s.roaming!.filter((x) => x !== far)
+    else this.wander(true)
+    return r
+  }
+  private async leaveSafari() {
+    const { safari } = this.s
+    this.s.safari = undefined
+    // An ending with words of its own speaks for itself.
+    if (![...walkBlocks(safari!.then)].some((b) => b.t === 'say')) await this.ui.say(safari!.balls > 0 ? 'Time’s up! Your safari is over.' : 'You’re out of balls! Your safari is over.')
+    await this.run(safari!.then, null)
+  }
+  /** Those roaming move on: usually next door, now and then somewhere else entirely. */
+  wander(far = false) {
+    const { p, s } = this, wild = (id: string) => { const m = p.maps[id]; return !!m && !m.indoor && m.backdrop !== 'cave' && (m.encounters.list.length > 0 || !!m.water?.list.length) }
+    if (!s.roaming?.length) return
+    const all = p.mapOrder.filter(wild), pick = (l: string[]) => l[Math.floor(this.random() * l.length)] ?? ''
+    for (const r of s.roaming) {
+      const near = far || !p.maps[r.map] || this.random() < 1 / 16 ? [] : Object.values(p.maps[r.map].connections).flatMap((c) => (c && wild(c.map) ? [c.map] : []))
+      r.map = pick(near.length ? near : all.length > 1 ? all.filter((m) => m !== r.map) : all)
+    }
+  }
+  /** Battle after battle; true when every one is won. */
+  async series(b: { battles: number; team: number; level: number; trainers: string[] }): Promise<boolean> {
+    const { s, ui, p } = this, mine = s.party, picks: number[] = [], pool = b.trainers.filter((t) => p.trainers[t]?.party.length)
+    const able = mine.filter((m) => m.egg === undefined).length, size = Math.min(6, b.team)
+    if (!pool.length) return false
+    if (able < size) { await ui.say(`You need ${size} Pokémon to take part.`); return false }
+    while (picks.length < size) {
+      const i = await ui.party({ title: `Choose ${size - picks.length} more`, ok: (m, k) => m.egg === undefined && !picks.includes(k) })
+      if (i >= 0) picks.push(i)
+      else if (picks.length) picks.pop()
+      else return false
+    }
+    let won = 0, left: string[] = []
+    const at = (m: Mon) => { setLevel(p, m, b.level); m.exp = expForLevel(p.species[m.species].growth, b.level) }
+    const last = s.last
+    try {
+      s.party = picks.map((i) => { const m = structuredClone(mine[i]); if (b.level) at(m); return m })
+      for (; won < b.battles; won++) {
+        for (const m of s.party) healMon(p, m, this.gd.ppOf)
+        if (won && !(await ui.ask(`You've won ${won} of ${b.battles}. Ready for the next battle?`))) return false
+        // Nobody twice until everyone has had a turn.
+        if (!left.length) left = [...pool]
+        const t = p.trainers[left.splice(Math.floor(this.random() * left.length), 1)[0]], mons = this.team(t)
+        if (b.level) for (const m of mons) { at(m); healMon(p, m, this.gd.ppOf) }
+        if (t.before) await ui.say(t.before, { name: t.name })
+        if ((await this.fight(mons, { ...t, money: 0 }, t.music || musicFor(p, 'trainer'), true, { noExp: true, double: t.double })) !== 'win') return false
+      }
+      return true
+    } finally { s.party = mine; s.last = won >= b.battles ? 'win' : (s.last ?? last) }
+  }
+  async honour() {
+    const { s, p } = this, party = s.party.filter((m) => m.egg === undefined)
+    if (!party.length) return
+    ;(s.fame ??= []).push({ seconds: s.seconds, party: party.map((m) => ({ species: m.species, name: monName(p, m), level: m.level, shiny: m.shiny })) })
+    if (s.fame.length > 50) s.fame.shift()
+    this.sound.music(musicFor(p, 'victory'))
+    await hallOfFame(this, s.fame.length - 1, true)
+  }
   async offerNickname(m: Mon) {
     if (this.p.rules.nicknames === false) return
     const name = this.p.species[m.species].name
@@ -865,6 +950,7 @@ export class Game {
     const s = this.s
     const lost = Math.floor((s.money * this.p.rules.blackoutLoss) / 100)
     s.money -= lost
+    s.safari = undefined
     for (const m of s.party) healMon(this.p, m, this.gd.ppOf)
     Object.assign(this.world.player, { x: s.rest.x, y: s.rest.y, dir: s.rest.dir, mv: null, high: false })
     this.world.enter(s.rest.map, true)

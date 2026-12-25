@@ -100,6 +100,7 @@ export class BattleScene {
 
   /** One choice for each Pokémon you have out. Backing out of the second goes back to the first. */
   private async decide(): Promise<Action[]> {
+    if (this.session.setup.safari) return [await this.stalk()]
     const s = this.session, picks = s.picks, out: Action[] = []
     while (out.length < picks.length) {
       const a = await this.menu(picks[out.length], out)
@@ -111,6 +112,12 @@ export class BattleScene {
       }
     }
     return out
+  }
+  private async stalk(): Promise<Action> {
+    const { balls } = this.session.setup.safari!
+    this.text = 'What will\n{player} do?'.replace('{player}', this.g.s.name)
+    const i = await this.grid([`Ball ×${balls}`, 'Bait', 'Rock', 'Run'], 0, this.g.W - 128, 128, false)
+    return i === 3 ? { kind: 'run' } : { kind: 'safari', what: (['ball', 'bait', 'rock'] as const)[i] }
   }
   private async menu(slot: number, before: Action[]): Promise<Action | null> {
     const g = this.g, s = this.session
@@ -359,7 +366,7 @@ export class BattleScene {
   private async throwBall(slot: number, item: string, shakes: number, caught: boolean) {
     const g = this.g, f = this.foe[slot]
     const [x0, y0] = this.spot('you'), [x1, foot] = this.spot('foe', slot), y1 = foot - 30
-    this.text = `You threw a ${g.p.items[item].name}!`
+    this.text = `You threw a ${g.p.items[item]?.name ?? 'Safari Ball'}!`
     g.sound.play('throw')
     this.ball = { x: x0, y: y0, r: 0, item }
     await this.tween(30, (k) => Object.assign(this.ball!, { x: x0 + (x1 - x0) * k, y: y0 - 20 + (y1 - y0 + 20) * k - Math.sin(k * Math.PI) * 46, r: k * 9 }))

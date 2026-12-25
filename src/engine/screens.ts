@@ -111,6 +111,7 @@ function foundAt(g: Game, s: Species): string[] {
   const out = new Set<string>()
   for (const m of Object.values(g.p.maps))
     if (g.s.visited[m.id] && [...m.encounters.list, ...(m.night?.list ?? []), ...(m.water?.list ?? []), ...(m.fishing ?? [])].some((e) => e.species === s.id)) out.add(m.name)
+  for (const r of g.s.roaming ?? []) if (r.mon.species === s.id && g.s.seen[s.id] && g.p.maps[r.map]) out.add(g.p.maps[r.map].name)
   return [...out]
 }
 
@@ -123,7 +124,7 @@ export async function playerCard(g: Game) {
     panel(g.c, 6, 6, W - 12, H - 12, '#c8a048')
     drawText(g.c, s.name, 18, 18, { color: BLUE, scale: 2 })
     const row = (k: number, a: string, b: string) => { drawText(g.c, a, 18, 42 + k * 15, { color: SOFT }); drawText(g.c, b, W - 84, 42 + k * 15, { align: 'right' }) }
-    row(0, 'Money', `$${s.money}`); row(1, 'Pokédex', `${dexCount(g, 'owned')}/${total}`); row(2, 'Time played', clock(s.seconds))
+    row(0, 'Money', `$${s.money}`); row(1, 'Pokédex', `${dexCount(g, 'owned')}/${total}`); row(2, 'Time played', clock(s.seconds)); if (s.fame?.length) { drawText(g.c, 'A: Hall of Fame', W - 47, 85, { align: 'center', color: BLUE }) }
     const look = p.characters[s.sprite], img = look && g.images.get(look.image)
     panel(g.c, W - 76, 16, 58, 66, '#88a8d0')
     if (img) {
@@ -142,7 +143,35 @@ export async function playerCard(g: Game) {
       g.c.restore()
     })
   })
-  try { for (;;) { await g.frame(); if (leave(g) || g.input.hit('a')) { g.input.swallow(); return } } } finally { close() }
+  try { for (;;) { await g.frame(); if (g.input.hit('a') && s.fame?.length) { g.input.swallow(); await hallOfFame(g, s.fame.length - 1); continue } if (leave(g) || g.input.hit('a')) { g.input.swallow(); return } } } finally { close() }
+}
+
+/** A party that made it to the end, one by one the first time. */
+export async function hallOfFame(g: Game, at: number, first = false) {
+  const { p, s, W, H } = g, list = s.fame ?? [], art = (m: { species: string; shiny: boolean }) => { const x = p.species[m.species].sprites; return (m.shiny && x.shinyFront) || x.front }
+  await g.images.all(list.flatMap((f) => f.party.map(art)))
+  let shown = first ? 0 : 6, t = 0
+  const close = g.overlay(() => {
+    const { party, seconds } = list[at]
+    g.ui.screen('#302850')
+    for (let i = 0; i < 26; i++) { g.c.fillStyle = i % 3 ? '#f8e8a0' : '#a8b8f8'; g.c.fillRect((i * 61 + (g.ticks >> 2)) % W, (i * 37 + (g.ticks >> (1 + (i % 2)))) % H, 1, 1) }
+    drawText(g.c, first ? 'Welcome to the Hall of Fame!' : `Hall of Fame  ${at + 1}/${list.length}`, W / 2, 10, { align: 'center', color: '#f8e8a0', shadow: null })
+    party.slice(0, shown).forEach((m, i) => {
+      const x = Math.round(W * (0.2 + 0.3 * (i % 3))), y = 22 + Math.floor(i / 3) * 62, img = g.images.get(art(m))
+      if (img) { const f = frameOf(img); g.c.drawImage(img, 0, 0, f.w, f.h, x - 25, y, 50, 50) }
+      drawText(g.c, `${m.name} Lv${m.level}`, x, y + 51, { align: 'center', color: '#fff', shadow: null })
+    })
+    drawText(g.c, `${s.name}   ${clock(seconds)}`, W / 2, H - 12, { align: 'center', color: '#a8b8d8', shadow: null })
+  })
+  try {
+    for (;;) {
+      await g.frame()
+      if (shown < list[at].party.length && ++t % 40 === 1) { g.cry(list[at].party[shown].species); shown++ }
+      const d = first ? 0 : g.input.hit('right') || g.input.hit('down') ? 1 : g.input.hit('left') || g.input.hit('up') ? -1 : 0
+      if (d && list.length > 1) { at = (at + d + list.length) % list.length; g.sound.play('move') }
+      if (shown >= list[at].party.length && (leave(g) || g.input.hit('a'))) { g.input.swallow(); return }
+    }
+  } finally { close() }
 }
 
 /* -------------------------------------------------------------- storage */

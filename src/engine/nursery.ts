@@ -54,6 +54,12 @@ export function nurseryStep(p: Project, s: GameState, random: () => number): boo
   return ready
 }
 
+/** Moves passed on: ones it learns anyway that both parents know, then ones only parents can teach. */
+export function inherited(p: Project, c: { species: string; mother: Mon; father: Mon }): string[] {
+  const s = p.species[c.species], knows = (m: Mon, id: string) => m.moves.some((x) => x.id === id), known = new Set([...c.father.moves, ...c.mother.moves].map((x) => x.id))
+  const sources = Dex.species.getLearnsetData(c.species as never)?.learnset ?? {}, special = (id: string) => sources[id]?.some((x) => /^\dE/.test(x))
+  return [...[...known].filter((id) => knows(c.father, id) && knows(c.mother, id) && s.learnset.some((l) => l.move === id)), ...[...known].filter(special)]
+}
 export function layEgg(p: Project, n: Nursery, ppOf: PpOf, random: () => number): Mon | null {
   const c = n.mons.length === 2 ? childOf(p, n.mons[0], n.mons[1]) : null
   n.egg = false
@@ -62,6 +68,11 @@ export function layEgg(p: Project, n: Nursery, ppOf: PpOf, random: () => number)
   // Three of its strengths come from its parents.
   const from = [...STATS]
   for (let i = 0; i < 3; i++) { const [k] = from.splice(Math.floor(random() * from.length), 1); m.ivs[k] = (random() < 0.5 ? c.mother : c.father).ivs[k] }
+  for (const id of inherited(p, c)) {
+    if (m.moves.some((x) => x.id === id)) continue
+    if (m.moves.length > 3) m.moves.shift()
+    m.moves.push({ id, pp: ppOf(id) })
+  }
   m.egg = HATCH
   m.hp = 0
   m.friendship = 120

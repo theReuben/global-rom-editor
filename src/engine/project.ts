@@ -275,6 +275,14 @@ export type Block =
   /** `canLose`: the story goes on after a defeat. */
   | { t: 'trainerBattle'; trainer: string; canLose?: boolean; /** Another opponent at the same time. */ second?: string; /** A trainer who fights at your side. */ partner?: string }
   | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean; /** Another one alongside it. */ second?: string }
+  /** Lends special balls and swaps battles for bait and rocks until balls or steps run out; then does `then`. No balls ends a visit early. */
+  | { t: 'safari'; balls: number; steps: number; then: Block[] }
+  /** A Pokémon that wanders the map, keeping its wounds, until it's caught or beaten. */
+  | { t: 'roam'; species: string; level: number; on: boolean }
+  /** One battle after another with borrowed strength: the real party is untouched. Level 0 keeps everyone's own. */
+  | { t: 'series'; battles: number; team: number; level: number; trainers: string[]; then: Block[]; else: Block[] }
+  /** Honours the party, and remembers it. */
+  | { t: 'fame' }
   | { t: 'heal' }
   | { t: 'shop'; items: string[] }
   | { t: 'storage' }
@@ -452,6 +460,8 @@ export type ItemEffect =
   | { kind: 'flee' }
   | { kind: 'repel'; steps: number }
   | { kind: 'escape' }
+  /** Points towards hidden items nearby. */
+  | { kind: 'finder' }
   /** Gets around faster outdoors and in caves. */
   | { kind: 'bike' }
   | { kind: 'rod'; rod: Rod }
@@ -815,7 +825,8 @@ export function kindAt(p: Project, m: GameMap, x: number, y: number, high = fals
 export function nested(b: Block): Block[][] {
   switch (b.t) {
     case 'ask': return [b.yes, b.no]
-    case 'if': case 'random': case 'trade': case 'every': return [b.then, b.else]
+    case 'if': case 'random': case 'trade': case 'every': case 'series': return [b.then, b.else]
+    case 'safari': return [b.then]
     case 'choose': return b.options.map((o) => o.then)
     default: return []
   }
@@ -824,7 +835,8 @@ export function nested(b: Block): Block[][] {
 export function mapNested(b: Block, f: (l: Block[]) => Block[]): Block {
   switch (b.t) {
     case 'ask': return { ...b, yes: f(b.yes), no: f(b.no) }
-    case 'if': case 'random': case 'trade': case 'every': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'if': case 'random': case 'trade': case 'every': case 'series': return { ...b, then: f(b.then), else: f(b.else) }
+    case 'safari': return { ...b, then: f(b.then) }
     case 'choose': return { ...b, options: b.options.map((o) => ({ ...o, then: f(o.then) })) }
     default: return b
   }
@@ -899,6 +911,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       case 'beat': return !p.trainers[b.trainer] && 'a trainer'
       case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
       case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'
+      case 'roam': return !p.species[b.species] && 'a Pokémon'
+      case 'series': return (!b.trainers.length || b.trainers.some((x) => !p.trainers[x]?.party.length)) && 'a trainer'
       case 'trainerBattle': return [b.trainer, b.second, b.partner].some((x, i) => (x || !i) && !p.trainers[x!]?.party.length) && 'a trainer'
             case 'shared': return !p.events?.[b.id] && 'a shared event'
       case 'badge': return !p.badges?.some((x) => x.id === b.id) && 'a badge'

@@ -138,7 +138,7 @@ export async function importRom(bytes: Uint8Array, fileName: string, progress: (
     const effect: ItemEffect = machine ? { kind: 'teach', move: machine }
       : BALLS[key] || /ball$/.test(key) && known && Dex.items.get(key).isPokeball ? { kind: 'ball', bonus: BALLS[key] ?? 1 }
       : /^(super|max)?repel$/.test(key) ? { kind: 'repel', steps: n || 100 }
-      : /^(machbike|acrobike|bicycle)$/.test(key) ? { kind: 'bike' } : key === 'escaperope' ? { kind: 'escape' } : /^(old|good|super)rod$/.test(key) ? { kind: 'rod', rod: key[0] === 'o' ? 1 : key[0] === 'g' ? 2 : 3 }
+      : /^(machbike|acrobike|bicycle)$/.test(key) ? { kind: 'bike' } : key === 'escaperope' ? { kind: 'escape' } : key === 'itemfinder' || key === 'dowsingmachine' ? { kind: 'finder' } : /^(old|good|super)rod$/.test(key) ? { kind: 'rod', rod: key[0] === 'o' ? 1 : key[0] === 'g' ? 2 : 3 }
       : key === 'pokedoll' || key === 'fluffytail' ? { kind: 'flee' }
       : known && Dex.items.get(key).isBerry ? { kind: 'held', as: key }
       : (wide && HEALS.has(key) && n ? null : medicine(wide ? effectOf(e.id) : effects?.(e.id))) ?? (wide && HEALS.has(key) ? { kind: 'heal', hp: n >= 200 ? 9999 : n || 20, ...(key === 'fullrestore' ? { cure: true } : {}) } : known && f.holdEffect ? { kind: 'held', as: key } : { kind: 'none' })

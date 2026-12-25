@@ -44,6 +44,7 @@ export type Action =
   | { kind: 'item'; item: string; index: number }
   | { kind: 'ball'; item: string }
   | { kind: 'run' }
+  | { kind: 'safari'; what: 'ball' | 'bait' | 'rock' }
 
 export interface MoveChoice {
   id: string
@@ -69,6 +70,12 @@ export interface BattleSetup {
   partner?: { trainer: Trainer; mons: Mon[] } | null
   /** Already going on outside; lasts all battle. */
   weather?: string
+  /** Safari rules: nobody fights, and only these balls count. */
+  safari?: { balls: number }
+  /** Slips away after the first turn. */
+  shy?: boolean
+  /** Winning teaches nothing. */
+  noExp?: boolean
   seed?: [number, number, number, number]
   random?: () => number
 }
@@ -231,6 +238,12 @@ export class BattleSession {
 
   /** Opening events; call once before the first action. */
   start(): BattleEvent[] {
+    const all = this.open()
+    if (!this.setup.safari) return all
+    const at = all.findIndex((e) => e.t === 'send' && e.who === 'foe')
+    return [all[at], { t: 'msg', text: `A wild ${this.p.species[this.active('foe').species].name} appeared!` }]
+  }
+  private open(): BattleEvent[] {
     return this.collect(() => {
       // An ability that brought its own weather has already won.
       const { weather } = this.setup, id = weather === 'hail' && this.p.rules.mechanics >= 9 ? 'snowscape' : weather
@@ -250,6 +263,7 @@ export class BattleSession {
         if (!this.wild) return "You can't run from a trainer battle!"
         return this.trapped(slot) && this.active('you', slot).ability !== 'runaway' ? "You can't get away!" : null
       }
+      case 'safari': return this.setup.safari ? null : "That won't work here!"
       case 'ball': return !this.wild ? "You can't catch someone else's Pokémon!" : this.standing('foe').length > 1 ? "You can't aim while there are two of them!" : null
       case 'item': {
         const item = this.p.items[a.item], e = item.effect
@@ -263,10 +277,43 @@ export class BattleSession {
   act(what: Action | Action[]): BattleEvent[] {
     if (this.result) return []
     return this.collect(() => {
+      const one = Array.isArray(what) ? what[0] : what
+      if (this.setup.safari) return this.stalk(one.kind === 'safari' ? one.what : 'run')
       const list = Array.isArray(what) ? what : [what], picks = this.picks
       for (const [i, a] of list.entries()) { const no = this.problem(a, picks[i]); if (no) return this.msg(no) }
       this.commit(list)
+      if (this.setup.shy && !this.result) {
+        this.advance()
+        const it = this.activeSim('foe')
+        if (!this.result && it && !it.fainted && this.waiting === 'action' && !it.trapped && !it.volatiles.partiallytrapped) { this.msg(`Wild ${this.p.species[this.active('foe').species].name} fled!`); this.finish('run') }
+      }
     })
+  }
+
+  /** How easy it is to catch and to scare off; bait and rocks shift both for a few turns. */
+  private nerve = { grip: 0, calm: 0, angry: 0 }
+  private stalk(what: 'ball' | 'bait' | 'rock' | 'run') {
+    const foe = this.active('foe'), name = this.p.species[foe.species].name, n = this.nerve, usual = Math.floor((this.p.species[foe.species].catchRate * 100) / 1275), turns = () => 2 + Math.floor(this.random() * 5)
+    if (what === 'run') { this.msg('Got away safely!'); return this.finish('run') }
+    n.grip ||= usual
+    if (what === 'ball') {
+      this.setup.safari!.balls--
+      const max = monStats(this.p, foe).hp, shakes = throwBall({ catchRate: Math.floor((n.grip * 1275) / 100), bonus: 1.5, hp: max, maxHp: max, status: '', mechanics: this.p.rules.mechanics }, this.random)
+      if (this.landed(foe, 0, '', shakes)) return
+      if (this.setup.safari!.balls <= 0) { this.msg("That was your last ball! The safari is over."); return this.finish('run') }
+    } else if (what === 'bait') {
+      this.msg('You threw some bait.')
+      n.calm = Math.min(6, n.calm + turns()); n.angry = 0; n.grip = Math.max(3, n.grip >> 1)
+    } else {
+      this.msg('You threw a rock.')
+      n.angry = Math.min(6, n.angry + turns()); n.calm = 0; n.grip = Math.min(20, n.grip * 2)
+    }
+    // What's hard to catch is quick to leave: 1 in 5 turns, or 1 in 10.
+    const flee = usual < 6 ? 20 : 10
+    if (this.random() * 100 < (n.angry ? flee * 2 : n.calm ? flee / 4 : flee)) { this.msg(`Wild ${name} fled!`); return this.finish('run') }
+    if (n.angry) { if (--n.angry) this.msg(`Wild ${name} is angry!`); else { n.grip = usual; this.msg(`Wild ${name} is watching carefully!`) } }
+    else if (n.calm) { n.calm--; this.msg(n.calm ? `Wild ${name} is eating!` : `Wild ${name} is watching carefully!`) }
+    else this.msg(`Wild ${name} is watching carefully!`)
   }
 
   private commit(list: Action[]) {
@@ -280,7 +327,7 @@ export class BattleSession {
       if (a.kind === 'switch') return `switch ${s.pokemon.indexOf(this.sim('you', a.index)) + 1}`
       if (a.kind === 'run') { if (this.run(slot)) return 'skip'; todo.length = 0; return 'skip' }
       if (a.kind === 'ball') this.throw(a.item)
-      else this.useItem(a.item, a.index, slot)
+      else if (a.kind === 'item') this.useItem(a.item, a.index, slot)
       return 'skip'
     })
     if (this.result) return
@@ -384,13 +431,19 @@ export class BattleSession {
       { catchRate: this.p.species[foe.species].catchRate, bonus: item.effect.bonus, hp: foe.hp, maxHp: monStats(this.p, foe).hp, status: foe.status, mechanics: this.p.rules.mechanics },
       this.random,
     )
-    this.out.push({ t: 'ball', slot, item: id, shakes: Math.min(3, shakes), caught: shakes === 4 })
+    this.landed(foe, slot, id, shakes)
+  }
+  /** Whether a thrown ball holds. */
+  private landed(foe: Mon, slot: number, item: string, shakes: number): boolean {
+    this.out.push({ t: 'ball', slot, item, shakes: Math.min(3, shakes), caught: shakes === 4 })
     if (shakes === 4) {
       this.caught = foe
       this.msg(`Gotcha! ${this.p.species[foe.species].name} was caught!`)
-      return this.finish('caught')
+      this.finish('caught')
+      return true
     }
     this.msg(['Oh no! It broke free!', 'Aww! It appeared to be caught!', 'Aargh! Almost had it!', 'Shoot! It was so close, too!'][shakes])
+    return false
   }
 
   /** Would using this on the battler out now change anything? */
@@ -668,6 +721,7 @@ export class BattleSession {
   }
 
   private giveExp(i: number, amount: number) {
+    if (this.setup.noExp) return
     const m = this.party[i]
     const s = this.p.species[m.species]
     this.msg(`${monName(this.p, m)} gained ${amount} EXP. Points!`)

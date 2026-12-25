@@ -33,7 +33,8 @@ export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
   for (const b of walkBlocks(script)) switch (b.t) {
     case 'shop': for (const i of b.items) yield ['items', i]; break
     case 'giveItem': case 'takeItem': yield ['items', b.item]; break
-    case 'givePokemon': case 'cry': case 'wildBattle': yield ['species', b.species]; break
+    case 'givePokemon': case 'cry': case 'roam': case 'wildBattle': yield ['species', b.species]; break
+    case 'series': for (const t of b.trainers) yield ['trainers', t]; break
     case 'trainerBattle': yield ['trainers', b.trainer]; yield ['trainers', b.second]; yield ['trainers', b.partner]; break
     case 'beat': yield ['trainers', b.trainer]; break
     case 'music': case 'sound': yield ['audio', b.id]; break

@@ -508,7 +508,7 @@ export class UI {
     const g = this.g
     const e = it.effect
     if (e.kind === 'tool') { const no = FIELD_HINT[e.move] || g.fieldMove(e.move, null, it.name); return no ? this.say(no) : undefined }
-    if (['repel', 'escape', 'rod', 'bike'].includes(e.kind)) {
+    if (['repel', 'escape', 'rod', 'bike', 'finder'].includes(e.kind)) {
       const no = g.fieldItem(it)
       return no ? this.say(no) : undefined
     }

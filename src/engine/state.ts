@@ -1,5 +1,5 @@
 /** Everything a save file remembers. */
-import { emptyMap, type Condition, type Dir, type Project } from './project'
+import { emptyMap, type Block, type Condition, type Dir, type Project } from './project'
 import type { Nursery } from './nursery'
 import type { Mon } from './battle/mon'
 import { timeOfDay } from './evolution'
@@ -34,6 +34,11 @@ export interface GameState {
   /** When each 'every so often' step last happened, in milliseconds. */
   timers?: Record<string, number>
   nursery?: Nursery
+  /** Visiting a safari: what's left, and what happens when it's over. */
+  safari?: { balls: number; steps: number; then: Block[] }
+  roaming?: { mon: Mon; map: string }[]
+  /** Every party that made it. */
+  fame?: { seconds: number; party: { species: string; name: string; level: number; shiny: boolean }[] }[]
   /** Where an Escape Rope leads: the way into this cave. */
   out?: { map: string; x: number; y: number; dir: Dir } | null
   /** Badges earned. */
@@ -77,6 +82,8 @@ export function adoptState(p: Project, raw: GameState): GameState {
   const ok = (m: Mon) => !!p.species[m.species]
   s.party = s.party.filter(ok)
   s.box = s.box.filter(ok)
+  s.roaming = s.roaming?.filter((r) => ok(r.mon))
+  s.fame = s.fame?.map((f) => ({ ...f, party: f.party.filter((m) => p.species[m.species]) }))
   if (s.nursery) { const keep = s.nursery.mons.map(ok); s.nursery = { ...s.nursery, mons: s.nursery.mons.filter(ok), steps: s.nursery.steps.filter((_, i) => keep[i]) } }
   s.bag = Object.fromEntries(Object.entries(s.bag).filter(([id]) => p.items[id]))
   if (!p.maps[s.map]) Object.assign(s, { map: p.start.map, x: p.start.x, y: p.start.y })

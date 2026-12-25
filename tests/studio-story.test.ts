@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { addFromPack, emptyPack, told, updateFromPack } from '../src/import/library'
 import type { Pack } from '../src/import/pack'
-import { Story, type StoryPlace } from '../src/import/story'
+import { Story, unstick, type StoryPlace } from '../src/import/story'
 import { emptyMap, type Block, type MapObject, type SharedEvent } from '../src/engine/project'
 import { Player } from './studio-player'
 import { tinyProject } from './studio-fixture'
@@ -15,7 +15,7 @@ function place(src: string) {
     text: (l, fill) => (l.startsWith('T_') ? l.slice(2).replace(/\{(\w+)\}/g, (_, k) => fill?.(k) || '…') : ''), number: (n) => (/^-?\d+$/.test(n) ? Number(n) : (constants[n] ?? null)),
     species: (c) => c.replace('SPECIES_', '').toLowerCase(), item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: (c) => (c.startsWith('TRAINER_') ? c.slice(8).toLowerCase() : ''), sound: (c) => c.toLowerCase(),
     who: (i) => (i === 'PLAYER' ? 'player' : i === 'CAMERA' ? 'camera' : i === 'VAR_LAST_TALKED' ? 'self' : i.toLowerCase()), flagOf: (w) => (w === 'guard' ? 'FLAG_HIDE_GUARD' : ''), tile: () => [5, 0, 0, 1],
-    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1,
+    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1, safari: () => ({ balls: 30, steps: 500, exit: { map: 'gate', x: 1, y: 2, dir: 'down' } }),
     events, switches: {}, numbers: {},
   }
   return { t, left, play: (l: string) => new Story(t).event(l) }
@@ -58,10 +58,21 @@ describe('turning scripts into events', () => {
     expect(again[0]).toMatchObject({ t: 'ask', yes: [{ t: 'shared', id: 'ex-a' }], no: [] })
     expect(t.events['ex-a'].script[0]).toMatchObject({ t: 'ask' })
   })
+  it('events that could only ever start again stop instead', () => {
+    const ev = (id: string, script: Block[]): SharedEvent => ({ id, name: id, script }), again: Block = { t: 'shared', id: 'a' }
+    const events = { a: ev('a', [say('x'), { t: 'shared', id: 'b' }]), b: ev('b', [say('y'), again]), c: ev('c', [{ t: 'ask', text: '?', yes: [{ t: 'shared', id: 'c' }], no: [] }]) }
+    unstick(events)
+    expect([events.a.script, events.b.script]).toEqual([[say('x'), { t: 'end' }], [say('y'), again]])
+    expect(events.c.script[0]).toMatchObject({ yes: [{ t: 'shared', id: 'c' }] })
+  })
   it('fills in names it knows and says what it had to leave out', () => {
     const { play, left } = place('A:\nbufferspeciesname STR_VAR_1, SPECIES_BLOOM\nmsgbox T_a_{STR_VAR_1}\nspecial MakeCoffee\nend')
     expect(play('A')).toEqual([say('a_Bloom')])
     expect(left).toEqual(['“make coffee”'])
+  })
+  it('safaris end the way the original says they do', () => {
+    const { play } = place('A:\nsafari_enter ONE\nend\nSafariZone_EventScript_TimesUp:\nmessage T_over\ngoto X\nX:\nsafari_exit\nend')
+    expect(play('A')).toEqual([{ t: 'safari', balls: 30, steps: 500, then: [say('over'), { t: 'safari', balls: 0, steps: 0, then: [] }, { t: 'warp', map: 'gate', x: 1, y: 2, dir: 'down' }] }])
   })
   it('a dark screen brightens again after a screen the original would have shown', () => {
     const { play } = place('A:\nfadescreen FADE_TO_BLACK\nspecial ShowClock\nwaitstate\nend')

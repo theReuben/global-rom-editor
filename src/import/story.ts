@@ -36,6 +36,8 @@ export interface StoryPlace {
   loses(trainer: string, text: string): void
   /** Remembers a place to go to later, and says which it is. */
   later(to: { map: string; x: number; y: number; dir: Dir }): number
+  /** A safari's rules, and where it lets people out; Hoenn's when nothing's named. */
+  safari(id: string): { balls: number; steps: number; exit: { map: string; x: number; y: number; dir: Dir } | null } | null
   /** Used more than once, or by itself: becomes a shared event. */
   events: Record<string, SharedEvent>
   switches: Record<string, string>
@@ -60,11 +62,30 @@ const id = (name: string) => `ex-${name.toLowerCase().replace(/^(flag|var)_/, ''
 const plain = (name: string) => { const s = name.replace(/^(FLAG|VAR)_/, '').replace(/_/g, ' ').toLowerCase(); return s[0].toUpperCase() + s.slice(1) }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
+/**
+ * Menus only the original can show leave their scripts asking for ever.
+ * Any event that would always start itself again stops there instead.
+ */
+export function unstick(events: Record<string, SharedEvent>) {
+  const stuck = (l: Block[], seen: string[]): boolean => {
+    for (const b of l) {
+      if (b.t === 'end' || b.t === 'warp' || b.t === 'credits') return false
+      if (b.t === 'shared' && (seen.includes(b.id) || stuck(events[b.id]?.script ?? [], [...seen, b.id]))) return true
+      const ways = b.t === 'safari' || b.t === 'every' ? [] : nested(b)
+      if (ways.length > 1 && ways.every((w) => stuck(w, seen))) return true
+    }
+    return false
+  }
+  const cut = (l: Block[], from: string): Block[] => l.map((b): Block => (b.t === 'shared' && (b.id === from || stuck(events[b.id]?.script ?? [], [from, b.id])) ? { t: 'end' } : mapNested(b, (x) => cut(x, from))))
+  for (const e of Object.values(events)) if (stuck(e.script, [e.id])) e.script = cut(e.script, e.id)
+}
+
 export class Story {
   private pending = ''
   /** A special took over a dark screen; the original brightens it again afterwards. */
   private dark = false
   private budget = 0
+  private zone = ''
   private stack: string[] = []
   /** Pokémon readied by setwildbattle. */
   private wild: { species: string; level: number } | null = null
@@ -307,8 +328,8 @@ export class Story {
           if (x !== null && y !== null && cells) push({ t: 'tile', x, y, cells })
           continue
         }
-        case 'special': if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set); continue
-        case 'specialvar': this.special(a[1], a[0], push, set); continue
+        case 'special': if (this.dark && !SPECIAL_QUIET.test(a[0])) { this.dark = false; push({ t: 'fade', to: 'clear', ms: 400 }) } this.special(a[0], RESULT, push, set, env); continue
+        case 'specialvar': this.special(a[1], a[0], push, set, env); continue
         case 'getpartysize': set(RESULT, { amount: { kind: 'team', id: '' } }); continue
         case 'checkpartymove': case 'checkfieldmove': set(RESULT, { c: 'PARTY_SIZE' }); continue
         case 'bufferitemname': case 'bufferspeciesname': case 'bufferstdstring': case 'bufferstring': case 'buffernumberstring': case 'buffermovename': case 'bufferleadmonspeciesname': case 'bufferpartymonnick': case 'bufferitemnameplural': case 'buffertrainername': case 'buffertrainerclassname': {
@@ -316,6 +337,16 @@ export class Story {
           const w = op === 'bufferleadmonspeciesname' || op === 'bufferpartymonnick' ? '{lead}' : op === 'bufferstring' ? this.t.text(v, words) : op === 'buffernumberstring' ? (this.num(env, v) !== null ? String(this.num(env, v)) : this.kept(v) ? `{var:${this.number(v)}}` : '')
             : /^(ITEM|SPECIES|MOVE)_/.test(v) ? v.replace(/^[A-Z]+_/, '').split('_').map((x) => x[0] + x.slice(1).toLowerCase()).join(' ') : ''
           set(k, w ? { c: w } : null)
+          continue
+        }
+        case 'safari_enter': {
+          const z = this.t.safari(a[0])
+          if (z) { const was = this.zone; this.zone = a[0]; push({ t: 'safari', balls: z.balls, steps: z.steps, then: this.sub('SafariZone_EventScript_TimesUp', new Map(), depth) }); this.zone = was }
+          continue
+        }
+        case 'safari_exit': case 'safari_exitnowarp': {
+          const to = op === 'safari_exit' ? this.t.safari(this.zone)?.exit : null
+          push({ t: 'safari', balls: 0, steps: 0, then: [] }, ...(to ? [{ t: 'settle' } as Block, { t: 'warp', ...to } as Block] : []))
           continue
         }
         case 'getplayerxy': set(a[0], null); set(a[1], null); continue
@@ -420,7 +451,7 @@ export class Story {
     return { id: k, first: [...(intro ? [{ t: 'say', text: intro } as Block] : []), { t: 'trainerBattle', trainer: k }, ...after] }
   }
 
-  private special(name: string, into: string, push: (...b: Block[]) => void, set: (v: string, val: Val) => void) {
+  private special(name: string, into: string, push: (...b: Block[]) => void, set: (v: string, val: Val) => void, env: Env) {
     const team: Val = { amount: { kind: 'team', id: '' } }
     switch (name) {
       case 'HealPlayerParty': push({ t: 'heal' }); return
@@ -429,14 +460,19 @@ export class Story {
       case 'ChooseStarter': push(...this.t.events['ex-choose-starter'] ? [{ t: 'shared', id: 'ex-choose-starter' } as Block] : []); return
       case 'CalculatePlayerPartyCount': case 'CountPartyNonEggMons': case 'CountPartyAliveNonEggMons_IgnoreVar0x8004Slot': set(into, team); return
       case 'GetBattleOutcome': set(into, { battle: true }); return
-      case 'GameClear': case 'EnterHallOfFame': push({ t: 'credits' }); return
+      case 'GameClear': case 'EnterHallOfFame': push({ t: 'fame' }, { t: 'credits' }); return
+      case 'InitRoamer': push({ t: 'roam', species: this.t.species(this.num(env, 'VAR_0x8004') === 0 ? 'SPECIES_LATIAS' : 'SPECIES_LATIOS'), level: 40, on: true }); return
       case 'FadeOutOrchidIslandMusic': case 'Script_FadeOutMapMusic': push({ t: 'music', id: '' }); return
       case 'ShakeCamera': push({ t: 'shake', ms: 700 }); return
       case 'ScriptGetPokedexInfo': case 'ShouldTryRematchBattle': case 'IsTrainerReadyForRematch': set(into, { c: '0' }); return
+      // The original only goes on once the PokéNav is picked.
+      case 'ScriptMenu_CreateStartMenuForPokenavTutorial': set(into, { c: '3' }); return
+      // Menus that can't be shown are backed out of (MULTI_B_PRESSED).
+      case 'ShowScrollableMultichoice': set(into, { c: '127' }); break
       case 'GetWeekCount': case 'GetPlayerFacingDirection': set(into, null); return
       case 'GetPokedexCount': set(into, { amount: { kind: 'owned', id: '' } }); return
     }
-    set(into, { c: '0' })
+    if (name !== 'ShowScrollableMultichoice' && !(into === RESULT && /^(Close|Remove|Hide)/.test(name))) set(into, { c: '0' })
     if (!SPECIAL_QUIET.test(name)) this.t.left(`“${name.replace(/^Script_/, '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()}”`)
   }
 }

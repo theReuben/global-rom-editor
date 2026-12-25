@@ -145,6 +145,13 @@ export class Events {
       }
       case 'trainerBattle': return g.trainerBattle(b.trainer, b)
       case 'wildBattle': return p.species[b.species] && g.wild(b.species, b.level, { shiny: b.shiny, canLose: b.canLose, second: b.second ? { species: b.second, level: b.level } : undefined })
+      case 'safari': s.safari = b.balls > 0 ? { balls: b.balls, steps: b.steps, then: b.then } : undefined; return
+      case 'roam':
+        s.roaming = (s.roaming ?? []).filter((r) => r.mon.species !== b.species)
+        if (b.on && p.species[b.species]) { s.roaming.push({ mon: g.make(b.species, b.level), map: '' }); g.wander(true) }
+        return
+      case 'series': return this.exec((await g.series(b)) ? b.then : b.else, self)
+      case 'fame': return g.honour()
       case 'heal':
         for (const m of s.party) healMon(p, m, g.gd.ppOf)
         s.rest = { map: s.map, x: world.player.x, y: world.player.y, dir: world.player.dir }

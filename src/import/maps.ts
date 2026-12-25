@@ -6,7 +6,7 @@
  */
 import { layGround } from './ground'
 import { once } from './gifts'
-import { Story, tidy, type StoryPlace } from './story'
+import { Story, tidy, unstick, type StoryPlace } from './story'
 import { cell, emptyMap, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
 import { pixelsOf, readPal } from './png'
@@ -327,6 +327,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     told.map(raw.get(j.id)!, m, s)
   }
   await told.finish()
+  unstick(story.events)
 
   Object.assign(tilesets, sheets.finish(t.files, (id) => `expansion/tilesets/${id.slice(3)}.png`))
   // A few maps have nothing in one of their two halves.
@@ -351,6 +352,10 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
   for (const [k, v] of [['TRUE', 1], ['FALSE', 0], ['YES', 1], ['NO', 0], ['MALE', 0], ['FEMALE', 1]] as const) if (!values.has(k)) values.set(k, v)
   const number = (x: string): number | null => (/^-?(\d+|0x[0-9a-f]+)$/i.test(x) ? Number(x) : values.has(x) ? values.get(x)! : cpp.macros.has(x) ? cpp.number([x]) : null)
   /* Menus */
+  const safaris = new Map([...(await read('src/data/safaris.h')).matchAll(/\[(SAFARI_EVENT_\w+)\]\s*=\s*\{([\s\S]*?)\n {4}\}/g)].flatMap(([, k, b]) => {
+    const n = (f: string) => Number(new RegExp(`\\.${f}\\s*=\\s*(\\d+)`).exec(b)?.[1] ?? 0), map = /MAP_NUM\((\w+)\)/.exec(b)?.[1]
+    return map ? [[k, { balls: n('startingBalls'), steps: n('startingSteps'), map, warp: String(n('warpId')) }] as const] : []
+  }))
   const menus = new Map<string, string[]>(), src = clean(await read('src/data/script_menu.h')), strings = new Map([...clean(await read('src/strings.c')).matchAll(/\b(gText_\w+)\[\]\s*=\s*_\("([^"]*)"\)/g)].map((m) => [m[1], m[2]]))
   const lists = new Map([...src.matchAll(/MenuAction (\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)].map((m) => [m[1], [...m[2].matchAll(/\{\s*(?:COMPOUND_STRING\("([^"]*)"\)|(\w+))/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').replace(/\\./g, ' ').trim() || '…')]))
   for (const m of src.matchAll(/\[(MULTI_\w+)\]\s*=\s*MULTICHOICE\((\w+)\)/g)) if (lists.has(m[2])) menus.set(m[1], lists.get(m[2])!)
@@ -363,7 +368,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
     const kanto = /_Frlg$/.test(r.name)
     const at = (id: string): number => { const n = number(id), l = r.j.object_events ?? []; const k = l.findIndex((o: any) => o.local_id === id); return k >= 0 ? k : n && n <= l.length ? n - 1 : -1 }
     const events = story.events, seen = new Map<string, string>()
-    return {
+    const here: StoryPlace = {
       events, switches: story.switches, numbers: story.variables, boy,
       find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item,
       trainer: (c) => { const k = `ex-${toID(c.replace(/^TRAINER_/, ''))}`; return /^TRAINER_/.test(c) && t.trainers[k] ? k : '' },
@@ -385,6 +390,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
         const x = w.x < 0 || w.x >= to.w ? to.w >> 1 : w.x, y = w.y < 0 || w.y >= to.h ? to.h >> 1 : w.y, exit = exitOf(to.p.look(to.grid[y * to.w + x] & 0x3ff)?.does ?? '')
         return { map: to.id, x, y, dir: exit ? BACK[exit] : 'down' }
       },
+      safari: (id) => { const z = safaris.get(id) ?? safaris.values().next().value; return z ? { balls: z.balls, steps: z.steps, exit: here.warp(z.map, z.warp) } : null },
       choices: (id) => menus.get(id) ?? [],
       badge: (f) => {
         const n = /^FLAG_BADGE0(\d)_GET$/.exec(f)?.[1]
@@ -399,6 +405,7 @@ async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTo
       loses: (k, text) => { if (text) lost.set(k, text) },
       later: (to) => { const k = ways.findIndex((x) => x.map === to.map && x.x === to.x && x.y === to.y); return k >= 0 ? k + 1 : ways.push(to) },
     }
+    return here
   }
 
   /* Choosing a first Pokémon is a screen of its own in the original. */
