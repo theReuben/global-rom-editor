@@ -35,7 +35,7 @@ export function StoryTab() {
     <section><h2>Phone and television</h2>
       <Check label="Someone the player can call" hint="They're listed under Phone in the menu. The steps above play when they answer." checked={!!cur.phone} onChange={(v) => edit('Change phone', (d) => { if (v) d.events![cur.id].phone = { when: null }; else delete d.events![cur.id].phone })} />
       {cur.phone && <><TextField label="About them" value={cur.phone.about ?? ''} onChange={(v) => edit('Change phone', (d) => { d.events![cur.id].phone!.about = v || undefined }, `about:${cur.id}`)} />
-        <Check label="Also calls the player now and then" checked={!!cur.phone.rings} onChange={(v) => edit('Change phone', (d) => { d.events![cur.id].phone!.rings = v || undefined })} />
+        {cur.phone.soon === undefined && <Check label="Also calls the player now and then" checked={!!cur.phone.rings} onChange={(v) => edit('Change phone', (d) => { d.events![cur.id].phone!.rings = v || undefined })} />}
         <Check label="Calls once by itself, soon after" hint="Good for scenes. They don't appear in the player's list." checked={cur.phone.soon !== undefined} onChange={(v) => edit('Change phone', (d) => { d.events![cur.id].phone!.soon = v ? 50 : undefined })} />
         {cur.phone.soon !== undefined && <div className="row"><NumberInput label="Steps before the call" value={cur.phone.soon} min={1} max={5000} onChange={(v) => edit('Change phone', (d) => { d.events![cur.id].phone!.soon = v }, `soon:${cur.id}`)} /><span>steps outdoors before the call</span></div>}
         <ShowIf label="Only once something has happened" value={cur.phone.when} onChange={(c) => edit('Change phone', (d) => { d.events![cur.id].phone!.when = c ?? null }, `phone:${cur.id}`)} /></>}

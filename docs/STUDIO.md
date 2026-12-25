@@ -140,9 +140,19 @@ once. A map's own scripts become triggers for arriving, stepping, or just
 before the map is seen.
 
 - What only the original's code can do is left out and counted in the notes:
-  the Battle Frontier's facilities, television, the PokéNav's screens.
-  Contests, coin games, Secret Bases and link play use the studio's own
-  versions (`engine/attractions.ts`, `engine/friends.ts`).
+  fan club visitors, reporters, the phrases people pick from a list, size
+  records. Contests, coin games, Secret Bases and link play use the studio's
+  own versions (`engine/attractions.ts`, `engine/friends.ts`).
+- `Story.rare` writes out the code behind one-off scenes as ordinary steps:
+  tides, the tower and island that come and go, the lottery, the bike race, and
+  the caves that open in strange weather. Mirage Island shows up 1 day in 24;
+  the original's odds are 1 in 65,536.
+- Constants come from the headers listed in `readMaps` and from `.equ`/`.set`
+  in the scripts. A comparison with an unknown name is quietly false, so a new
+  header has to be added to both that list and `wanted` in `expansion.ts`.
+- The Battle Frontier, Battle Tents and Trainer Hill (`import/frontier.ts`)
+  bring their opponents, leaders and prize counters. The people at the desks
+  get events in our own words. From emerald-expansion only, not from a ROM.
 - Gym puzzles that run as code are read from it (`import/puzzles.ts`): gates,
   beams, bins. Tile swaps in scripts become `tile` steps.
 - An event that could only ever start itself again stops instead (`unstick`),
@@ -229,6 +239,16 @@ move. A form is an ordinary Pokémon entry, so its stats and pictures can be
 edited like any other. `GameDex` gives the simulator an item per stone. The
 change lasts for one battle and is never written to the save.
 
+## Battle forms, Tera and Dynamax
+Forms that come and go in battle, such as with weather or low HP, revert
+afterwards. Terastallizing and Dynamaxing are off until a project names the key
+item that allows them (`rules.tera`, `rules.dynamax`).
+
+## Phone and television
+A shared event can be someone to call (`phone`) or a programme (`tv`), each
+once a condition holds. With `soon`, it calls once by itself that many steps
+later. `engine/phone.ts` has the menu, the calls and the built-in shows.
+
 ## Berry trees and timed steps
 The `every` block runs its steps once, then again after some real-world hours.
 Imported berry trees are characters that use it. Berry patches (`patch`)
@@ -255,7 +275,12 @@ simulator knows only by name, such as Levitate, can't be built upon.
 
 ## Playing with a friend
 `friends.ts` trades and battles over `link.ts`: the desktop app finds others on
-the same network, and two browser tabs can talk for testing. Both copies must
+the same network, and two browser tabs can talk for testing. Over the internet,
+one player sends an invite and the other sends back a reply, by any chat; the
+games then talk directly (WebRTC). Finding a way through asks a public STUN
+server, which sees both addresses; nothing else leaves the computer, and only
+when someone chooses to play this way. There is no relay, so some networks
+can't connect. Both copies must
 be the same version of the same game (`stampOf`). Whatever arrives is checked
 and rebuilt before use (`readMon`).
 
@@ -298,11 +323,11 @@ games never set it.
   Pokémon flees is ours: 1 turn in 5 if it's hard to catch, else 1 in 10.
 - *Roaming:* the Pokémon moves next door when the player changes maps (1 time in
   16 anywhere), shows up in 1 of 4 encounters where it is, and flees after a turn.
-- *Series:* fights copies of the party, so nothing is lost or gained.
+- *Series:* fights copies of the party, so nothing is lost or gained. It can be
+  a row, a tournament, rooms with doors, or a maze built from your own maps.
+- *Catching lesson:* a wild battle someone else fights; its ball always holds.
 - *Eggs* know moves both parents know and it would learn anyway, plus moves only
   parents can pass on.
 
 ## Later
-The Battle Frontier's facilities, battle-only forms besides Mega Evolution,
-Gigantamax and Tera, playing with a friend over the internet, DS-style looks,
-custom window icons on Windows, signed builds.
+Looks in the style of Gens 4 and 5 (agreed as later work), custom window icons on Windows, signed builds.

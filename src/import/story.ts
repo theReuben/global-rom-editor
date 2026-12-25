@@ -562,7 +562,7 @@ export class Story {
     const on = (f: string, value: boolean): Block => ({ t: 'switch', id: this.flag(f), on: value }), one = (id: string, op: 'set' | 'random' | 'add', value: number): Block => ({ t: 'var', id, op, value })
     const flair = /^CheckLeadMon(Cool|Beauty|Cute|Smart|Tough)$/.exec(name)?.[1]
     if (flair) return yes({ kind: 'flair', id: flair.toLowerCase(), op: '>=', value: 200 })
-    const key = /^FoundAbandonedShipRoom(\d)Key$/.exec(name)?.[1], find = key ? this.t.item(`ITEM_ROOM_${key}_KEY`) : name === 'FoundBlackGlasses' ? this.t.item('ITEM_BLACK_GLASSES') : ''
+    const key = /^FoundAbandonedShipRoom(\d)Key$/.exec(name)?.[1], find = key ? this.t.item(`ITEM_RM_${key}_KEY`) : name === 'FoundBlackGlasses' ? this.t.item('ITEM_BLACK_GLASSES') : ''
     if (find) return yes({ kind: 'item', id: find, value: true })
     const species = () => this.t.species(this.raw(env, 'VAR_0x8004'))
     switch (name.replace(/^Script_/, '')) {
@@ -653,7 +653,7 @@ export class Story {
       case 'OpenMuseumFossilPic': if (species()) push({ t: 'picture', species: species() }); return true
       case 'CloseMuseumFossilPic': push({ t: 'picture', species: '' }); return true
       case 'CB2_StartCreditsSequence': push({ t: 'credits' }); return true
-      case 'Special_ShowDiploma': push({ t: 'sound', id: 'chip:caught' }, { t: 'say', text: 'This certifies that {player} has completed the Pokédex. Congratulations!' }); return true
+      case 'Special_ShowDiploma': push({ t: 'say', text: 'This certifies that {player} has completed the Pokédex. Congratulations!' }); return true
       case 'BedroomPC': case 'PlayerPC': push({ t: 'storage' }); return true
       case 'Special_ViewWallClock': push({ t: 'say', text: 'The clock says {time}.' }); return true
       case 'DoSSAnneDepartureCutscene': push({ t: 'fade', to: 'black', ms: 700 }, { t: 'wait', ms: 500 }, { t: 'fade', to: 'clear', ms: 700 }); return true
