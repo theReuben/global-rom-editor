@@ -68,6 +68,9 @@ export class GameDex {
   readonly format: any
   private readonly customMoves: Record<string, CustomMove>
 
+  /** Each mega stone gets an entry of its own, so any item can be one. */
+  readonly stoneId = (item: string) => `stone${toID(item)}`
+
   constructor(p: Project) {
     const gen = p.rules.mechanics
     const base = baseDex(gen)
@@ -102,6 +105,23 @@ export class GameDex {
       if (m.category === 'Status') Moves[m.id].basePower = 0
     }
 
+    const nameOf = (id: string) => Pokedex[id]?.name ?? id
+    const Items: Record<string, any> = {}
+    for (const s of Object.values(p.species)) {
+      // The built-in links would offer forms this game may not have.
+      if (Dex.species.get(Pokedex[s.id].otherFormes?.[0]).isMega) delete Pokedex[s.id].otherFormes
+      for (const m of s.mega ?? []) {
+        if (!Pokedex[m.to]) continue
+        Object.assign(Pokedex[m.to], { baseSpecies: nameOf(s.id), forme: 'Mega', isMega: true, ...(m.item ? { requiredItem: p.items[m.item]?.name } : { requiredMove: m.move }) })
+        if (m.item && p.items[m.item]) {
+          const id = this.stoneId(m.item)
+          Items[id] ??= { name: id, num: 9000, gen, megaStone: {}, itemUser: [], onTakeItem: false, desc: '' }
+          Items[id].megaStone[nameOf(s.id)] = nameOf(m.to)
+          Items[id].itemUser.push(nameOf(s.id))
+        } else if (m.move) Pokedex[s.id].otherFormes = [nameOf(m.to)]
+      }
+    }
+
     // Older rule sets don't know newer types; bring them along so any
     // type can be used with any generation's mechanics.
     const TypeChart: Record<string, any> = {}
@@ -114,7 +134,7 @@ export class GameDex {
 
     this.dex = Dex.mod(modId as any, {
       Scripts: { inherit: gen >= 9 ? 'gen9' : `gen${gen}`, gen },
-      Pokedex, FormatsData, Moves, TypeChart,
+      Pokedex, FormatsData, Moves, TypeChart, Items,
     } as any)
     this.format = {
       id: modId, name: modId, effectType: 'Format', mod: modId, ruleset: [], banlist: [], unbanlist: [], restricted: [],

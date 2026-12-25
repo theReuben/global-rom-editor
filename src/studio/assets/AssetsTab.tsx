@@ -89,7 +89,7 @@ function CharacterEditor({ c, onClose }: { c: CharacterSprite; onClose: () => vo
   </Dialog>
 }
 
-const KIND_COLORS: Partial<Record<TileKind, string>> = { wall: '214,40,57', grass: '20,150,60', cave: '120,90,60', water: '40,90,214', 'ledge-down': '230,150,20', 'ledge-left': '230,150,20', 'ledge-right': '230,150,20', counter: '150,60,190' }
+const KIND_COLORS: Partial<Record<TileKind, string>> = { wall: '214,40,57', grass: '20,150,60', cave: '120,90,60', water: '40,90,214', waterfall: '40,200,230', 'ledge-down': '230,150,20', 'ledge-left': '230,150,20', 'ledge-right': '230,150,20', counter: '150,60,190' }
 
 function TilesetEditor({ t, onClose }: { t: Tileset; onClose: () => void }) {
   const [mode, setMode] = useState<'kinds' | 'terrain' | 'object'>('kinds')

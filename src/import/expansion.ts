@@ -4,7 +4,7 @@
  * Field names and layouts were checked against the 1.18 sources.
  */
 import { Dex } from '@pkmn/sim'
-import { walkBlocks } from '../engine/project'
+import { walkBlocks, wildLists } from '../engine/project'
 import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
@@ -16,7 +16,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(src\/graphics\.c|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/item_effects\.h|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/(?!.*\/anim\/).*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal))/.test(p)
+  /^(src\/graphics\.c|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/(?!.*\/anim\/).*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -240,6 +240,37 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   // Evolutions can only point at Pokémon that made it in.
   for (const s of Object.values(species)) s.evolutions = s.evolutions.filter((e) => species[e.to])
 
+  /* Mega Evolution. Every form of a Pokémon points at the same table; only ordinary ones can change. */
+  const changes = new Map([...clean(await read('src/data/pokemon/form_change_tables.h')).matchAll(/\bs(\w+)FormChangeTable\[\]\s*=\s*\{([\s\S]*?)\n\};/g)].map((m) => [`s${m[1]}FormChangeTable`, m[2]]))
+  const megas = new Set<string>()
+  for (const t of changes.values()) for (const m of t.matchAll(/MEGA_EVOLUTION_\w+\s*,\s*(SPECIES_\w+)/g)) megas.add(speciesId(m[1]))
+  for (const [key, f] of rows) {
+    const s = species[speciesId(key)], t = changes.get(cpp.name(f.get('formChangeTable')))
+    if (!s || !t || megas.has(s.id) || /_GMAX$/.test(key)) continue
+    for (const m of t.matchAll(/FORM_CHANGE_BATTLE_MEGA_EVOLUTION_(ITEM|MOVE)\s*,\s*(SPECIES_\w+)\s*,\s*(\w+)/g)) {
+      const to = speciesId(m[2])
+      if (!species[to] || to === s.id || s.mega?.some((x) => x.to === to)) continue
+      if (m[1] === 'MOVE') { const move = moveId(m[3]); if (move) (s.mega ??= []).push({ to, move }); continue }
+      itemsUsed.set(m[3], 'held')
+      ;(s.mega ??= []).push({ to, item: toID(m[3].replace('ITEM_', '')) })
+    }
+  }
+
+  /* What TMs can teach, the way make_teachables.py works it out */
+  const machines = new Map<string, string>()
+  for (const m of clean(await read('include/constants/tms_hms.h')).matchAll(/\bF\((\w+)\)/g)) if (!machines.has(m[1])) machines.set(m[1], moveId(`MOVE_${m[1]}`))
+  const json = async (f: string) => { try { return JSON.parse(await read(f)) } catch { return null } }
+  const learnable = await json('src/data/pokemon/all_learnables.json'), odd = await json('src/data/pokemon/special_movesets.json')
+  if (learnable && machines.size) for (const [key, f] of rows) {
+    const s = species[speciesId(key)]
+    if (!s) continue
+    const own = key.replace('SPECIES_', ''), via = cpp.name(f.get('teachableLearnset')).replace(/^s(\w+)TeachableLearnset$/, '$1').replace(/(?!^)([A-Z]+)/g, '_$1').toUpperCase()
+    const known: string[] | undefined = learnable[own] ?? learnable[via], how = cpp.name(f.get('teachingType'))
+    if (!known && how !== 'ALL_TEACHABLES') continue
+    const list = new Set([...(known ?? []), ...(how === 'TM_ILLITERATE' ? [] : (odd?.universalMoves ?? []))])
+    s.teach = [...machines].filter(([m, id]) => id && (how === 'ALL_TEACHABLES' ? !odd?.signatureTeachables?.includes(`MOVE_${m}`) : list.has(`MOVE_${m}`))).map(([, id]) => id)
+  }
+
   /* Characters */
   say('Reading characters', 0.82)
   const tables = await read('src/data/object_events/object_event_pic_tables.h')
@@ -259,6 +290,15 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     const id = `ex-${toID(m[1])}`
     if (!files.has(path)) files.set(path, recolour(b))
     characters[id] = { id, name: title(m[1].replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/ Normal$/, '')) || title(stem), image: path, frameW, frameH, layout: walks ? 'walk9' : 'stand3', group: 'Emerald' }
+  }
+
+  // Things in the way: the first picture of each is it standing there.
+  for (const [sym, name] of [['CuttableTree', 'Small tree'], ['BreakableRock', 'Cracked rock'], ['PushableBoulder', 'Boulder']]) for (const v of ['', 'Frlg']) {
+    const id = `ex-${toID(sym + v)}`, src = pictures.get(`gObjectEventPic_${sym}${v}`)?.path, b = src ? await bytes(src) : null, info = b && pngInfo(b)
+    if (!b || !info || info.w % 16 || info.h !== 16) continue
+    const path = `expansion/characters/${src!.split('/').pop()}`
+    files.set(path, recolour(b))
+    characters[id] = { id, name: v ? `${name} (Kanto)` : name, image: path, frameW: 16, frameH: 16, layout: 'still', group: 'Obstacles' }
   }
 
   /* Trainers */
@@ -311,6 +351,9 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   /* Items the above rely on */
   say('Reading items', 0.95)
+  const raws = new Map([...(await read('src/data/pokemon/item_effects.h')).matchAll(/(gItemEffect_\w+)\[\d*\]\s*=\s*(\{[^;]*\});/g)].map((m) => [m[1], m[2]]))
+  // items.h: X items go up two stages in newer rules.
+  const boost = cpp.number(['B_X_ITEMS_BUFF']) >= 6 ? 2 : 1
   const effects = new Map([...clean(await read('src/data/pokemon/item_effects.h')).matchAll(/(gItemEffect_\w+)\[\d*\]\s*=\s*(\{[^;]*\});/g)].map((m) => [m[1], m[2]]))
   cpp.run((await read('include/constants/item_effects.h')).replace(/\(u8\)/g, ''))
   /** What using it does, from the flags in item_effects.h. */
@@ -318,22 +361,46 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     const body = effects.get(sym)
     if (!body) return null
     const at = new Map([...body.matchAll(/\[(\d)\]\s*=\s*([^,}]+)/g)].map((m) => [m[1], cpp.number(tokens(m[2]))])), [cure, act, hp] = [at.get('3') ?? 0, at.get('4') ?? 0, (at.get('6') ?? 0) & 255]
+    const five = at.get('5') ?? 0, raw = at.get('6') ?? 0
+    if (cure & 0x40) return { kind: 'level' }
+    if (act & 0x20) return { kind: 'ppUp', times: 1 }
+    if (five & 0x10) return { kind: 'ppUp', times: 3 }
+    if (act & 8) return { kind: 'pp', amount: (raw & 0x7f) === 0x7f ? 99 : raw, all: !(act & 0x10) }
+    if (raw === 10) { const stat = act & 1 ? 'hp' : act & 2 ? 'atk' : five & 1 ? 'def' : five & 2 ? 'spe' : five & 4 ? 'spd' : five & 8 ? 'spa' : null; if (stat) return { kind: 'train', stat } }
+    const stat = /\[1\]\s*=\s*ITEM1_X_(\w+)/.exec(body)?.[1]
+    if (stat) return { kind: 'boost', stat: ({ ATTACK: 'atk', DEFENSE: 'def', SPEED: 'spe', SPATK: 'spa', SPDEF: 'spd', ACCURACY: 'accuracy' } as const)[stat as 'ATTACK'] ?? 'atk', stages: boost }
+    if (/DIRE_HIT/.test(raws.get(sym) ?? '')) return { kind: 'boost', stat: 'crit', stages: 1 }
     if (act & 0x40) return { kind: 'revive', percent: hp === 255 ? 100 : 50 }
-    if (act & 4) return { kind: 'heal', hp: hp === 255 ? 9999 : hp }
+    if (act & 4) return { kind: 'heal', hp: hp === 255 ? 9999 : hp, ...((cure & 0x3e) === 0x3e ? { cure: true } : {}) }
     const one = ({ 2: 'par', 4: 'frz', 8: 'brn', 16: 'psn', 32: 'slp' } as const)[cure as 2]
     return cure & 0x3e ? { kind: 'cure', status: one ?? 'all' } : null
   }
   // battle_script_commands.c: Great ×1.5, Ultra ×2, Master always.
   const BALLS: Record<string, number> = { greatball: 1.5, ultraball: 2, masterball: 255 }
+  // Always worth having: rods, and what teaches the moves that open up the map.
+  for (const k of ['OLD_ROD', 'GOOD_ROD', 'SUPER_ROD', 'HM_SURF', 'HM_WATERFALL', 'HM_CUT', 'HM_ROCK_SMASH', 'HM_STRENGTH']) if (!itemsUsed.has(`ITEM_${k}`)) itemsUsed.set(`ITEM_${k}`, 'found')
+  const stones = new Set(Object.values(species).flatMap((s) => s.mega?.map((m) => m.item) ?? []))
+  /** What it does out in the world, from the function items.h names. */
+  const outside = (k: string, f: Map<string, Tok[]>): Item['effect'] | null => {
+    const use = cpp.name(f.get('fieldUseFunc')), n = Math.round(cpp.number(f.get('holdEffectParam') ?? []))
+    const machine = /^ITEM_[TH]M_(\w+)$/.exec(k), move = machine && moveId(`MOVE_${machine[1]}`)
+    if (move) return { kind: 'teach', move }
+    if (/_Repel$/.test(use)) return { kind: 'repel', steps: n || 100 }
+    if (/_EscapeRope$/.test(use)) return { kind: 'escape' }
+    if (/_Rod$/.test(use)) return { kind: 'rod', rod: k === 'ITEM_SUPER_ROD' ? 3 : k === 'ITEM_GOOD_ROD' ? 2 : 1 }
+    return cpp.name(f.get('battleUsage')) === 'EFFECT_ITEM_ESCAPE' ? { kind: 'flee' } : null
+  }
   const items: Record<string, Item> = {}, carried = new Set(Object.values(trainers).flatMap((t) => t.party.map((m) => m.item)))
   for (const [k, v] of entries(cpp.run((await read('src/data/items.h')).replace(/^\s*#define ITEM_NAME.*$/gm, '')))) {
     const use = itemsUsed.get(k)
     if (!use) continue
     const f = fields(cpp.resolve(v)), id = toID(k.replace('ITEM_', ''))
+    const out = stones.has(id) ? ({ kind: 'mega' } as const) : outside(k, f)
+    if (out?.kind === 'teach') { f.set('iconPic', ['gItemIcon_TM']); f.set('iconPalette', [`gItemIconPalette_${Dex.moves.get(out.move).type}TMHM`]) }
     const icon = await take(cpp.name(f.get('iconPic')), `expansion/items/${id}.png`, cpp.name(f.get('iconPalette')))
     const real = Dex.items.get(id)
     if (use === 'held' && !real.exists && carried.has(id)) note('Held items the battle engine doesn’t know', title(id))
-    items[id] = { id, name: cpp.text(f.get('name')) || title(k.replace('ITEM_', '')), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: real.isPokeball ? 'balls' : cpp.name(f.get('pocket')) === 'POCKET_KEY_ITEMS' ? 'key' : 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: real.isPokeball ? { kind: 'ball', bonus: BALLS[id] ?? 1 } : use === 'evolve' ? { kind: 'evolve', ...(real.exists ? { as: id } : {}) } : (!real.exists && medicine(cpp.name(f.get('effect')))) || (real.exists ? { kind: 'held', as: id } : { kind: 'none' }) }
+    items[id] = { id, name: (cpp.text(f.get('name')) || title(k.replace('ITEM_', ''))) + (out?.kind === 'teach' ? ` ${Dex.moves.get(out.move).name}` : ''), desc: cpp.text(f.get('description')).replace(/-\n/g, '-').replace(/\s*\n\s*/g, ' '), pocket: real.isPokeball ? 'balls' : cpp.name(f.get('pocket')) === 'POCKET_KEY_ITEMS' ? 'key' : 'items', price: Math.round(cpp.number(f.get('price') ?? [])), icon: icon ?? '', effect: out ? out : real.isPokeball ? { kind: 'ball', bonus: BALLS[id] ?? 1 } : use === 'evolve' ? { kind: 'evolve', ...(real.exists ? { as: id } : {}) } : (!real.exists && medicine(cpp.name(f.get('effect')))) || (real.exists ? { kind: 'held', as: id } : { kind: 'none' }) }
   }
   for (const t of Object.values(trainers)) for (const m of t.party) if (m.item && !items[m.item]) m.item = ''
   for (const s of Object.values(species)) for (const e of s.evolutions) if (e.item && !items[e.item]) { note('Evolution items that weren’t found', e.item); delete e.item; if (e.method === 'item') { e.method = 'other'; e.note = 'Needs an item' } }
@@ -343,7 +410,9 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   for (const m of Object.values(maps)) {
     m.objects = m.objects.filter((o) => o.kind !== 'item' || items[o.item])
     for (const o of m.objects) if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'shop') b.items = b.items.filter((i) => items[i])
-    m.encounters.list = m.encounters.list.filter((e) => species[e.species])
+    for (const l of wildLists(m)) for (let i = l.length; i--;) if (!species[l[i].species]) l.splice(i, 1)
+    if (!m.water?.list.length) delete m.water
+    if (!m.fishing?.length) delete m.fishing
   }
 
   /* Credits */

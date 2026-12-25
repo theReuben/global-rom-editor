@@ -49,7 +49,7 @@ export function drawKinds(c: CanvasRenderingContext2D, p: Project, m: GameMap) {
   for (let y = 0; y < m.h; y++)
     for (let x = 0; x < m.w; x++) {
       const k = kindAt(p, m, x, y), forced = m.solid[y * m.w + x]
-      const color = k === 'wall' || k === 'counter' ? 'rgba(214,40,57,.45)' : k === 'water' ? 'rgba(40,90,214,.45)' : k === 'grass' || k === 'cave' ? 'rgba(20,130,60,.4)' : k.startsWith('ledge') ? 'rgba(220,150,20,.5)' : ''
+      const color = k === 'wall' || k === 'counter' ? 'rgba(214,40,57,.45)' : k === 'water' ? 'rgba(40,90,214,.45)' : k === 'waterfall' ? 'rgba(40,200,230,.5)' : k === 'grass' || k === 'cave' ? 'rgba(20,130,60,.4)' : k.startsWith('ledge') ? 'rgba(220,150,20,.5)' : ''
       if (color) { c.fillStyle = color; c.fillRect(x * 16, y * 16, 16, 16) }
       if (k === 'wall') { c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x * 16 + 5, y * 16 + 5); c.lineTo(x * 16 + 11, y * 16 + 11); c.moveTo(x * 16 + 11, y * 16 + 5); c.lineTo(x * 16 + 5, y * 16 + 11); c.stroke() }
       if (forced) { c.strokeStyle = '#fff'; c.lineWidth = 1.5; c.strokeRect(x * 16 + 1.5, y * 16 + 1.5, 13, 13) }

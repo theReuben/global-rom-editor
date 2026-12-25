@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { buildInterior, connect, INTERIORS, newObjectId, removeMap, resizeMap } from '../../engine/build'
-import { freshId, type Block, type CharacterObject, type DoorObject, type Edge, type GameMap, type MapObject } from '../../engine/project'
+import { freshId, type Block, type CharacterObject, type DoorObject, type Edge, type Encounter, type GameMap, type MapObject } from '../../engine/project'
 import { edit, editMap, go, openMap, useProject } from '../store'
 import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInput, Picker, SelectField, TextField, toast } from '../ui'
 import { characterChoices, itemChoices, mapChoices, musicChoices, speciesChoices, trainerChoices } from '../lists'
@@ -24,7 +24,9 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
       <Field label="Looks like">{(id) => <Picker id={id} label="Looks like" value={o.sprite} choices={() => characterChoices(p)} onChange={(v) => up<CharacterObject>('Change sprite', (d) => { d.sprite = v })} />}</Field>
       <div className="cols"><SelectField label="Facing" value={o.dir} options={DIR_NAMES} onChange={(v) => up<CharacterObject>('Turn', (d) => { d.dir = v })} />
         <SelectField label="Movement" value={o.movement} options={[{ id: 'still', name: 'Stands still' }, { id: 'look', name: 'Looks around' }, { id: 'wander', name: 'Wanders' }]} onChange={(v) => up<CharacterObject>('Change movement', (d) => { d.movement = v })} /></div>
-      <section><h3>Battle</h3>
+      <SelectField label="In the way" value={o.obstacle ?? ''} options={[{ id: '', name: 'No, this is a person' }, { id: 'cut', name: 'Until cut down (Cut)' }, { id: 'rocksmash', name: 'Until broken (Rock Smash)' }, { id: 'strength', name: 'Until pushed aside (Strength)' }]} onChange={(v) => up<CharacterObject>('Change obstacle', (d) => { d.obstacle = (v || null) as CharacterObject['obstacle']; if (v) { d.trainer = null; d.movement = 'still' } })} />
+      {o.obstacle && <p className="hint">Players need a Pokémon that knows the move, or an item that does the same. It's back in place the next time they come by.</p>}
+      {!o.obstacle && <section><h3>Battle</h3>
         <Check label="Is a trainer" hint="Battles when they see the player" checked={!!o.trainer} onChange={(v) => edit(v ? 'Make a trainer' : 'Stop being a trainer', (d) => {
           const c = d.maps[map.id].objects.find((q) => q.id === o.id) as CharacterObject
           if (!v) { c.trainer = null; return }
@@ -36,8 +38,8 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
         {o.trainer && <><div className="cols"><Field label="Trainer">{(id) => <Picker id={id} label="Trainer" value={o.trainer!.id} choices={() => trainerChoices(p)} onChange={(v) => up<CharacterObject>('Change trainer', (d) => { d.trainer!.id = v })} />}</Field>
           <NumberField label="Sees this far" value={o.trainer.sight} min={0} max={10} onChange={(v) => up<CharacterObject>('Change sight', (d) => { d.trainer!.sight = v }, 'sight')} /></div>
           <Button small icon="users" onClick={() => go('trainers', o.trainer!.id)}>Edit team and speech</Button></>}
-      </section>
-      {script(o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
+      </section>}
+      {!o.obstacle && script(o.trainer ? 'After winning the battle' : 'When talked to', o.script)}
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
@@ -99,13 +101,42 @@ function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
   </>
 }
 
+type Where = 'land' | 'water' | 1 | 2 | 3
+const WHERE: { id: Where; name: string; hint: string }[] = [
+  { id: 'land', name: 'Grass and caves', hint: 'Found in tall grass and on cave floors.' }, { id: 'water', name: 'Surfing', hint: 'Found while surfing on water tiles.' },
+  { id: 1, name: 'Old rod', hint: 'Caught with a basic fishing rod.' }, { id: 2, name: 'Good rod', hint: 'Caught with a better fishing rod.' }, { id: 3, name: 'Super rod', hint: 'Caught with the best fishing rod.' },
+]
+function WildPokemon({ map }: { map: GameMap }) {
+  const p = useProject()
+  const count = (w: Where) => (w === 'land' ? map.encounters.list : w === 'water' ? (map.water?.list ?? []) : (map.fishing ?? []).filter((e) => e.rod === w)).length
+  const [where, setWhere] = useState<Where>(() => WHERE.find((w) => count(w.id))?.id ?? 'land')
+  /** The live list this choice edits; fishing keeps all rods in one. */
+  const listOf = (m: GameMap): Encounter[] => (where === 'land' ? m.encounters.list : where === 'water' ? (m.water ??= { rate: 5, list: [] }).list : (m.fishing ??= []))
+  const all: Encounter[] = where === 'land' ? map.encounters.list : where === 'water' ? (map.water?.list ?? []) : (map.fishing ?? [])
+  const shown = all.map((e, i) => ({ e, i })).filter(({ e }) => typeof where !== 'number' || (e as { rod?: number }).rod === where)
+  const total = shown.reduce((n, { e }) => n + e.weight, 0)
+  const rate = where === 'water' ? map.water?.rate : where === 'land' ? map.encounters.rate : undefined
+  const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
+  return <section><h3>Wild Pokémon</h3>
+    <SelectField label="Where" value={String(where)} options={WHERE.map((w) => ({ id: String(w.id), name: count(w.id) ? `${w.name} (${count(w.id)})` : w.name }))} onChange={(v) => setWhere(WHERE.find((w) => String(w.id) === v)!.id)} />
+    <p className="hint">{WHERE.find((w) => w.id === where)!.hint}</p>
+    {shown.map(({ e, i }) => <div key={i} className="encounter">
+      <Picker label={`Wild Pokémon ${i + 1}`} value={e.species} choices={() => speciesChoices(p)} onChange={(v) => set('Change wild Pokémon', (m) => { listOf(m)[i].species = v })} />
+      <div className="row"><span>Lv</span><NumberInput label="Lowest level" value={e.min} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = listOf(m)[i]; q.min = v; q.max = Math.max(v, q.max) }, 'enc')} /><span>to</span><NumberInput label="Highest level" value={e.max} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = listOf(m)[i]; q.max = v; q.min = Math.min(v, q.min) }, 'enc')} /><span className="spring" />
+        <IconButton icon="x" label={`Remove ${p.species[e.species]?.name ?? 'Pokémon'}`} onClick={() => set('Remove wild Pokémon', (m) => { listOf(m).splice(i, 1) })} /></div>
+      <div className="row"><input type="range" aria-label="How common" min={1} max={100} value={e.weight} onChange={(ev) => set('Change how common', (m) => { listOf(m)[i].weight = Number(ev.target.value) }, 'enc')} /><output>{Math.round((e.weight / total) * 100)}%</output></div>
+    </div>)}
+    <Picker label="Add a wild Pokémon" value="" empty="Add a Pokémon…" choices={() => speciesChoices(p)} onChange={(v) => set('Add wild Pokémon', (m) => { listOf(m).push({ species: v, min: 3, max: 5, weight: 30, ...(typeof where === 'number' ? { rod: where } : {}) } as Encounter) })} />
+    {rate !== undefined && shown.length > 0 && <Field label="How often">{(id) => <input id={id} type="range" min={1} max={40} value={rate} onChange={(e) => set('Change how often', (m) => { const t = where === 'water' ? m.water : m.encounters; if (t) t.rate = Number(e.target.value) }, 'rate')} />}</Field>}
+  </section>
+}
+
 const EDGES: { id: Edge; name: string }[] = [{ id: 'north', name: 'North' }, { id: 'south', name: 'South' }, { id: 'west', name: 'West' }, { id: 'east', name: 'East' }]
 
 export function MapSettings({ map }: { map: GameMap }) {
   const p = useProject()
   const [size, setSize] = useState<{ w: number; h: number; ax: number; ay: number } | null>(null)
   const set = (label: string, fn: (m: GameMap) => void, key = '') => editMap(label, map.id, fn, key && `${map.id}:${key}`)
-  const total = map.encounters.list.reduce((n, e) => n + e.weight, 0)
   const remove = () => { if (p.mapOrder.length < 2) return toast('A game needs at least one map.', { tone: 'error' }); const name = map.name; edit(`Delete ${name}`, (d) => removeMap(d, map.id)); openMap(p.mapOrder.find((m) => m !== map.id)!); toast(`${name} deleted.`, { undo: true }) }
   return <div className="inspector" key={map.id}>
     <header className="panelhead"><h2>Map settings</h2><IconButton icon="copy" label="Duplicate map" onClick={() => {
@@ -118,17 +149,7 @@ export function MapSettings({ map }: { map: GameMap }) {
     <Field label="Music">{(id) => <Picker id={id} label="Music" value={map.music} none="No music" choices={() => musicChoices(p)} onChange={(v) => set('Change music', (m) => { m.music = v })} />}</Field>
     <SelectField label="Battle background" value={map.backdrop} options={[{ id: 'field', name: 'Field' }, { id: 'cave', name: 'Cave' }, { id: 'indoor', name: 'Indoors' }]} onChange={(v) => set('Change background', (m) => { m.backdrop = v })} />
     <Check label="Indoors" hint="Hides the name banner and joined maps" checked={map.indoor} onChange={(v) => set('Change indoors', (m) => { m.indoor = v })} />
-    <section><h3>Wild Pokémon</h3>
-      <p className="hint">They appear in tall grass and on cave floors.</p>
-      {map.encounters.list.map((e, i) => <div key={i} className="encounter">
-        <Picker label={`Wild Pokémon ${i + 1}`} value={e.species} choices={() => speciesChoices(p)} onChange={(v) => set('Change wild Pokémon', (m) => { m.encounters.list[i].species = v })} />
-        <div className="row"><span>Lv</span><NumberInput label="Lowest level" value={e.min} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = m.encounters.list[i]; q.min = v; q.max = Math.max(v, q.max) }, 'enc')} /><span>to</span><NumberInput label="Highest level" value={e.max} min={1} max={100} onChange={(v) => set('Change levels', (m) => { const q = m.encounters.list[i]; q.max = v; q.min = Math.min(v, q.min) }, 'enc')} />
-          <input type="range" aria-label="How common" min={1} max={100} value={e.weight} onChange={(ev) => set('Change how common', (m) => { m.encounters.list[i].weight = Number(ev.target.value) }, 'enc')} /><output>{Math.round((e.weight / total) * 100)}%</output>
-          <IconButton icon="x" label={`Remove ${p.species[e.species]?.name ?? 'Pokémon'}`} onClick={() => set('Remove wild Pokémon', (m) => { m.encounters.list.splice(i, 1) })} /></div>
-      </div>)}
-      <Picker label="Add a wild Pokémon" value="" empty="Add a Pokémon…" choices={() => speciesChoices(p)} onChange={(v) => set('Add wild Pokémon', (m) => { m.encounters.list.push({ species: v, min: 3, max: 5, weight: 30 }) })} />
-      {map.encounters.list.length > 0 && <Field label="How often">{(id) => <input id={id} type="range" min={1} max={40} value={map.encounters.rate} onChange={(e) => set('Change how often', (m) => { m.encounters.rate = Number(e.target.value) }, 'rate')} />}</Field>}
-    </section>
+    <WildPokemon map={map} />
     <section><h3>Joined maps</h3><p className="hint">Walk off one edge and straight onto the next map.</p>
       {EDGES.map(({ id: e, name }) => <div key={e} className="row joined"><span>{name}</span>
         <Picker label={`Map to the ${e}`} value={map.connections[e]?.map ?? ''} none="Nothing" choices={() => mapChoices(p).filter((c) => c.id !== map.id)} onChange={(v) => edit('Join maps', (d) => connect(d, map.id, e, v || null, map.connections[e]?.map === v ? map.connections[e]!.offset : 0))} />

@@ -4,7 +4,7 @@ import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
 import { GameDex } from '../../src/engine/battle/dex'
 import { createMon } from '../../src/engine/battle/mon'
-import { cellSlot, cellTile, checkProject, LAYERS, STATS, type Project } from '../../src/engine/project'
+import { cellSlot, cellTile, checkProject, LAYERS, STATS, wildLists, type Project } from '../../src/engine/project'
 import { addFromPack, everything } from '../../src/import/library'
 import type { Pack, PackFiles } from '../../src/import/pack'
 import { pngInfo } from '../../src/import/png'
@@ -73,6 +73,7 @@ export function faults({ pack, files }: Loaded): string[] {
     if (!s.types.length || s.types.some((t) => !Dex.types.get(t).exists)) say('Unknown type', who)
     if (s.abilities.some((a) => a && !Dex.abilities.get(a).exists)) say('Unknown ability', who)
     for (const l of s.learnset) if (!Dex.moves.get(l.move).exists) say('Unknown move', `${who}: ${l.move}`)
+    for (const m of s.mega ?? []) if (!pack.species[m.to] || (m.item && pack.items[m.item]?.effect.kind !== 'mega')) say('Mega Evolution is broken', who)
     for (const e of s.evolutions) { if (!pack.species[e.to]) say('Evolution leads nowhere', who); if (e.item && !pack.items[e.item]) say('Evolution item missing', who)
       for (const n of e.needs ?? []) if (((n.k === 'hold' || n.k === 'bag') && !pack.items[n.item]) || (n.k === 'member' && !pack.species[n.species])) say('Evolution condition is broken', who) }
   }
@@ -85,7 +86,7 @@ export function faults({ pack, files }: Loaded): string[] {
     for (const l of LAYERS) if (m.layers[l].length !== m.w * m.h || m.layers[l].some((v) => v && !(cellTile(v) < (sets[m.tilesets[cellSlot(v)]]?.count ?? 0)))) say('Map with broken tiles', m.name)
     for (const c of Object.values(m.connections)) if (!maps[c.map]) say('Map joined to nothing', m.name)
     for (const o of m.objects) if (o.x < 0 || o.y < 0 || o.x >= m.w || o.y >= m.h ? false : (o.kind === 'door' && o.to && !maps[o.to.map]) || (o.kind === 'item' && !pack.items[o.item]) || (o.kind === 'character' && (!pack.characters[o.sprite] || (o.trainer && !pack.trainers[o.trainer.id])))) say('Broken thing on a map', `${m.name}: ${o.name}`)
-    if (m.encounters.list.some((e) => !pack.species[e.species])) say('Unknown wild Pokémon', m.name)
+    if (wildLists(m).some((l) => l.some((e) => !pack.species[e.species]))) say('Unknown wild Pokémon', m.name)
   }
   for (const [k, l] of bad) out.push(`${k} (${l.length}): ${l.slice(0, 15).join(', ')}${l.length > 15 ? '…' : ''}`)
   if (!pack.credits.some((c) => /art/.test(c.what)) || !pack.credits.some((c) => /contributors/.test(c.what))) out.push('The credits could not be read.')
@@ -139,7 +140,7 @@ export function sampleGame({ pack, files }: Loaded): { project: Project; files: 
   const blank = { ...blankProject('Sample'), species: {}, trainers: {} }
   const r = addFromPack(blank, pack, files, { ...everything(pack), maps: Object.keys(pack.maps ?? {}) })
   const map = r.project.maps[r.project.mapOrder[0]]
-  map.encounters.list = []
+  map.encounters.list = []; delete map.water; delete map.fishing
   return { project: r.project, files: new Map(r.files) }
 }
 

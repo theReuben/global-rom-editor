@@ -7,7 +7,6 @@ import { toID } from '@pkmn/sim'
 
 type Table = Record<string, Record<string, unknown> | undefined>
 const T: Table[] = [DefaultText as unknown as Table, MovesText as unknown as Table, AbilitiesText as unknown as Table, ItemsText as unknown as Table]
-const D = DefaultText as unknown as Record<string, Record<string, string>>
 
 export interface Names {
   /** "p1a: m0" → name to show. */
@@ -39,7 +38,8 @@ function find(ids: (string | undefined)[], keys: string[]): string | null {
   return null
 }
 
-const statName = (s: string) => D[s]?.statName ?? s
+const STAT_WORDS: Record<string, string> = { atk: 'Attack', def: 'Defense', spa: 'Sp. Atk', spd: 'Sp. Def', spe: 'Speed', accuracy: 'accuracy', evasion: 'evasiveness' }
+const statName = (s: string) => STAT_WORDS[s] ?? s
 
 function fill(t: string, vars: Record<string, string>): string {
   const s = t

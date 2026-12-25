@@ -152,3 +152,72 @@ describe('map making', () => {
     expect(checkProject(p).filter((x) => x.severity === 'error')).toEqual([])
   })
 })
+
+describe('on the water', () => {
+  /** A pond with a waterfall (5) down the middle column. */
+  const pond = () => {
+    const p = tinyProject(), m = p.maps.town
+    p.tilesets.tiles.kinds[5] = 'waterfall'
+    const put = (x: number, y: number, t: number) => { m.layers.ground[y * m.w + x] = t + 1 }
+    for (let y = 1; y < 6; y++) for (let x = 3; x < 6; x++) put(x, y, y === 3 ? 5 : 4)
+    const me = entity('player', 2, 2, 'right'), s = newState(p)
+    s.party = [createMon(p, 'leafling', 20, () => 10, { random: () => 0.5 })]
+    return { p, m, s, me, w: new World(p, s, me) }
+  }
+  it('is closed to walkers, open to surfers, and shore is always reachable', () => {
+    const { m, me, w } = pond()
+    expect(kindAt(w.p, m, 3, 2)).toBe('water')
+    expect(w.tryStep(me, 'right').kind).toBe('blocked')
+    me.x = 3
+    expect(w.wet(me)).toBe(true)
+    expect(w.tryStep(me, 'right').kind).toBe('ok')
+    expect(w.tryStep(me, 'left').kind).toBe('ok')
+  })
+  it('lets you down a waterfall, but up only with the move or a tool for it', () => {
+    const { p, s, me, w } = pond()
+    Object.assign(me, { x: 4, y: 2 })
+    expect(w.tryStep(me, 'down').kind).toBe('ok')
+    me.y = 4
+    expect(w.tryStep(me, 'up').kind).toBe('blocked')
+    p.items.boots = { id: 'boots', name: 'Climber', desc: '', pocket: 'key', price: 0, icon: '', effect: { kind: 'tool', move: 'waterfall' } }
+    s.bag.boots = 1
+    expect(w.tryStep(me, 'up').kind).toBe('ok')
+    delete s.bag.boots
+    s.party[0].moves[0].id = 'waterfall'
+    expect(w.tryStep(me, 'up').kind).toBe('ok')
+  })
+  it('keeps swimmers in and walkers out, and they only challenge their own kind', () => {
+    const { m, me, w } = pond()
+    m.objects.push({ kind: 'character', id: 'swim', name: '', sprite: 'hero', x: 3, y: 2, dir: 'left', movement: 'wander', script: [], trainer: { id: 'rival', sight: 4 }, showIf: null })
+    const w2 = new World(w.p, w.s, me), swim = w2.entities[0]
+    expect(w2.tryStep(swim, 'left').kind).toBe('blocked')
+    me.x = 1
+    expect(w2.tryStep(swim, 'left').kind).toBe('blocked')
+    expect(w2.spotted()).toEqual([])
+    Object.assign(me, { x: 5, y: 2 }); swim.dir = 'right'
+    expect(w2.spotted()).toHaveLength(1)
+  })
+  it('has its own wild Pokémon and rods, and repels only the weaker', () => {
+    const { m, s, w } = pond()
+    m.water = { rate: 100, list: [{ species: 'emberkit', min: 9, max: 9, weight: 1 }] }
+    m.fishing = [{ species: 'thornling', min: 30, max: 30, weight: 1, rod: 2 }]
+    expect(w.rollEncounter('water', () => 0)).toEqual({ species: 'emberkit', level: 9 })
+    expect(w.rollEncounter('grass', () => 0)).toBeNull()
+    expect(w.rollFishing(1, () => 0)).toBeNull()
+    expect(w.rollFishing(2, () => 0)?.species).toBe('thornling')
+    s.repel = 5
+    expect(w.rollEncounter('water', () => 0)).toBeNull()
+    m.water.list[0].min = m.water.list[0].max = 20
+    expect(w.rollEncounter('water', () => 0)?.level).toBe(20)
+  })
+  it('lets the strong push a boulder, but not into anything', () => {
+    const { m, s, me, w } = pond()
+    m.objects.push({ kind: 'character', id: 'rock', name: '', sprite: 'hero', x: 1, y: 2, dir: 'down', movement: 'still', script: [], obstacle: 'strength', showIf: null })
+    const w2 = new World(w.p, s, me)
+    expect(w2.tryStep(me, 'left').kind).toBe('blocked')
+    s.party[0].moves[0].id = 'strength'
+    expect(w2.tryStep(me, 'left').kind).toBe('push')
+    w2.entities[0].x = 0; me.x = 1
+    expect(w2.tryStep(me, 'left').kind).toBe('blocked')
+  })
+})

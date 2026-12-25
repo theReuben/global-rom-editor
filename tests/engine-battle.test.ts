@@ -187,3 +187,57 @@ describe('battles', () => {
     expect(bad).toEqual([])
   }, 60000)
 })
+
+describe('changing form', () => {
+  const setup = (mechanics: 3 | 9, by: { item?: string; move?: string }) => {
+    const p = tinyProject()
+    p.rules.mechanics = mechanics
+    p.species.megaleaf = { ...structuredClone(p.species.leafling), id: 'megaleaf', name: 'Mega Leafling', stats: { ...p.species.leafling.stats, atk: 200, spe: 180 }, evolutions: [] }
+    p.species.leafling.mega = [{ to: 'megaleaf', ...by }]
+    p.items.leafstone = { id: 'leafstone', name: 'Leaflingite', desc: '', pocket: 'items', price: 0, icon: '', effect: { kind: 'mega' } }
+    const gd = new GameDex(p), random = rng(3)
+    const m = createMon(p, 'leafling', 50, gd.ppOf, { random, item: by.item ?? '' }), other = createMon(p, 'leafling', 50, gd.ppOf, { random })
+    const foe = createMon(p, 'emberkit', 50, gd.ppOf, { random })
+    foe.level = 60
+    return { p, gd, m, s: new BattleSession(p, gd, { party: [m, other], foes: [foe, createMon(p, 'emberkit', 5, gd.ppOf, { random })], trainer: p.trainers.rival, seed: [1, 2, 3, 4], random }) }
+  }
+  for (const mechanics of [3, 9] as const) it(`a mega stone works with generation ${mechanics} rules`, () => {
+    const { p, s, m } = setup(mechanics, { item: 'leafstone' })
+    s.start()
+    expect(s.canMega).toBe(true)
+    const ev = s.act({ kind: 'move', slot: 0, mega: true })
+    expect(ev).toContainEqual({ t: 'form', who: 'you', species: 'megaleaf' })
+    expect(text(ev)).toContain('Mega Evolved!')
+    const sim = (s as any).sim('you', 0)
+    expect(sim.baseStoredStats.atk).toBe(monStats(p, { ...m, species: 'megaleaf' }).atk)
+    expect(s.canMega).toBe(false)
+    expect(m.species).toBe('leafling')
+    expect(m.item).toBe('leafstone')
+  })
+  it('knowing the right move is enough where the game says so', () => {
+    const { s, m } = setup(9, { move: 'growl' })
+    expect(m.moves.map((x) => x.id)).toContain('growl')
+    s.start()
+    expect(s.canMega).toBe(true)
+  })
+  it('stays unavailable without the item', () => {
+    const { s } = setup(9, { item: 'nothing' })
+    s.start()
+    expect(s.canMega).toBe(false)
+  })
+})
+
+describe('items used in battle', () => {
+  it('raises stats, sharpens aim and gets away', () => {
+    const { p, s } = battle({ foe: 20 })
+    const item = (id: string, effect: any) => { p.items[id] = { id, name: id, desc: '', pocket: 'items', price: 0, icon: '', effect } }
+    item('xattack', { kind: 'boost', stat: 'atk', stages: 2 }); item('direhit', { kind: 'boost', stat: 'crit', stages: 1 }); item('doll', { kind: 'flee' })
+    s.start()
+    expect(text(s.act({ kind: 'item', item: 'xattack', index: 0 }))).toMatch(/Attack/)
+    expect((s as any).activeSim('you').boosts.atk).toBeGreaterThan(0)
+    s.act({ kind: 'item', item: 'direhit', index: 0 })
+    expect(s.boosts('direhit')).toBe(false)
+    s.act({ kind: 'item', item: 'doll', index: 0 })
+    expect(s.result).toBe('run')
+  })
+})

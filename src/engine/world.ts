@@ -1,5 +1,5 @@
 /** Where things are and where they may go. No drawing, no input. */
-import { DELTA, kindAt, type Dir, type Edge, type GameMap, type MapObject, type Project, type TileKind } from './project'
+import { DELTA, isWater, kindAt, type Dir, type Edge, type Encounter, type FieldMove, type GameMap, type MapObject, type Project, type TileKind } from './project'
 import { holds, type GameState } from './state'
 
 export interface Entity {
@@ -41,6 +41,8 @@ export type StepResult =
   | { kind: 'ok'; tile: TileKind }
   | { kind: 'blocked' }
   | { kind: 'hop' }
+  /** Something heavy the player can shove along. */
+  | { kind: 'push'; e: Entity }
   | { kind: 'cross'; map: GameMap; x: number; y: number; tile: TileKind }
 
 const passable = (k: TileKind) => k === 'floor' || k === 'grass' || k === 'cave'
@@ -94,6 +96,18 @@ export class World {
     }) ?? null
   }
 
+  /** Does someone in the party, or something in the bag, make this possible? */
+  can(move: FieldMove): boolean {
+    return this.s.party.some((m) => m.moves.some((x) => x.id === move || this.p.moves[x.id]?.basedOn === move)) ||
+      Object.keys(this.s.bag).some((id) => { const e = this.p.items[id]?.effect; return e?.kind === 'tool' && e.move === move })
+  }
+  /** Is this one on the water? Nobody needs to remember that they are surfing. */
+  wet(e: Entity, map = this.map) { return isWater(kindAt(this.p, map, e.x, e.y)) }
+  private canEnter(e: Entity, tile: TileKind, dir: Dir) {
+    if (!isWater(tile)) return passable(tile) && (e === this.player || !this.wet(e))
+    return this.wet(e) && (tile === 'water' || (e === this.player && (dir === 'down' || this.can('waterfall'))))
+  }
+
   tryStep(e: Entity, dir: Dir): StepResult {
     const [dx, dy] = DELTA[dir]
     const x = e.x + dx, y = e.y + dy
@@ -105,11 +119,17 @@ export class World {
         if (nx < 0 || ny < 0 || nx >= n.map.w || ny >= n.map.h) continue
         const tile = kindAt(this.p, n.map, nx, ny)
         const busy = this.entitiesOf(n.map.id).some((o) => o.x === nx && o.y === ny && this.present(o, n.map))
-        return passable(tile) && !busy ? { kind: 'cross', map: n.map, x: nx, y: ny, tile } : { kind: 'blocked' }
+        return this.canEnter(e, tile, dir) && !busy ? { kind: 'cross', map: n.map, x: nx, y: ny, tile } : { kind: 'blocked' }
       }
       return { kind: 'blocked' }
     }
-    if (this.entityAt(x, y) || (e !== this.player && this.player.x === x && this.player.y === y)) return { kind: 'blocked' }
+    const there = this.entityAt(x, y)
+    if (there?.obj?.kind === 'character' && there.obj.obstacle === 'strength' && e === this.player && !there.mv && this.can('strength')) {
+      const nx = x + dx, ny = y + dy
+      const free = kindAt(this.p, m, nx, ny) === 'floor' || kindAt(this.p, m, nx, ny) === 'cave'
+      return free && nx >= 0 && ny >= 0 && nx < m.w && ny < m.h && !this.entityAt(nx, ny) && !this.objectAt(nx, ny, 'door') ? { kind: 'push', e: there } : { kind: 'blocked' }
+    }
+    if (there || (e !== this.player && this.player.x === x && this.player.y === y)) return { kind: 'blocked' }
     const tile = kindAt(this.p, m, x, y)
     if (LEDGE[tile] === dir) {
       const lx = x + dx, ly = y + dy
@@ -118,7 +138,7 @@ export class World {
     }
     // A door can sit in a wall; walking into it is how you open it.
     if (e === this.player && this.objectAt(x, y, 'door')) return { kind: 'ok', tile }
-    return passable(tile) ? { kind: 'ok', tile } : { kind: 'blocked' }
+    return this.canEnter(e, tile, dir) ? { kind: 'ok', tile } : { kind: 'blocked' }
   }
 
   begin(e: Entity, dir: Dir, frames: number, hop = false) {
@@ -137,11 +157,13 @@ export class World {
     for (const e of this.entities) {
       const o = e.obj
       if (o?.kind !== 'character' || !o.trainer || !this.p.trainers[o.trainer.id]?.party.length || this.s.beaten[o.trainer.id] || !this.present(e) || e.mv) continue
-      const [dx, dy] = DELTA[e.dir]
+      const [dx, dy] = DELTA[e.dir], wet = this.wet(e)
+      if (wet !== this.wet(this.player)) continue
       for (let i = 1; i <= o.trainer.sight; i++) {
         const x = e.x + dx * i, y = e.y + dy * i
         if (x === this.player.x && y === this.player.y) { out.push({ e, steps: i - 1 }); break }
-        if (!passable(kindAt(this.p, this.map, x, y)) || this.entityAt(x, y)) break
+        const k = kindAt(this.p, this.map, x, y)
+        if (!(wet ? k === 'water' : passable(k)) || this.entityAt(x, y)) break
       }
     }
     return out.sort((a, b) => a.steps - b.steps)
@@ -149,9 +171,20 @@ export class World {
 
   /** Something wild appears? `random` returns 0..1. */
   rollEncounter(tile: TileKind, random: () => number): { species: string; level: number } | null {
-    const { rate, list } = this.map.encounters
+    const { rate, list } = (tile === 'water' ? this.map.water : tile === 'grass' || tile === 'cave' ? this.map.encounters : null) ?? { rate: 0, list: [] }
+    if (!list.length || random() * 100 >= rate) return null
+    const wild = this.pick(list, random)
+    // Repellent only holds off those weaker than whoever leads.
+    const lead = this.s.party.find((m) => m.hp > 0)
+    return wild && this.s.repel && lead && wild.level < lead.level ? null : wild
+  }
+  /** Something on the hook? A better rod only catches its own kind of fish. */
+  rollFishing(rod: number, random: () => number) {
+    return this.pick((this.map.fishing ?? []).filter((e) => e.rod === rod), random)
+  }
+  private pick(list: Encounter[], random: () => number) {
     const usable = list.filter((e) => this.p.species[e.species] && e.weight > 0)
-    if ((tile !== 'grass' && tile !== 'cave') || !usable.length || random() * 100 >= rate) return null
+    if (!usable.length) return null
     let r = random() * usable.reduce((a, e) => a + e.weight, 0)
     const e = usable.find((e) => (r -= e.weight) < 0) ?? usable[0]
     const lo = Math.min(e.min, e.max), hi = Math.max(e.min, e.max)

@@ -43,11 +43,18 @@ export const items: Record<string, Item> = Object.fromEntries([
   item('stone', 'Moss Stone', 3000, 'A stone that makes certain Pokémon evolve.', { kind: 'evolve' }),
   item('berry', 'Blue Berry', 80, 'Held by a Pokémon, it restores HP in a pinch.', { kind: 'held', as: 'oranberry' }),
   item('leftovers', 'Apple Core', 4000, 'Held by a Pokémon, it restores a little HP each turn.', { kind: 'held', as: 'leftovers' }),
+  item('repelspray', 'Keep-Away Spray', 400, 'Keeps weaker wild Pokémon away for 100 steps.', { kind: 'repel', steps: 100 }),
+  item('caverope', 'Cave Rope', 550, 'Takes you straight back out of a cave.', { kind: 'escape' }),
+  item('candy', 'Star Candy', 0, 'Raises the level of one Pokémon by one.', { kind: 'level' }),
+  item('rod', 'Old Rod', 0, 'Use it facing water to fish for Pokémon.', { kind: 'rod', rod: 1 }, 'key'),
+  item('raft', 'Raft', 0, 'Lets you travel over water.', { kind: 'tool', move: 'surf' }, 'key'),
+  item('hatchet', 'Hatchet', 0, 'Cuts down small trees that are in the way.', { kind: 'tool', move: 'cut' }, 'key'),
   item('letter', 'Letter', 0, "Mum's letter for the professor.", { kind: 'none' }, 'key'),
   item('key', 'Old Key', 0, 'It must open something somewhere.', { kind: 'none' }, 'key'),
 ])
 
-export const characters: Record<string, CharacterSprite> = Object.fromEntries(
-  ([['hero', 'Hero'], ['heroine', 'Heroine'], ['mom', 'Mum'], ['professor', 'Professor'], ['boy', 'Boy'], ['girl', 'Girl'], ['youngster', 'Youngster'], ['nurse', 'Nurse'], ['clerk', 'Shop clerk'], ['elder', 'Old man'], ['hiker', 'Hiker'], ['rival', 'Rival']] as const)
+export const characters: Record<string, CharacterSprite> = Object.fromEntries([
+  ...([['hero', 'Hero'], ['heroine', 'Heroine'], ['mom', 'Mum'], ['professor', 'Professor'], ['boy', 'Boy'], ['girl', 'Girl'], ['youngster', 'Youngster'], ['nurse', 'Nurse'], ['clerk', 'Shop clerk'], ['elder', 'Old man'], ['hiker', 'Hiker'], ['rival', 'Rival']] as const)
     .map(([id, name]) => [id, { id, name, image: `characters/${id}.png`, frameW: 16, frameH: 32, layout: 'walk9' as const }]),
-)
+  ...([['sapling', 'Small tree'], ['crackedrock', 'Cracked rock'], ['boulder', 'Boulder']] as const).map(([id, name]): [string, CharacterSprite] => [id, { id, name, image: `characters/${id}.png`, frameW: 16, frameH: 16, layout: 'still', group: 'Obstacles' }]),
+])

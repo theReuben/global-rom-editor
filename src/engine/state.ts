@@ -24,6 +24,10 @@ export interface GameState {
   seen: Record<string, true>
   owned: Record<string, true>
   seconds: number
+  /** Steps left before weak wild Pokémon come back. */
+  repel?: number
+  /** Where an Escape Rope leads: the way into this cave. */
+  out?: { map: string; x: number; y: number; dir: Dir } | null
   options: { textSpeed: 1 | 2 | 3; music: number; sound: number }
 }
 
@@ -49,6 +53,7 @@ export function adoptState(p: Project, raw: GameState): GameState {
   s.bag = Object.fromEntries(Object.entries(s.bag).filter(([id]) => p.items[id]))
   if (!p.maps[s.map]) Object.assign(s, { map: p.start.map, x: p.start.x, y: p.start.y })
   if (!p.maps[s.rest.map]) s.rest = { map: p.start.map, x: p.start.x, y: p.start.y, dir: p.start.dir }
+  if (s.out && !p.maps[s.out.map]) s.out = null
   if (!p.characters[s.sprite]) s.sprite = p.start.sprite
   const m = p.maps[s.map] ?? emptyMap('', '', 1, 1, '')
   s.x = Math.max(0, Math.min(m.w - 1, s.x))

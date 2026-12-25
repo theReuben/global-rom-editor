@@ -13,7 +13,7 @@ import { GameDex } from './dex'
 import { canRun, expForLevel, expGain, expProgress, MAX_LEVEL, throwBall, type Status } from './formulas'
 import { evolutionFor, type Around } from '../evolution'
 import type { Evolution } from '../project'
-import { monName, monStats, setLevel, type Mon } from './mon'
+import { maxPp, monName, monStats, setLevel, type Mon } from './mon'
 
 export type Who = 'you' | 'foe'
 export type BattleEvent =
@@ -24,6 +24,8 @@ export type BattleEvent =
   | { t: 'hp'; who: Who; hp: number; max: number; hit: boolean; effect: 0 | 1 | -1 }
   | { t: 'status'; who: Who; status: Status }
   | { t: 'stat'; who: Who; up: boolean }
+  /** Took on another form; `species` is one of the project's. */
+  | { t: 'form'; who: Who; species: string }
   | { t: 'faint'; who: Who }
   | { t: 'exp'; index: number; from: number; to: number }
   | { t: 'level'; index: number; level: number; max: number; hp: number }
@@ -33,7 +35,7 @@ export type BattleEvent =
 
 export type Result = 'win' | 'lose' | 'run' | 'caught'
 export type Action =
-  | { kind: 'move'; slot: number }
+  | { kind: 'move'; slot: number; mega?: boolean }
   | { kind: 'switch'; index: number }
   | { kind: 'item'; item: string; index: number }
   | { kind: 'ball'; item: string }
@@ -63,9 +65,12 @@ export function applyItem(p: Project, item: Item, m: Mon): string | null {
   const max = monStats(p, m).hp
   const name = monName(p, m)
   if (e.kind === 'heal') {
-    if (m.hp <= 0 || m.hp >= max) return null
+    const ill = !!(e.cure && m.status)
+    if (m.hp <= 0 || (m.hp >= max && !ill)) return null
     const before = m.hp
     m.hp = Math.min(max, m.hp + e.hp)
+    if (ill) m.status = ''
+    if (m.hp === before) return `${name} is feeling better!`
     return `${name} recovered ${m.hp - before} HP!`
   }
   if (e.kind === 'cure') {
@@ -91,6 +96,9 @@ export class BattleSession {
   /** Party members that gained a level, for evolving afterwards. */
   readonly leveled = new Set<number>()
 
+  /** Lasting changes of form, by side and place in the party. */
+  readonly forms = new Map<string, string>()
+
   private battle: any
   private logPos = 0
   private runs = 0
@@ -105,6 +113,8 @@ export class BattleSession {
     this.random = setup.random ?? Math.random
     const seed = setup.seed ?? [0, 0, 0, 0].map(() => Math.floor(this.random() * 65536))
     this.battle = new Battle({ formatid: gd.format.id, format: gd.format, seed: seed.join(',') as any }, gd.dex)
+    // Lets Pokémon that Mega Evolve by knowing a move do so in every generation.
+    this.battle.ruleTable.set('+tag:past', '')
     const lead = this.party.findIndex((m) => m.hp > 0)
     if (lead < 0) throw new Error('No Pokémon able to battle')
     const order = [lead, ...this.party.map((_, i) => i).filter((i) => i !== lead)]
@@ -141,6 +151,8 @@ export class BattleSession {
       return { id: m.id, name: i.name, type: i.type, category: i.category, pp: m.pp ?? null, maxPp: m.maxpp ?? null, disabled: !!m.disabled }
     })
   }
+  /** Could the Pokémon out now Mega Evolve this turn? */
+  get canMega(): boolean { return !!this.side('you').activeRequest?.active?.[0]?.canMegaEvo }
   get trapped(): boolean {
     const a = this.side('you').activeRequest?.active?.[0]
     return !!(a?.trapped || a?.maybeTrapped)
@@ -169,7 +181,7 @@ export class BattleSession {
           const m = this.moves()[a.slot]
           if (m?.pp === 0) return this.msg("There's no PP left for this move!")
           if (m?.disabled) return this.msg(`${m.name} can't be used right now!`)
-          return this.chooseMine(`move ${a.slot + 1}`)
+          return this.chooseMine(`move ${a.slot + 1}${a.mega && this.canMega ? ' mega' : ''}`)
         }
         case 'switch': {
           const sim = this.sim('you', a.index)
@@ -284,7 +296,27 @@ export class BattleSession {
     this.skipMyTurn()
   }
 
+  /** Would using this on the battler out now change anything? */
+  boosts(id: string): boolean {
+    const e = this.p.items[id]?.effect, s = this.activeSim('you')
+    if (e?.kind !== 'boost' || !s || s.fainted) return false
+    return e.stat === 'crit' ? !s.volatiles.focusenergy : s.boosts[e.stat] < 6
+  }
+
   private useItem(id: string, index: number) {
+    const e = this.p.items[id].effect
+    if (e.kind === 'flee') {
+      if (!this.wild) return this.msg("You can't run from a trainer battle!")
+      this.msg('Got away safely!')
+      return this.finish('run')
+    }
+    if (e.kind === 'boost') {
+      if (!this.boosts(id)) return this.msg("It won't have any effect.")
+      const s = this.activeSim('you')
+      if (e.stat === 'crit') s.addVolatile('focusenergy')
+      else this.battle.boost({ [e.stat]: e.stages }, s, s, null)
+      return this.skipMyTurn()
+    }
     const m = this.party[index]
     const wasDown = m.hp <= 0
     const text = applyItem(this.p, this.p.items[id], m)
@@ -303,6 +335,10 @@ export class BattleSession {
   /* -------------------------------------------------- the opponent's mind */
 
   private foeMove(): string {
+    const mega = this.side('foe').activeRequest?.active?.[0]?.canMegaEvo && !this.wild ? ' mega' : ''
+    return this.foePick() + mega
+  }
+  private foePick(): string {
     const req = this.side('foe').activeRequest?.active?.[0]
     const moves: { m: any; i: number }[] = (req?.moves ?? []).map((m: any, i: number) => ({ m, i })).filter(({ m }: any) => !m.disabled && m.pp !== 0)
     if (!moves.length) return 'move 1'
@@ -345,7 +381,7 @@ export class BattleSession {
     return {
       name: key, species: this.gd.dex.species.get(m.species).name, level: m.level,
       ability: this.gd.dex.abilities.get(m.ability).name || 'No Ability',
-      item: held?.kind === 'held' || held?.kind === 'evolve' ? (held.as ?? '') : '',
+      item: held?.kind === 'mega' ? this.gd.stoneId(m.item) : held?.kind === 'held' || held?.kind === 'evolve' ? (held.as ?? '') : '',
       moves: m.moves.map((x) => x.id), nature: m.nature, gender: m.gender,
       evs: { ...m.evs }, ivs: { ...m.ivs }, shiny: m.shiny, happiness: m.friendship,
     }
@@ -354,7 +390,7 @@ export class BattleSession {
   private prime(s: any, m: Mon) {
     s.hp = Math.min(m.hp, s.maxhp)
     s.baseMoveSlots.forEach((slot: any, i: number) => {
-      slot.maxpp = this.gd.ppOf(m.moves[i].id)
+      slot.maxpp = maxPp(this.gd.ppOf, m.moves[i])
       slot.pp = m.moves[i].pp
     })
     s.moveSlots = s.baseMoveSlots.slice()
@@ -376,7 +412,7 @@ export class BattleSession {
         if (who === 'foe') return
         for (const slot of s.baseMoveSlots) {
           const mv = m.moves.find((x) => x.id === slot.id)
-          if (mv) mv.pp = Math.min(slot.pp, this.gd.ppOf(mv.id))
+          if (mv) mv.pp = Math.min(slot.pp, maxPp(this.gd.ppOf, mv))
         }
         const held = this.p.items[m.item]?.effect
         if ((held?.kind === 'held' || held?.kind === 'evolve') && held.as && !s.item && s.lastItem === effectId(held.as)) m.item = ''
@@ -461,6 +497,20 @@ export class BattleSession {
           effect = 0
           break
         }
+        // A lasting change, and one that ends on leaving battle.
+        case 'detailschange':
+        case '-formechange': {
+          const id = effectId(line[2].split(',')[0])
+          if (!this.p.species[id]) break
+          if (cmd === 'detailschange') this.forms.set(who + /[mf](\d+)/.exec(ident)![1], id)
+          this.out.push({ t: 'form', who, species: id })
+          break
+        }
+        case '-transform':
+          this.out.push({ t: 'form', who, species: this.forms.get(`${who === 'you' ? 'foe' : 'you'}${this.activeIndex(who === 'you' ? 'foe' : 'you')}`) ?? this.active(who === 'you' ? 'foe' : 'you').species })
+          this.say(line, kw)
+          break
+        case '-mega': this.msg(`${cap(this.names.mon(ident))} Mega Evolved!`); break
         case '-status':
         case '-curestatus':
           if (/^p[12]a: /.test(ident)) this.out.push({ t: 'status', who, status: cmd === '-status' ? (line[2] as Status) : '' })
@@ -526,8 +576,9 @@ export class BattleSession {
       sim.level = sim.set.level = m.level
       sim.baseMaxhp = sim.maxhp = stats.hp
       sim.hp = m.hp
+      const now = this.forms.has(`you${i}`) ? monStats(this.p, { ...m, species: this.forms.get(`you${i}`)! }) : stats
       if (!sim.transformed)
-        for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) sim.baseStoredStats[k] = sim.storedStats[k] = stats[k]
+        for (const k of ['atk', 'def', 'spa', 'spd', 'spe'] as const) sim.baseStoredStats[k] = sim.storedStats[k] = now[k]
       sim.speed = sim.storedStats.spe
       this.out.push({ t: 'level', index: i, level: m.level, max: stats.hp, hp: m.hp })
       this.msg(`${monName(this.p, m)} grew to Lv. ${m.level}!`)

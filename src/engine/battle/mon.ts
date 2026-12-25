@@ -14,7 +14,8 @@ export interface Mon {
   ability: string
   gender: 'M' | 'F' | 'N'
   shiny: boolean
-  moves: { id: string; pp: number }[]
+  /** `ups`: how often its PP was raised, up to 3. */
+  moves: { id: string; pp: number; ups?: number }[]
   hp: number
   status: Status
   item: string
@@ -28,6 +29,9 @@ export const zeroStats = () => stats(() => 0)
 
 /** Looks up a move's base PP; supplied by the battle dex so this file stays light. */
 export type PpOf = (move: string) => number
+
+/** Full PP of a known move, a fifth more for each PP Up. */
+export const maxPp = (ppOf: PpOf, m: { id: string; ups?: number }) => ppOf(m.id) + Math.floor(ppOf(m.id) / 5) * (m.ups ?? 0)
 
 /** The last four moves learned by this level, oldest first. */
 export function movesAt(s: Species, level: number): string[] {
@@ -76,7 +80,7 @@ export const monName = (p: Project, m: Mon) => m.nickname || p.species[m.species
 export function healMon(p: Project, m: Mon, ppOf: PpOf) {
   m.hp = monStats(p, m).hp
   m.status = ''
-  for (const mv of m.moves) mv.pp = ppOf(mv.id)
+  for (const mv of m.moves) mv.pp = maxPp(ppOf, mv)
 }
 
 /** Raises EXP to match, keeping damage taken as it was. */

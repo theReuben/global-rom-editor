@@ -80,6 +80,16 @@ export const LOOKS: Record<string, Look> = {
   rival: { hair: '#d87838', top: '#7060b0', legs: '#383848' },
 }
 
+/** Things in the way, 16×16. */
+export function obstacles(): Record<string, Px> {
+  const rock = (c: string) => sculpt(16, 16, [oval(8, 9.5, 6.8, 5.6, ramp(c)), oval(6.5, 6.5, 4.4, 3.4, ramp(c))])
+  return {
+    'characters/sapling.png': sculpt(16, 16, [limb(8, 15, 1.6, 8, 9, 1.4, ramp('#98683c')), oval(5, 9, 4, 3.4, ramp('#58a858')), oval(11, 9, 4, 3.4, ramp('#58a858')), oval(8, 5, 4.8, 4, ramp('#70c060'))]),
+    'characters/crackedrock.png': rock('#b89878').rect(7, 4, 1, 3, '#584038').rect(8, 7, 1, 3, '#584038').rect(6, 9, 2, 1, '#584038').rect(9, 10, 1, 3, '#584038').rect(10, 6, 2, 1, '#584038'),
+    'characters/boulder.png': sculpt(16, 16, [oval(8, 8.2, 7, 6.8, ramp('#9098a0'))]),
+  }
+}
+
 export function people(): Record<string, Px> {
   const out: Record<string, Px> = {}
   for (const [id, look] of Object.entries(LOOKS)) {

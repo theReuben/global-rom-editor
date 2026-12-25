@@ -14,7 +14,7 @@ import { Sound } from './audio'
 import { drawText, wrapText } from './font'
 import { Images, spriteFrame } from './images'
 import { Input } from './input'
-import { cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type GameMap, type LayerName, type MapObject, type Project } from './project'
+import { FIELD_MOVES, isWater, cellSlot, cellTile, DELTA, kindAt, LAYERS, OPPOSITE, TILE, VIEWS, type Assets, type Block, type Dir, type Evolution, type FieldMove, type GameMap, type Item, type LayerName, type MapObject, type Project } from './project'
 import { addItem, adoptState, holds, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf } from './ui'
 import { entity, neighbours, World, type Entity } from './world'
@@ -250,12 +250,22 @@ export class Game {
     }
     const frames = this.p.rules.running && input.held('run') ? RUN : WALK
     if (r.kind === 'hop') { this.sound.play('hop'); world.begin(me, dir, 26, true) }
-    else if (r.kind === 'cross') {
+    else if (r.kind === 'push') {
+      this.sound.play('bump')
+      world.begin(r.e, dir, 20)
+      await this.settle(r.e)
+      return
+    } else if (r.kind === 'cross') {
       world.begin(me, dir, frames)
       me.x = r.x; me.y = r.y
       world.enter(r.map.id)
       this.arrive()
-    } else world.begin(me, dir, frames)
+    } else {
+      const afloat = world.wet(me)
+      world.begin(me, dir, afloat ? RUN : frames)
+      // Back on land with a hop.
+      if (afloat && !world.wet(me)) { this.sound.play('hop'); me.mv!.hop = true; me.mv!.total = 18 }
+    }
     if (this.s.party[0]) this.s.party[0].steps = (this.s.party[0].steps ?? 0) + 1
     this.sync()
     await this.settle(me)
@@ -277,6 +287,7 @@ export class Game {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null))
     }
+    if (this.s.repel && !--this.s.repel) await this.scene(() => this.ui.say('The repellent wore off.'))
     if (this.s.party.some((m) => m.hp > 0)) {
       const seen = world.spotted()[0]
       if (seen) return this.scene(() => this.challenge(seen.e, seen.steps))
@@ -310,12 +321,105 @@ export class Game {
     if (o?.kind === 'sign' && o.script.length) return this.scene(() => this.run(o.script, null))
     const hidden = world.objectAt(me.x + dx, me.y + dy, 'item')
     if (hidden?.kind === 'item' && !this.s.done[world.key(hidden)]) return this.scene(() => this.pickUp(hidden))
+    const ahead = world.tryStep(me, me.dir)
+    if (ahead.kind === 'blocked' && !world.wet(me) && this.waterAhead() && world.can('surf')) return this.scene(() => this.surf())
+  }
+
+  /* ------------------------------------------------------- field moves */
+
+  private waterAhead(): boolean {
+    const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir], x = me.x + dx, y = me.y + dy, m = world.map
+    if (world.entityAt(x, y)) return false
+    if (x >= 0 && y >= 0 && x < m.w && y < m.h) return kindAt(this.p, m, x, y) === 'water'
+    return neighbours(this.p, m).some((n) => kindAt(this.p, n.map, x - n.dx, y - n.dy) === 'water')
+  }
+  /** "Leafy used Cut!", or just the tool's name. */
+  private async useField(move: FieldMove) {
+    const m = this.s.party.find((m) => m.moves.some((x) => x.id === move || this.p.moves[x.id]?.basedOn === move))
+    const tool = Object.values(this.p.items).find((i) => i.effect.kind === 'tool' && i.effect.move === move && this.s.bag[i.id])
+    const name = FIELD_MOVES.find((f) => f.id === move)!.name
+    await this.ui.say(m ? `${monName(this.p, m)} used ${name}!` : `{player} used the ${tool?.name ?? name}!`, { auto: 30 })
+  }
+  private async surf() {
+    if (!(await this.ui.ask('The water looks calm. Would you like to surf?'))) return
+    await this.useField('surf')
+    const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir]
+    const x = me.x + dx, y = me.y + dy
+    const over = x >= 0 && y >= 0 && x < world.map.w && y < world.map.h ? null : neighbours(this.p, world.map).find((n) => kindAt(this.p, n.map, x - n.dx, y - n.dy) === 'water')
+    this.sound.play('hop')
+    world.begin(me, me.dir, 18, false)
+    me.mv!.hop = true
+    if (over) { me.x -= over.dx; me.y -= over.dy; world.enter(over.map.id); this.arrive() }
+    this.sync()
+    await this.settle(me)
+  }
+  private async clear(e: Entity, how: 'cut' | 'rocksmash' | 'strength') {
+    const { world } = this
+    if (how === 'strength') { await this.ui.say(world.can('strength') ? 'Walk into it to push it along.' : "It's heavy, but something strong could push it."); return }
+    const verb = how === 'cut' ? 'cut down' : 'broken'
+    if (!world.can(how)) { await this.ui.say(`It looks like this could be ${verb}.`); return }
+    if (!(await this.ui.ask(`This could be ${verb}. Use ${how === 'cut' ? 'Cut' : 'Rock Smash'}?`))) return
+    await this.useField(how)
+    this.sound.play('hit')
+    for (let i = 0; i < 18; i++) { e.hidden = i % 4 < 2; await this.frame() }
+    // Back again next time you come by.
+    e.hidden = true
+  }
+
+  /** Something to do as soon as the menus have closed. */
+  next: (() => Promise<unknown>) | null = null
+  /** Starts using an item on the world around you; returns why not, if it can't. */
+  fieldItem(it: Item): string | null {
+    const e = it.effect, { world, s } = this
+    if (e.kind === 'repel') {
+      if (s.repel) return "The last one hasn't worn off yet."
+      this.next = async () => { addItem(s, it.id, -1); s.repel = e.steps; await this.ui.say(`{player} used the ${it.name}. Weak wild Pokémon will stay away.`) }
+      return null
+    }
+    if (e.kind === 'escape') {
+      const out = s.out
+      if (!out || world.map.backdrop !== 'cave' || !this.p.maps[out.map]) return "It can't be used here."
+      this.next = async () => { addItem(s, it.id, -1); await this.ui.say(`{player} used the ${it.name}!`, { auto: 30 }); await this.warp(out) }
+      return null
+    }
+    if (e.kind === 'rod') {
+      if (!this.waterAhead()) return 'Stand facing water to fish.'
+      this.next = async () => {
+        await this.ui.say('. . . . . .', { auto: 50 })
+        const fish = this.random() < 0.7 ? world.rollFishing(e.rod, this.random) : null
+        if (!fish || !s.party.some((m) => m.hp > 0)) return this.ui.say('Not even a nibble…')
+        this.sound.play('alert')
+        await this.ui.say('Oh! A bite!', { auto: 30 })
+        await this.wild(fish.species, fish.level)
+      }
+      return null
+    }
+    return "It can't be used right now."
+  }
+
+  /** Learns a move outside battle, forgetting another if there's no room. */
+  async learn(m: Mon, move: string): Promise<boolean> {
+    const name = monName(this.p, m), mv = this.gd.move(move).name
+    const known = { id: move, pp: this.gd.ppOf(move) }
+    if (m.moves.length < 4) m.moves.push(known)
+    else {
+      for (;;) {
+        await this.ui.say(`${name} wants to learn ${mv}, but it already knows four moves. Which should it forget?`)
+        const i = await this.ui.choose([...m.moves.map((x) => this.gd.move(x.id).name), `Don't learn ${mv}`], { y: 8, x: this.W - 150, w: 142 })
+        if (i >= 0 && i < 4) { m.moves[i] = known; break }
+        if (await this.ui.ask(`Give up on learning ${mv}?`)) return false
+      }
+    }
+    this.sound.play('item')
+    await this.ui.say(`${name} learned ${mv}!`)
+    return true
   }
 
   private async touch(e: Entity) {
     const o = e.obj!
     if (o.kind === 'item') return this.pickUp(o)
     if (o.kind !== 'character') return
+    if (o.obstacle) return this.clear(e, o.obstacle)
     e.dir = OPPOSITE[this.world.player.dir]
     if (o.trainer && this.p.trainers[o.trainer.id]) {
       if (this.s.beaten[o.trainer.id]) { await this.ui.say(this.p.trainers[o.trainer.id].after || '…', { name: o.name }); return }
@@ -348,6 +452,8 @@ export class Game {
   private async useDoor(o: MapObject & { kind: 'door' }) {
     if (!o.to || !this.p.maps[o.to.map]) return
     this.sound.play('door')
+    const from = this.world.map, to = this.p.maps[o.to.map], me = this.world.player
+    if (from.backdrop !== 'cave' && !from.indoor && to.backdrop === 'cave') this.s.out = { map: from.id, x: me.x, y: me.y, dir: OPPOSITE[me.dir] }
     await this.warp(o.to)
   }
   async warp(to: { map: string; x: number; y: number; dir: Dir }) {
@@ -481,10 +587,7 @@ export class Game {
       this.s.seen[to] = this.s.owned[to] = true
       await this.ui.say(`Congratulations! ${name} evolved into ${next.name}!`)
       for (const l of next.learnset)
-        if (l.level === m.level && !m.moves.some((x) => x.id === l.move) && m.moves.length < 4) {
-          m.moves.push({ id: l.move, pp: this.gd.ppOf(l.move) })
-          await this.ui.say(`${monName(this.p, m)} learned ${this.gd.move(l.move).name}!`)
-        }
+        if (l.level === m.level && !m.moves.some((x) => x.id === l.move)) await this.learn(m, l.move)
       for (const e of extra) {
         if (this.s.party.length >= 6) break
         const x: Mon = { ...structuredClone(m), uid: `${m.uid}b`, nickname: '', item: '', species: to }
@@ -578,7 +681,12 @@ export class Game {
       const pick = items[at]
       if (at < 0 || pick === 'Close') return
       if (pick === 'Pokémon') await this.ui.party()
-      if (pick === 'Bag') await this.ui.bag()
+      if (pick === 'Bag') {
+        await this.ui.bag()
+        const go = this.next
+        this.next = null
+        if (go) { await go(); return }
+      }
       if (pick === 'Save') {
         this.sync()
         try { await this.o.save!.write(structuredClone(this.s)); this.sound.play('save'); await this.ui.say('{player} saved the game.') }
@@ -724,6 +832,27 @@ export class Game {
     for (let y = oy; y < this.H; y += TILE) for (let x = ox; x < this.W; x += TILE) { this.drawTile(m, under, x, y); this.drawTile(m, m.border, x, y) }
   }
 
+  /** What carries you over water: a round friendly back, seen from above. */
+  private raft(x: number, y: number, dir: Dir) {
+    const { c } = this
+    const oval = (cx: number, cy: number, rx: number, ry: number, color: string) => {
+      c.fillStyle = color
+      for (let j = -ry; j <= ry; j++) { const half = Math.round(rx * Math.sqrt(1 - (j / (ry + 0.5)) ** 2)); c.fillRect(cx - half, cy + j, half * 2, 1) }
+    }
+    oval(x, y + 3, 14, 7, 'rgba(255,255,255,.45)')
+    const [dx, dy] = DELTA[dir]
+    const head = () => { oval(x + dx * 11, y + dy * 6 - 2, 6, 5, '#28586c'); oval(x + dx * 11, y + dy * 6 - 3, 5, 4, '#4c94a8') }
+    if (dir === 'up') head()
+    oval(x, y, 12, 7, '#28586c')
+    oval(x, y - 1, 11, 6, '#4c94a8')
+    oval(x, y - 3, 8, 3, '#74bcc8')
+    if (dir !== 'up') {
+      head()
+      c.fillStyle = '#182830'
+      if (dir === 'down') { c.fillRect(x - 3, y + 2, 1, 2); c.fillRect(x + 2, y + 2, 1, 2) } else c.fillRect(x + dx * 14, y - 5, 1, 2)
+    }
+  }
+
   private drawEntity(e: Entity, map: GameMap, x: number, y: number) {
     const { c } = this
     const o = e.obj
@@ -738,6 +867,12 @@ export class Game {
     if (e.mv?.hop) {
       lift = Math.round(Math.sin((e.mv.t / e.mv.total) * Math.PI) * 12)
       c.fillStyle = 'rgba(0,0,0,.25)'; c.fillRect(x + 3, y + 13, 10, 3)
+    }
+    const afloat = !o && isWater(kindAt(this.p, map, e.x, e.y))
+    if (afloat) {
+      const bob = Math.floor(this.ticks / 24) % 2
+      this.raft(x + TILE / 2, y + 10 + bob, e.dir)
+      lift += 5 - bob
     }
     if (!img) { c.fillStyle = '#e06058'; c.fillRect(x + 2, y - 6, 12, 20); return }
     const half = e.mv && e.mv.t / e.mv.total < 0.6

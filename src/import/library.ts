@@ -1,5 +1,5 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import { walkBlocks, type Assets, type Edge, type GameMap, type Project } from '../engine/project'
+import { walkBlocks, wildLists, type Assets, type Edge, type GameMap, type Project } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
 export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'maps'] as const
@@ -33,12 +33,14 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
   const out = new Map<Kind, Set<string>>(KINDS.map((k) => [k, new Set<string>()]))
   const parents = new Map<string, string[]>()
   for (const s of Object.values(pack.species)) for (const e of s.evolutions) parents.set(e.to, [...(parents.get(e.to) ?? []), s.id])
+  for (const s of Object.values(pack.species)) for (const m of s.mega ?? []) parents.set(m.to, [...(parents.get(m.to) ?? []), s.id])
   const add = (k: Kind, id: string | undefined) => {
     if (!id || out.get(k)!.has(id) || !table(pack, k)[id]) return
     out.get(k)!.add(id)
     if (k === 'species') {
       const s = pack.species[id]
       for (const e of s.evolutions) { add('species', e.to); add('items', e.item); for (const n of e.needs ?? []) { if (n.k === 'hold' || n.k === 'bag') add('items', n.item); if (n.k === 'member') add('species', n.species); if (n.k === 'move') add('moves', n.move) } }
+      for (const m of s.mega ?? []) { add('species', m.to); add('items', m.item); add('moves', m.move) }
       for (const x of parents.get(id) ?? []) add('species', x)
       for (const l of s.learnset) add('moves', l.move)
       add('characters', `mon-${id}`)
@@ -47,7 +49,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
     if (k === 'maps') {
       const m = pack.maps![id]
       for (const x of m.tilesets) add('tilesets', x)
-      for (const e of m.encounters.list) add('species', e.species)
+      for (const l of wildLists(m)) for (const e of l) add('species', e.species)
       for (const o of m.objects) {
         if (o.kind === 'item') add('items', o.item)
         if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id) }

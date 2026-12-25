@@ -32,7 +32,7 @@ const BACK: Record<Dir, Dir> = { up: 'down', down: 'up', left: 'right', right: '
 const GRASS = new Set(['TALL_GRASS', 'LONG_GRASS', 'ASHGRASS', 'CYCLING_ROAD_PULL_DOWN_GRASS']), CAVE = new Set(['CAVE', 'DEEP_SAND', 'INDOOR_ENCOUNTER', 'FOOTPRINTS'])
 const WATER = /^(POND_WATER|INTERIOR_DEEP_WATER|DEEP_WATER|WATERFALL|SOOTOPOLIS_DEEP_WATER|OCEAN_WATER|NO_SURFACING|SEAWEED|SEAWEED_NO_SURFACING|(EAST|WEST|NORTH|SOUTH)WARD_CURRENT|FAST_WATER|CYCLING_ROAD_WATER)$/
 const kindOf = (b: string): TileKind =>
-  GRASS.has(b) ? 'grass' : CAVE.has(b) ? 'cave' : WATER.test(b) ? 'water' : b === 'COUNTER' ? 'counter' : /^JUMP_SOUTH/.test(b) ? 'ledge-down' : b === 'JUMP_WEST' ? 'ledge-left' : b === 'JUMP_EAST' ? 'ledge-right' : /^JUMP_/.test(b) ? 'wall' : 'floor'
+  GRASS.has(b) ? 'grass' : CAVE.has(b) ? 'cave' : b === 'WATERFALL' ? 'waterfall' : WATER.test(b) ? 'water' : b === 'COUNTER' ? 'counter' : /^JUMP_SOUTH/.test(b) ? 'ledge-down' : b === 'JUMP_WEST' ? 'ledge-left' : b === 'JUMP_EAST' ? 'ledge-right' : /^JUMP_/.test(b) ? 'wall' : 'floor'
 /** For exits you walk off: the way you press. */
 function exitOf(b: string): Dir | null {
   const m = /^(?:(NORTH|SOUTH|EAST|WEST)_ARROW_WARP|WATER_(SOUTH)_ARROW_WARP|DEEP_(SOUTH)_WARP|(?:UP|DOWN)_(LEFT|RIGHT)_STAIR_WARP)$/.exec(b)
@@ -237,8 +237,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
 
   const wild = new Map<string, any>()
   const group = (await json('src/data/wild_encounters.json'))?.wild_encounter_groups?.find((g: any) => g.for_maps)
-  const slots: number[] = group?.fields?.find((f: any) => f.type === 'land_mons')?.encounter_rates ?? []
-  for (const e of group?.encounters ?? []) if (e.land_mons && !wild.has(e.map)) wild.set(e.map, e.land_mons)
+  const field = (type: string) => group?.fields?.find((f: any) => f.type === type)
+  for (const e of group?.encounters ?? []) if (e.map && !wild.has(e.map)) wild.set(e.map, e)
 
   /* First pass: the ground */
   const names = [...new Set([...t.have].map((f) => /^data\/maps\/([^/]+)\/map\.json$/.exec(f)?.[1]).filter((x): x is string => !!x))].sort()
@@ -296,6 +296,8 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       if (o.type === 'clone' || !o.graphics_id || hidden.has(o.flag)) return
       if (/ITEM_BALL/.test(o.graphics_id)) { const it = item(o.trainer_sight_or_berry_tree_id) || item(/^\s*finditem\s+(\w+)/m.exec(s.lines(o.script))?.[1] ?? ''); if (it) put({ kind: 'item', name: 'Item', x: o.x, y: o.y, item: it, qty: 1 }, k); return }
       const sprite = t.character(o.graphics_id)
+      const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
+      if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }
       if (!sprite) { note('Things on maps without a matching character', words(o.graphics_id.replace(/OBJ_EVENT_GFX_/, '').toLowerCase())); return }
       const r = s.play(o.script), mv = String(o.movement_type ?? '')
       const dir = (/FACE_(UP|DOWN|LEFT|RIGHT)|WALK_(?:SEQUENCE_)?(UP|DOWN|LEFT|RIGHT)/.exec(mv)?.slice(1).find(Boolean) ?? 'DOWN').toLowerCase() as Dir
@@ -319,18 +321,24 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     for (let i = 0; i < w * h; i++) if (does(i % w, Math.floor(i / w)) === 'PC') put({ kind: 'sign', name: 'Storage computer', x: i % w, y: Math.floor(i / w), script: [{ t: 'say', text: '{player} switched on the computer.' }, { t: 'storage' }] }, 700 + i)
     for (const c of j.connections || []) { const to = raw.get(c.map), side = EDGES[c.direction]; if (to && side && !m.connections[side]) m.connections[side] = { map: to.id, offset: Number(c.offset) } }
 
-    const land = wild.get(j.id)
-    if (land) {
+    const all = wild.get(j.id)
+    /** One row per Pokémon, however many slots it fills. */
+    const table = (type: string, only?: number[]) => {
+      const rates: number[] = field(type)?.encounter_rates ?? []
       const by = new Map<string, { species: string; min: number; max: number; weight: number }>()
-      land.mons.forEach((x: any, k: number) => {
-        const sp = t.species(x.species)
+      ;(all?.[type]?.mons ?? []).forEach((x: any, k: number) => {
+        const sp = only && !only.includes(k) ? '' : t.species(x.species)
         if (!sp) return
         const e = by.get(sp)
-        if (e) { e.min = Math.min(e.min, x.min_level); e.max = Math.max(e.max, x.max_level); e.weight += slots[k] ?? 1 } else by.set(sp, { species: sp, min: x.min_level, max: x.max_level, weight: slots[k] ?? 1 })
+        if (e) { e.min = Math.min(e.min, x.min_level); e.max = Math.max(e.max, x.max_level); e.weight += rates[k] ?? 1 } else by.set(sp, { species: sp, min: x.min_level, max: x.max_level, weight: rates[k] ?? 1 })
       })
       // wild_encounter.c: rate × 16 out of 2880 per step.
-      m.encounters = { rate: Math.max(1, Math.round((land.encounter_rate * 1600) / 2880)), list: [...by.values()] }
+      return { rate: Math.max(1, Math.round(((all?.[type]?.encounter_rate ?? 0) * 1600) / 2880)), list: [...by.values()] }
     }
+    if (all?.land_mons) m.encounters = table('land_mons')
+    if (all?.water_mons) m.water = table('water_mons')
+    const rods = field('fishing_mons')?.groups
+    if (all?.fishing_mons && rods) m.fishing = (['old_rod', 'good_rod', 'super_rod'] as const).flatMap((r, i) => table('fishing_mons', rods[r] ?? []).list.map((e) => ({ ...e, rod: (i + 1) as 1 | 2 | 3 })))
     maps[id] = m
   }
 

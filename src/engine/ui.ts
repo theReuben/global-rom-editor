@@ -1,8 +1,9 @@
 /** Windows, menus and text boxes. Everything here is drawn at game size. */
 import type { Item, Species } from './project'
 import { applyItem } from './battle/session'
+import type { FieldMove } from './project'
 import { evolutionFor } from './evolution'
-import { monName, monStats, type Mon } from './battle/mon'
+import { maxPp, monName, monStats, setLevel, type Mon } from './battle/mon'
 import { expForLevel, expProgress, MAX_LEVEL } from './battle/formulas'
 import { drawText, LINE, textWidth, wrapText } from './font'
 import type { Game } from './game'
@@ -43,6 +44,14 @@ function arrow(c: Ctx, x: number, y: number) {
 }
 
 export interface ChooseOptions { x?: number; y?: number; w?: number; rows?: number; cancel?: boolean; initial?: number; onMove?: (i: number) => void; right?: string[]; disabled?: boolean[] }
+
+const FIELD_HINT: Record<FieldMove, string> = {
+  surf: 'Stand facing the water to use this.',
+  waterfall: 'Surf up to a waterfall to use this.',
+  cut: 'Stand facing something you could cut down to use this.',
+  rocksmash: 'Stand facing something you could break to use this.',
+  strength: 'With this you can push heavy things out of the way.',
+}
 
 export class UI {
   constructor(private g: Game) {}
@@ -243,7 +252,7 @@ export class UI {
         if (act === 2) {
           if (m.item) { await this.say(`Took the ${g.p.items[m.item]?.name ?? 'item'} from ${monName(g.p, m)}.`); addItem(g.s, m.item, 1); m.item = '' }
           else {
-            const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'heal' || it.effect.kind === 'evolve')
+            const id = await this.bag((it) => it.effect.kind === 'held' || it.effect.kind === 'mega' || it.effect.kind === 'heal' || it.effect.kind === 'evolve')
             if (id) { addItem(g.s, id, -1); m.item = id; await this.say(`${monName(g.p, m)} is now holding the ${g.p.items[id].name}.`) }
           }
         }
@@ -286,7 +295,7 @@ export class UI {
         const d = g.gd.move(mv.id), y = 30 + r * 29
         badge(this.c, d.type, TYPE_COLORS[d.type] ?? '#888', x + 9, y, 38)
         drawText(this.c, d.name, x + 51, y + 2)
-        drawText(this.c, `PP ${mv.pp}/${g.gd.ppOf(mv.id)}`, x + w - 10, y + 15, { align: 'right', color: SOFT })
+        drawText(this.c, `PP ${mv.pp}/${maxPp(g.gd.ppOf, mv)}`, x + w - 10, y + 15, { align: 'right', color: SOFT })
         drawText(this.c, d.category === 'Status' ? 'Status' : `Pow ${d.power || '-'}`, x + 51, y + 15, { color: SOFT })
       })
     })
@@ -347,6 +356,7 @@ export class UI {
           const it = list[cur]
           if (ok) return it.id
           await this.useFromBag(it)
+          if (g.next) return ''
           refresh()
           cur = Math.max(0, Math.min(cur, list.length - 1))
         }
@@ -356,12 +366,63 @@ export class UI {
 
   private async useFromBag(it: Item) {
     const g = this.g
-    const usable = ['heal', 'cure', 'revive', 'evolve'].includes(it.effect.kind)
-    if (!usable) return this.say(it.effect.kind === 'ball' ? 'Use this when you meet a wild Pokémon.' : it.effect.kind === 'held' ? 'Give this to a Pokémon to hold.' : "It can't be used right now.")
+    const e = it.effect
+    if (e.kind === 'tool') return this.say(FIELD_HINT[e.move])
+    if (['repel', 'escape', 'rod'].includes(e.kind)) {
+      const no = g.fieldItem(it)
+      return no ? this.say(no) : undefined
+    }
+    const usable = ['heal', 'cure', 'revive', 'evolve', 'teach', 'level', 'pp', 'ppUp', 'train'].includes(e.kind)
+    if (!usable) return e.kind === 'boost' || e.kind === 'flee' ? this.say('Use this in a battle.') : this.say(it.effect.kind === 'ball' ? 'Use this when you meet a wild Pokémon.' : it.effect.kind === 'held' ? 'Give this to a Pokémon to hold.' : "It can't be used right now.")
     if (!g.s.party.length) return this.say("You don't have any Pokémon yet.")
     const i = await this.party({ title: `Use ${it.name} on…` })
     if (i < 0) return
-    const m = g.s.party[i]
+    const m = g.s.party[i], name = monName(g.p, m)
+    const used = async (text: string) => { addItem(g.s, it.id, -1); g.sound.play('up'); await this.say(text) }
+    if (e.kind === 'teach') {
+      const mv = g.gd.move(e.move).name, able = g.p.species[m.species].teach
+      if (m.moves.some((x) => x.id === e.move)) return this.say(`${name} already knows ${mv}.`)
+      if (able && !able.includes(e.move)) return this.say(`${name} can't learn ${mv}.`)
+      await g.learn(m, e.move)
+      return
+    }
+    if (e.kind === 'level') {
+      if (m.level >= MAX_LEVEL) return this.say("It won't have any effect.")
+      const down = m.hp <= 0
+      m.exp = expForLevel(g.p.species[m.species].growth, m.level + 1)
+      setLevel(g.p, m, m.level + 1)
+      if (down) m.hp = 1
+      await used(`${name} grew to Lv. ${m.level}!`)
+      for (const l of g.p.species[m.species].learnset) if (l.level === m.level && !m.moves.some((x) => x.id === l.move)) await g.learn(m, l.move)
+      const evo = evolutionFor(g.p, m, g.around(), (id) => g.gd.move(id).type)
+      if (evo) await g.evolve(m, evo, true)
+      return
+    }
+    if (e.kind === 'train') {
+      const add = Math.min(10, 252 - m.evs[e.stat], 510 - Object.values(m.evs).reduce((a, b) => a + b, 0))
+      if (add <= 0) return this.say("It won't have any effect.")
+      const before = monStats(g.p, m).hp
+      m.evs[e.stat] += add
+      if (m.hp > 0) m.hp += monStats(g.p, m).hp - before
+      return used(`${name} got a little stronger!`)
+    }
+    if (e.kind === 'pp' || e.kind === 'ppUp') {
+      const good = (x: Mon['moves'][0]) => (e.kind === 'pp' ? x.pp < maxPp(g.gd.ppOf, x) : (x.ups ?? 0) < 3 && g.gd.ppOf(x.id) >= 5)
+      let picked = m.moves
+      if (e.kind === 'ppUp' || !e.all) {
+        const k = await this.choose(m.moves.map((x) => g.gd.move(x.id).name), { y: 21, w: 120 })
+        if (k < 0) return
+        picked = [m.moves[k]]
+      }
+      if (!picked.some(good)) return this.say("It won't have any effect.")
+      for (const x of picked) {
+        if (e.kind === 'pp') { x.pp = Math.min(maxPp(g.gd.ppOf, x), x.pp + e.amount); continue }
+        const was = maxPp(g.gd.ppOf, x)
+        x.ups = Math.min(3, (x.ups ?? 0) + e.times)
+        x.pp += maxPp(g.gd.ppOf, x) - was
+      }
+      return used(e.kind === 'pp' ? 'PP was restored!' : `${g.gd.move(picked[0].id).name}'s PP went up!`)
+    }
     if (it.effect.kind === 'evolve') {
       const evo = evolutionFor(g.p, m, g.around(), (id) => g.gd.move(id).type, it.id)
       if (!evo) return this.say("It won't have any effect.")

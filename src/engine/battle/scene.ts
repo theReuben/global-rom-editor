@@ -7,12 +7,13 @@ import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Result, type Who } from './session'
 
-interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; shown: boolean }
-const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false })
+interface Fighter { mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; shown: boolean; look: string }
+const fresh = (): Fighter => ({ mon: null, hp: 1, max: 1, level: 1, status: '', dx: 0, dy: 0, scale: 1, alpha: 1, white: 0, exp: 0, shown: false, look: '' })
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; color: string; size: number; g: number }
 
-const BACKDROPS = {
+const BACKDROPS: Record<string, { sky: string[]; ground: string[]; pad: string[] }> = {
   field: { sky: ['#a8dcf8', '#d4f0fc'], ground: ['#b8e098', '#98cc78'], pad: ['#88c068', '#a8d888'] },
+  water: { sky: ['#a8dcf8', '#d4f0fc'], ground: ['#68b0e8', '#58a0dc'], pad: ['#4888cc', '#88c8f4'] },
   cave: { sky: ['#6c6480', '#8c8498'], ground: ['#a09488', '#887c74'], pad: ['#746860', '#b0a498'] },
   indoor: { sky: ['#e8dcc8', '#f8f0e0'], ground: ['#e0c8a0', '#d0b488'], pad: ['#c09c70', '#ecd8b4'] },
 }
@@ -25,6 +26,7 @@ export class BattleScene {
   private ball: { x: number; y: number; r: number; item: string } | null = null
   private portrait: { path: string; x: number } | null = null
   private flash = 0
+  private mega = false
   private shake = 0
   private session!: BattleSession
   private scratch = document.createElement('canvas')
@@ -87,13 +89,17 @@ export class BattleScene {
       last = i
       if (i === 0) {
         const slot = await this.pickMove()
-        if (slot >= 0) return { kind: 'move', slot }
+        if (slot >= 0) return { kind: 'move', slot, mega: this.mega }
       } else if (i === 1) {
-        const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', 'ball'].includes(it.effect.kind))
+        const id = await g.ui.bag((it) => ['heal', 'cure', 'revive', 'ball', 'boost', ...(s.wild ? ['flee'] : [])].includes(it.effect.kind))
         if (!id) continue
         if (g.p.items[id].effect.kind === 'ball') {
           if (s.wild) addItem(g.s, id, -1)
           return { kind: 'ball', item: id }
+        }
+        if (g.p.items[id].effect.kind === 'boost' || g.p.items[id].effect.kind === 'flee') {
+          if (g.p.items[id].effect.kind === 'flee' || s.boosts(id)) addItem(g.s, id, -1)
+          return { kind: 'item', item: id, index: s.activeIndex('you') }
         }
         const at = await g.ui.party({ title: `Use ${g.p.items[id].name} on…` })
         if (at < 0) continue
@@ -111,7 +117,7 @@ export class BattleScene {
   }
   private wouldHelp(id: string, m: Mon) {
     const e = this.g.p.items[id].effect
-    if (e.kind === 'heal') return m.hp > 0 && m.hp < monStats(this.g.p, m).hp
+    if (e.kind === 'heal') return m.hp > 0 && (m.hp < monStats(this.g.p, m).hp || !!(e.cure && m.status))
     if (e.kind === 'revive') return m.hp <= 0
     if (e.kind === 'cure') return m.hp > 0 && !!m.status && (e.status === 'all' || e.status === m.status || (e.status === 'psn' && m.status === 'tox'))
     return false
@@ -125,21 +131,23 @@ export class BattleScene {
 
   private async pickMove(): Promise<number> {
     const g = this.g
-    const moves = this.session.moves()
-    const w = g.W - 88
+    const moves = this.session.moves(), can = this.session.canMega
+    this.mega = false
+    const w = g.W - 74
     const i = await this.grid(moves.map((m) => m.name), 0, 0, w, true, (k) => {
       const m = moves[k]
-      panel(g.c, w, g.H - 48, 88, 48, '#c87858')
-      drawText(g.c, m.pp === null ? 'PP -' : `PP ${m.pp}/${m.maxPp}`, w + 12, g.H - 36, { color: m.pp === 0 ? '#d04848' : INK })
-      badge(g.c, m.type, TYPE_COLORS[m.type] ?? '#888', w + 11, g.H - 22, 44)
+      panel(g.c, w, g.H - 48, 74, 48, '#c87858')
+      if (can) { panel(g.c, 0, g.H - 70, 118, 22, this.mega ? '#d868a8' : '#8890a8'); drawText(g.c, this.mega ? 'Mega Evolve ready!' : 'Shift: Mega Evolve', 9, g.H - 62, { color: this.mega ? '#b83888' : INK }) }
+      drawText(g.c, m.pp === null ? 'PP -' : `PP ${m.pp}/${m.maxPp}`, w + 10, g.H - 36, { color: m.pp === 0 ? '#d04848' : INK })
+      badge(g.c, m.type, TYPE_COLORS[m.type] ?? '#888', w + 9, g.H - 22, 42)
       const foe = this.session.active('foe')
       const eff = m.category === 'Status' ? 1 : g.gd.effectiveness(m.type, g.p.species[foe.species].types)
-      if (g.s.owned[foe.species] || g.s.beaten[foe.species]) drawText(g.c, eff > 1 ? '▲' : eff === 0 ? '×' : eff < 1 ? '▼' : '', w + 62, g.H - 20, { color: eff > 1 ? '#38a860' : '#d06048', shadow: null })
-    }, moves.map((m) => m.disabled || m.pp === 0))
+      if (g.s.owned[foe.species] || g.s.beaten[foe.species]) drawText(g.c, eff > 1 ? '▲' : eff === 0 ? '×' : eff < 1 ? '▼' : '', w + 56, g.H - 20, { color: eff > 1 ? '#38a860' : '#d06048', shadow: null })
+    }, moves.map((m) => m.disabled || m.pp === 0), can ? () => { this.mega = !this.mega } : undefined)
     return i
   }
 
-  private async grid(items: string[], start: number, x: number, w: number, cancel: boolean, extra?: (i: number) => void, dim?: boolean[]): Promise<number> {
+  private async grid(items: string[], start: number, x: number, w: number, cancel: boolean, extra?: (i: number) => void, dim?: boolean[], onExtra?: () => void): Promise<number> {
     const g = this.g
     let i = Math.min(start, items.length - 1)
     const y = g.H - 48, col = Math.floor((w - 18) / 2)
@@ -147,6 +155,7 @@ export class BattleScene {
       panel(g.c, x, y, w, 48, '#c87858')
       items.forEach((t, k) => {
         const px = x + 9 + (k % 2) * col, py = y + 12 + Math.floor(k / 2) * 17
+        while (textWidth(t) > col - 12) t = t.replace(/…?$/, '').slice(0, -1).trimEnd() + '…'
         drawText(g.c, t, px + 9, py, { color: dim?.[k] ? '#b0acc0' : INK })
         if (k === i) { g.c.fillStyle = INK; for (let n = 0; n < 4; n++) g.c.fillRect(px + 1 + n, py + n, 1, 7 - n * 2) }
       })
@@ -157,6 +166,7 @@ export class BattleScene {
         await g.frame()
         const d = g.input.hit('right') && i % 2 === 0 ? 1 : g.input.hit('left') && i % 2 === 1 ? -1 : g.input.hit('down') && i < 2 ? 2 : g.input.hit('up') && i > 1 ? -2 : 0
         if (d && items[i + d]) { i += d; g.sound.play('move') }
+        if (onExtra && g.input.hit('run')) { onExtra(); g.sound.play('select') }
         if (g.input.hit('a')) { g.input.swallow(); g.sound.play('select'); return i }
         if (cancel && g.input.hit('b')) { g.input.swallow(); g.sound.play('cancel'); return -1 }
       }
@@ -218,7 +228,7 @@ export class BattleScene {
       case 'send': {
         const m = (e.who === 'you' ? this.session.party : this.session.foes)[e.index]
         if (f.shown) await this.tween(10, (k) => { f.scale = 1 - k; f.white = k })
-        Object.assign(f, fresh(), { mon: m, hp: e.hp, max: e.max, level: m.level, status: e.status, shown: true, exp: expProgress(g.p.species[m.species].growth, m.exp) })
+        Object.assign(f, fresh(), { mon: m, hp: e.hp, max: e.max, level: m.level, status: e.status, shown: true, look: this.session.forms.get(`${e.who}${e.index}`) ?? '', exp: expProgress(g.p.species[m.species].growth, m.exp) })
         if (e.who === 'foe' && this.session.wild) {
           await this.tween(28, (k) => (f.dx = (g.W * 0.6) * (1 - ease(k))))
         } else {
@@ -259,6 +269,17 @@ export class BattleScene {
         }
         await this.tween(Math.min(40, 8 + (Math.abs(e.hp - from) / e.max) * 50), (k) => (f.hp = Math.round(from + (e.hp - from) * k)))
         f.hp = e.hp
+        return
+      }
+      case 'form': {
+        const s = g.p.species[e.species].sprites
+        await g.images.all([s.front, s.back, s.shinyFront, s.shinyBack])
+        await this.tween(18, (k) => { f.white = k })
+        f.look = e.species
+        g.sound.play('levelup')
+        this.burst(x, y - 26, '#f890d0', 20)
+        await this.tween(18, (k) => { f.white = 1 - k })
+        f.white = 0
         return
       }
       case 'status': f.status = e.status; return
@@ -328,7 +349,7 @@ export class BattleScene {
 
   private draw() {
     const { c, W, H } = this.g
-    const look = BACKDROPS[this.g.world.map.backdrop] ?? BACKDROPS.field
+    const look = BACKDROPS[this.g.world.wet(this.g.world.player) ? 'water' : this.g.world.map.backdrop] ?? BACKDROPS.field
     const field = H - 48
     c.save()
     if (this.shake > 0) { c.translate(this.shake % 2 ? 2 : -2, 0); this.shake-- }
@@ -373,7 +394,7 @@ export class BattleScene {
   private sprite(w: Who) {
     const f = this.f(w)
     if (!f.shown || !f.mon) return
-    const s = this.g.p.species[f.mon.species].sprites
+    const s = this.g.p.species[f.look || f.mon.species].sprites
     const path = w === 'you' ? (f.mon.shiny && s.shinyBack) || s.back : (f.mon.shiny && s.shinyFront) || s.front
     const img = this.g.images.get(path) ?? this.g.images.get(s.front)
     if (!img) return

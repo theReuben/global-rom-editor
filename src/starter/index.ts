@@ -72,7 +72,9 @@ export function starterProject(title: string): Project {
     { kind: 'sign', id: 'sign2', name: 'Mailbox', x: 8, y: 8, script: [say("{player}'s house. There's nothing in the mailbox.")] },
     { kind: 'character', id: 'girl', name: 'Girl', x: 9, y: 11, sprite: 'girl', dir: 'down', movement: 'wander', script: [say('Wild Pokémon live in the tall grass. You can hold Shift to run past them!', 'Girl')], trainer: null },
     { kind: 'character', id: 'elder', name: 'Old man', x: 13, y: 16, sprite: 'elder', dir: 'left', movement: 'still', script: [
-      { t: 'if', cond: { kind: 'switch', id: 'gotstarter', value: true }, then: [say('That Pokémon of yours looks at you just like mine used to look at me.', 'Old man')], else: [say("The professor's laboratory is the big building right here. Go in, go in!", 'Old man')] }], trainer: null },
+      { t: 'if', cond: { kind: 'switch', id: 'gotstarter', value: true }, then: [
+        { t: 'if', cond: { kind: 'item', id: 'rod', value: true }, then: [], else: [say('I used to fish in the pond on Willow Path every morning. My knees are too old for it now, so this is yours.', 'Old man'), { t: 'giveItem', item: 'rod', qty: 1 }, say('Stand facing the water and use it from your bag.', 'Old man')] },
+        say('That Pokémon of yours looks at you just like mine used to look at me.', 'Old man')], else: [say("The professor's laboratory is the big building right here. Go in, go in!", 'Old man')] }], trainer: null },
     { kind: 'trigger', id: 'trigger1', name: 'Too early to leave', x: 11, y: 2, w: 4, h: 1, once: false, showIf: { kind: 'party', id: '', value: false }, script: [
       say("It isn't safe to go into the tall grass without a Pokémon. The professor at the laboratory might be able to help."), { t: 'move', who: 'player', steps: ['down'] }] },
   )
@@ -103,7 +105,8 @@ export function starterProject(title: string): Project {
   p.maps.willowpath = route
   p.mapOrder.push('willowpath')
   Object.assign(route, { music: 'chip:route', encounters: { rate: 12, list: [
-    { species: 'nibbit', min: 2, max: 4, weight: 45 }, { species: 'pipwing', min: 2, max: 4, weight: 45 }, { species: 'voltuft', min: 3, max: 5, weight: 10 }] } })
+    { species: 'nibbit', min: 2, max: 4, weight: 45 }, { species: 'pipwing', min: 2, max: 4, weight: 45 }, { species: 'voltuft', min: 3, max: 5, weight: 10 }] },
+    water: { rate: 5, list: [{ species: 'dripple', min: 4, max: 6, weight: 100 }] }, fishing: [{ species: 'dripple', min: 3, max: 5, weight: 100, rod: 1 }] })
   const R = (t: string, x: number, y: number, w: number, h: number) => T(t, x, y, w, h, route)
   for (const [x, y] of rectCells(9, 27, 4, 3)) route.layers.detail[y * route.w + x] = 0
   R('grass', 9, 27, 4, 3)

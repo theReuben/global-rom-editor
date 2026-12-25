@@ -21,6 +21,7 @@ export type TileKind =
   | 'grass'
   | 'cave'
   | 'water'
+  | 'waterfall'
   | 'ledge-down'
   | 'ledge-left'
   | 'ledge-right'
@@ -32,7 +33,8 @@ export const TILE_KINDS: { id: TileKind; label: string; hint: string }[] = [
   { id: 'wall', label: 'Solid', hint: 'Blocks movement' },
   { id: 'grass', label: 'Tall grass', hint: 'Wild Pokémon appear here' },
   { id: 'cave', label: 'Cave floor', hint: 'Walkable; wild Pokémon appear here' },
-  { id: 'water', label: 'Water', hint: 'Blocks movement' },
+  { id: 'water', label: 'Water', hint: 'Crossed by surfing; wild Pokémon appear here' },
+  { id: 'waterfall', label: 'Waterfall', hint: 'Surf down it, or up with Waterfall' },
   { id: 'ledge-down', label: 'Ledge ↓', hint: 'Can only be hopped downwards' },
   { id: 'ledge-left', label: 'Ledge ←', hint: 'Can only be hopped to the left' },
   { id: 'ledge-right', label: 'Ledge →', hint: 'Can only be hopped to the right' },
@@ -104,6 +106,11 @@ interface ObjectBase {
   /** Only present in the world while this holds. */
   showIf?: Condition | null
 }
+/** Moves that do something outside battle. A tool item can stand in for each. */
+export const FIELD_MOVES = [{ id: 'surf', name: 'Surf' }, { id: 'waterfall', name: 'Waterfall' }, { id: 'cut', name: 'Cut' }, { id: 'rocksmash', name: 'Rock Smash' }, { id: 'strength', name: 'Strength' }] as const
+export type FieldMove = (typeof FIELD_MOVES)[number]['id']
+export type Obstacle = 'cut' | 'rocksmash' | 'strength'
+
 export interface CharacterObject extends ObjectBase {
   kind: 'character'
   sprite: string
@@ -112,6 +119,8 @@ export interface CharacterObject extends ObjectBase {
   script: Block[]
   /** Makes them battle when they spot the player. */
   trainer?: { id: string; sight: number } | null
+  /** In the way until this field move clears it; Strength pushes it instead. */
+  obstacle?: Obstacle | null
 }
 export interface DoorObject extends ObjectBase {
   kind: 'door'
@@ -146,6 +155,9 @@ export interface Encounter {
   weight: number
 }
 
+/** 1 is an old rod, 3 the best. */
+export type Rod = 1 | 2 | 3
+
 export type Edge = 'north' | 'south' | 'west' | 'east'
 export interface Connection {
   map: string
@@ -167,7 +179,12 @@ export interface GameMap {
   border: number
   objects: MapObject[]
   connections: Partial<Record<Edge, Connection>>
+  /** In tall grass and on cave floors. */
   encounters: { rate: number; list: Encounter[] }
+  /** While surfing. */
+  water?: { rate: number; list: Encounter[] }
+  /** What each fishing rod can catch. */
+  fishing?: (Encounter & { rod: Rod })[]
   music: string
   backdrop: 'field' | 'cave' | 'indoor'
   indoor: boolean
@@ -263,6 +280,10 @@ export interface Species {
   category: string
   dex: string
   learnset: { level: number; move: string }[]
+  /** Moves items can teach it; left out, any. */
+  teach?: string[]
+  /** Stronger forms it can take on during a battle, by holding an item or knowing a move. */
+  mega?: { to: string; item?: string; move?: string }[]
   evolutions: Evolution[]
   sprites: { front: string; back: string; shinyFront?: string; shinyBack?: string; icon?: string; overworld?: string }
 }
@@ -285,11 +306,28 @@ export interface CustomMove {
 export type ItemEffect =
   | { kind: 'none' }
   | { kind: 'ball'; bonus: number }
-  | { kind: 'heal'; hp: number }
+  | { kind: 'heal'; hp: number; cure?: boolean }
   | { kind: 'cure'; status: 'all' | 'psn' | 'par' | 'slp' | 'brn' | 'frz' }
   | { kind: 'revive'; percent: number }
   /** `as`: also works like this built-in item when held. */
   | { kind: 'evolve'; as?: string }
+  | { kind: 'teach'; move: string }
+  | { kind: 'level' }
+  /** Held, lets the right Pokémon Mega Evolve. */
+  | { kind: 'mega' }
+  /** Restores PP, to one move or all of them. */
+  | { kind: 'pp'; amount: number; all: boolean }
+  | { kind: 'ppUp'; times: number }
+  | { kind: 'train'; stat: keyof Stats }
+  /** For the rest of the battle. */
+  | { kind: 'boost'; stat: 'atk' | 'def' | 'spa' | 'spd' | 'spe' | 'accuracy' | 'crit'; stages: number }
+  /** Always gets you out of a wild battle. */
+  | { kind: 'flee' }
+  | { kind: 'repel'; steps: number }
+  | { kind: 'escape' }
+  | { kind: 'rod'; rod: Rod }
+  /** Lets you use a field move without a Pokémon that knows it. */
+  | { kind: 'tool'; move: FieldMove }
   /** Held in battle; behaves like this built-in item. */
   | { kind: 'held'; as: string }
 
@@ -445,6 +483,11 @@ export function emptyMap(id: string, name: string, w: number, h: number, tileset
   }
 }
 
+export const isWater = (k: TileKind) => k === 'water' || k === 'waterfall'
+
+/** Every list of wild Pokémon a map has. */
+export const wildLists = (m: GameMap): Encounter[][] => [m.encounters.list, m.water?.list ?? [], m.fishing ?? []]
+
 /** Behaviour of a cell: the topmost tile with an opinion wins; `solid` overrides. */
 export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
   if (x < 0 || y < 0 || x >= m.w || y >= m.h) return 'wall'
@@ -460,7 +503,7 @@ export function kindAt(p: Project, m: GameMap, x: number, y: number): TileKind {
     if (k) kind = k
     else if (layer === 'ground') kind = 'floor'
   }
-  if (m.solid[i] === 2 && (kind === 'wall' || kind === 'water' || kind === 'counter')) return 'floor'
+  if (m.solid[i] === 2 && (kind === 'wall' || isWater(kind) || kind === 'counter')) return 'floor'
   return kind
 }
 
@@ -536,6 +579,8 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
   for (const s of Object.values(p.species)) {
     if (!s.learnset.length) out.push({ severity: 'warning', text: `${s.name} doesn't know any moves.` })
     if (assets && !assets.has(s.sprites.front)) out.push({ severity: 'warning', text: `${s.name} has no front sprite.` })
+    for (const m of s.mega ?? [])
+      if (!p.species[m.to] || (m.move === undefined && p.items[m.item ?? '']?.effect.kind !== 'mega')) out.push({ severity: 'warning', text: `A Mega Evolution of ${s.name} is missing its form or its item.` })
     for (const e of s.evolutions)
       if (!p.species[e.to]) out.push({ severity: 'warning', text: `${s.name} evolves into a Pokémon that isn't in the game.` })
       else for (const n of e.needs ?? [])

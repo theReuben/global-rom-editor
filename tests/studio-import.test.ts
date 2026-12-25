@@ -58,10 +58,14 @@ function world(): Record<string, string | Uint8Array> {
     'data/maps/TinyTown/scripts.inc': 'Town_Boy::\n\tlock\n\tgoto_if_set FLAG_DONE, Town_Late\n\tgoto_if_unset FLAG_DONE, Town_Early\n\tend\nTown_Late::\n\tmsgbox T_Late, MSGBOX_NPC\n\tend\nTown_Early::\n\tmsgbox T_Ask, MSGBOX_YESNO\n\tgoto_if_eq VAR_RESULT, NO, Town_No\n\tmsgbox T_Yes, MSGBOX_DEFAULT\n\tend\nTown_No::\n\tmsgbox T_No, MSGBOX_DEFAULT\n\tend\nTown_Rocky::\n\ttrainerbattle_single TRAINER_ROCKY_1, T_Go, T_Lost\n\tmsgbox T_After, MSGBOX_AUTOCLOSE\n\tend\nTown_Sign::\n\tmsgbox T_Sign, MSGBOX_SIGN\n\tend\nT_Late:\n\t.string "Late$"\nT_Ask:\n\t.string "Hi {PLAYER}!\\n"\n\t.string "All well?$"\nT_Yes:\n\t.string "Good.$"\nT_No:\n\t.string "Oh.$"\nT_Go:\n\t.string "Go!$"\nT_Lost:\n\t.string "Lost!$"\nT_After:\n\t.string "After.$"\nT_Sign:\n\t.string "TINY TOWN\\n"\n\t.string "Small.$"\n',
     'data/maps/TinyTown_Shop/map.json': map({ id: 'MAP_TINY_TOWN_SHOP', layout: 'L_SHOP', map_type: 'MAP_TYPE_INDOOR', warp_events: [{ x: 0, y: 1, dest_map: 'MAP_TINY_TOWN', dest_warp_id: '0' }], object_events: [person({ x: 1, y: 0, script: 'Shop_Clerk' })] }),
     'data/maps/TinyTown_Shop/scripts.inc': 'Shop_Clerk::\n\tpokemart Shop_List\n\tend\n\t.align 2\nShop_List:\n\t.2byte ITEM_TONIC\n\tpokemartlistend\n',
-    'data/maps/Field/map.json': map({ id: 'MAP_FIELD', layout: 'L_FIELD', map_type: 'MAP_TYPE_ROUTE', connections: [{ map: 'MAP_TINY_TOWN', offset: -1, direction: 'up' }] }), 'data/maps/Field/scripts.inc': '',
+    'data/maps/Field/map.json': map({ id: 'MAP_FIELD', layout: 'L_FIELD', map_type: 'MAP_TYPE_ROUTE', object_events: [person({ x: 2, y: 0, graphics_id: 'OBJ_EVENT_GFX_CUTTABLE_TREE' })], connections: [{ map: 'MAP_TINY_TOWN', offset: -1, direction: 'up' }] }), 'data/maps/Field/scripts.inc': '',
     'data/scripts/new_game.inc': 'Reset::\n\tsetflag FLAG_LATER\n\tend\n',
-    'src/data/wild_encounters.json': JSON.stringify({ wild_encounter_groups: [{ for_maps: true, fields: [{ type: 'land_mons', encounter_rates: [70, 20, 10] }], encounters: [{ map: 'MAP_FIELD', land_mons: { encounter_rate: 18, mons: [{ min_level: 2, max_level: 3, species: 'SPECIES_SPROUT' }, { min_level: 5, max_level: 5, species: 'SPECIES_BLOOM' }, { min_level: 4, max_level: 4, species: 'SPECIES_SPROUT' }] } }] }] }),
-    'src/data/object_events/object_event_graphics_info.h': 'const struct ObjectEventGraphicsInfo gObjectEventGraphicsInfo_Boy1 = { .images = sPicTable_Boy, };', 'src/data/object_events/object_event_graphics_info_pointers.h': 'x[] = { [OBJ_EVENT_GFX_BOY_1] = &gObjectEventGraphicsInfo_Boy1, };',
+    'src/data/wild_encounters.json': JSON.stringify({ wild_encounter_groups: [{ for_maps: true, fields: [{ type: 'land_mons', encounter_rates: [70, 20, 10] }, { type: 'water_mons', encounter_rates: [100] }, { type: 'fishing_mons', encounter_rates: [100, 100], groups: { old_rod: [0], good_rod: [1], super_rod: [] } }], encounters: [{ map: 'MAP_FIELD', land_mons: { encounter_rate: 18, mons: [{ min_level: 2, max_level: 3, species: 'SPECIES_SPROUT' }, { min_level: 5, max_level: 5, species: 'SPECIES_BLOOM' }, { min_level: 4, max_level: 4, species: 'SPECIES_SPROUT' }] }, water_mons: { encounter_rate: 4, mons: [{ min_level: 7, max_level: 9, species: 'SPECIES_BLOOM' }] }, fishing_mons: { encounter_rate: 30, mons: [{ min_level: 3, max_level: 3, species: 'SPECIES_SPROUT' }, { min_level: 6, max_level: 6, species: 'SPECIES_BLOOM' }] } }] }] }),
+    'src/data/object_events/object_event_graphics_info.h': 'const struct ObjectEventGraphicsInfo gObjectEventGraphicsInfo_Boy1 = { .images = sPicTable_Boy, };\nconst struct ObjectEventGraphicsInfo gObjectEventGraphicsInfo_CuttableTree = { .images = sPicTable_CuttableTree, };', 'src/data/object_events/object_event_graphics_info_pointers.h': 'x[] = { [OBJ_EVENT_GFX_BOY_1] = &gObjectEventGraphicsInfo_Boy1, [OBJ_EVENT_GFX_CUTTABLE_TREE] = &gObjectEventGraphicsInfo_CuttableTree, };',
+    'src/data/pokemon/form_change_tables.h': 'static const struct FormChange sBloomFormChangeTable[] =\n{\n    {FORM_CHANGE_BATTLE_MEGA_EVOLUTION_ITEM, SPECIES_BLOOM_DUSK, ITEM_BLOOMITE},\n    {FORM_CHANGE_TERMINATOR},\n};',
+    'include/constants/tms_hms.h': '#define FOREACH_TM(F) \\\n    F(ICE_BEAM) \\\n    F(RETURN) \\\n    F(RELIC_SONG)\n#define FOREACH_HM(F) \\\n    F(CUT)',
+    'src/data/pokemon/all_learnables.json': JSON.stringify({ SPROUT: ['MOVE_CUT', 'MOVE_TACKLE'], BLOOM: ['MOVE_ICE_BEAM', 'MOVE_RELIC_SONG'], BLOOM_DUSK: ['MOVE_CUT'] }), 'src/data/pokemon/special_movesets.json': JSON.stringify({ universalMoves: ['MOVE_RETURN'], signatureTeachables: ['MOVE_RELIC_SONG'] }),
+    'graphics/object_events/pics/misc/cuttable_tree.png': png(64, 16),
     'include/constants/item_effects.h': '#define ITEM4_HEAL_HP 0x4\n#define ITEM6_HEAL_HP_FULL ((u8) -1)', 'src/data/pokemon/item_effects.h': 'const u8 gItemEffect_Tonic[7] = { [4] = ITEM4_HEAL_HP, [6] = 25, // HP\n};',
   }
 }
@@ -92,11 +96,11 @@ function tree(over: Record<string, string | Uint8Array> = {}): Record<string, Ui
         .levelUpLearnset = sSproutLevelUpLearnset,
         .evolutions = EVOLUTION({EVO_LEVEL, 16, SPECIES_BLOOM}, {EVO_ITEM, ITEM_SUN_STONE, SPECIES_BLOOM_DUSK}),
     },
-#define BLOOM_INFO(pic, extra) { .baseHP = 80, .baseAttack = 82, .baseDefense = 83, .baseSpeed = 80, .baseSpAttack = 100, .baseSpDefense = 100, .types = MON_TYPES(TYPE_GRASS), .catchRate = 45, .expYield = 200, \\
+#define BLOOM_INFO(pic, ...) { .baseHP = 80, .baseAttack = 82, .baseDefense = 83, .baseSpeed = 80, .baseSpAttack = 100, .baseSpDefense = 100, .types = MON_TYPES(TYPE_GRASS), .catchRate = 45, .expYield = 200, \\
       .genderRatio = MON_GENDERLESS, .growthRate = GROWTH_SLOW, .abilities = { ABILITY_OVERGROW, ABILITY_NONE, ABILITY_NONE }, .speciesName = _("Bloom"), .natDexNum = NATIONAL_DEX_BLOOM, .height = 20, .weight = 1000, .description = gBloomText, \\
-      .frontPic = gMonFrontPic_ ##pic, .backPic = gMonBackPic_ ##pic, .palette = gMonPalette_Sprout, .shinyPalette = gMonShinyPalette_Sprout, .iconSprite = gMonIcon_Sprout, .levelUpLearnset = sSproutLevelUpLearnset, extra }
-    [SPECIES_BLOOM] = BLOOM_INFO(Sprout, .noFlip = TRUE),
-    [SPECIES_BLOOM_DUSK] = BLOOM_INFO(Sprout, .noFlip = FALSE),`,
+      .frontPic = gMonFrontPic_ ##pic, .backPic = gMonBackPic_ ##pic, .palette = gMonPalette_Sprout, .shinyPalette = gMonShinyPalette_Sprout, .iconSprite = gMonIcon_Sprout, .levelUpLearnset = sSproutLevelUpLearnset, __VA_ARGS__ }
+    [SPECIES_BLOOM] = BLOOM_INFO(Sprout, .noFlip = TRUE, .formChangeTable = sBloomFormChangeTable),
+    [SPECIES_BLOOM_DUSK] = BLOOM_INFO(Sprout, .noFlip = FALSE, .formChangeTable = sBloomFormChangeTable),`,
     'src/data/pokemon/level_up_learnsets/gen_9.h': '#define LEVEL_UP_MOVE(lvl, moveLearned) {.move = moveLearned, .level = lvl}\nstatic const struct LevelUpMove sSproutLevelUpLearnset[] = { LEVEL_UP_MOVE( 9, MOVE_VINE_WHIP), LEVEL_UP_MOVE( 1, MOVE_TACKLE), LEVEL_UP_MOVE( 5, MOVE_MADE_UP), LEVEL_UP_END };',
     'src/data/graphics/pokemon.h': `
 const u32 gMonFrontPic_Sprout[] = INCGFX_U32("graphics/pokemon/sprout/anim_front.png", ".4bpp.smol");
@@ -108,9 +112,9 @@ const u32 gObjectEventPic_Sprout[] = INCGFX_COMP("graphics/pokemon/sprout/overwo
 const u16 gOverworldPalette_Sprout[] = INCGFX_U16("graphics/pokemon/sprout/normal.pal", ".gbapal");`,
     'src/data/graphics/trainers.h': 'const u32 gTrainerFrontPic_Hiker[] = INCGFX_U32("graphics/trainers/front_pics/hiker.png", ".4bpp.smol");\nconst u16 gTrainerPalette_Hiker[] = INCGFX_U16("graphics/trainers/front_pics/hiker.png", ".gbapal");',
     'src/data/graphics/items.h': 'const u32 gItemIcon_SunStone[] = INCGFX_U32("graphics/items/icons/sun_stone.png", ".4bpp.smol");\nconst u16 gItemIconPalette_SunStone[] = INCGFX_U16("graphics/items/icon_palettes/sun_stone.pal", ".gbapal");',
-    'src/data/items.h': '#define ITEM_NAME(s) COMPOUND_STRING(s)\n[ITEM_SUN_STONE] = { .name = ITEM_NAME("Sun Stone"), .price = 3000, .description = COMPOUND_STRING("Warm\\n" "stone."), .iconPic = gItemIcon_SunStone, .iconPalette = gItemIconPalette_SunStone },\n[ITEM_TONIC] = { .name = ITEM_NAME("Tonic"), .price = 100, .description = COMPOUND_STRING("Fizzy."), .effect = gItemEffect_Tonic },',
+    'src/data/items.h': '#define ITEM_NAME(s) COMPOUND_STRING(s)\n[ITEM_SUN_STONE] = { .name = ITEM_NAME("Sun Stone"), .price = 3000, .description = COMPOUND_STRING("Warm\\n" "stone."), .iconPic = gItemIcon_SunStone, .iconPalette = gItemIconPalette_SunStone },\n[ITEM_TONIC] = { .name = ITEM_NAME("Tonic"), .price = 100, .description = COMPOUND_STRING("Fizzy."), .effect = gItemEffect_Tonic },\n[ITEM_BLOOMITE] = { .name = ITEM_NAME("Bloomite"), .price = 0, .description = COMPOUND_STRING("Glows.") },\n[ITEM_HM_CUT] = { .name = ITEM_NAME("HM01"), .price = 0, .description = COMPOUND_STRING("Cuts."), .fieldUseFunc = ItemUseOutOfBattle_TMHM },\n[ITEM_GOOD_ROD] = { .name = ITEM_NAME("Good Rod"), .price = 0, .description = COMPOUND_STRING("Fish."), .fieldUseFunc = ItemUseOutOfBattle_Rod },',
     'src/data/trainers.party': '/*\nnotes\n*/\n=== TRAINER_NONE ===\nName:\n\n=== TRAINER_ROCKY_1 ===\nName: ROCKY\nClass: Hiker\nPic: Hiker\nAI: Basic Trainer\n\nSprout @ Oran Berry\nLevel: 12\nIVs: 1 HP\n- Tackle\n- Vine Whip\n\nBloom\nLevel: 14\n',
-    'src/data/object_events/object_event_graphics.h': 'const u32 gObjectEventPic_Boy[] = INCGFX_U32("graphics/object_events/pics/people/boy.png", ".4bpp", "-mwidth 2 -mheight 4");',
+    'src/data/object_events/object_event_graphics.h': 'const u32 gObjectEventPic_Boy[] = INCGFX_U32("graphics/object_events/pics/people/boy.png", ".4bpp", "-mwidth 2 -mheight 4");\nconst u32 gObjectEventPic_CuttableTree[] = INCGFX_U32("graphics/object_events/pics/misc/cuttable_tree.png", ".4bpp", "-mwidth 2 -mheight 2");',
     'src/data/object_events/object_event_pic_tables.h': 'static const struct SpriteFrameImage sPicTable_Boy[] = {\n overworld_ascending_frames(gObjectEventPic_Boy, 2, 4),\n};',
     '.all-contributorsrc': JSON.stringify({ contributors: [{ name: 'Ann', contributions: ['design'] }, { name: 'Bob', contributions: ['code'] }] }),
     'graphics/pokemon/sprout/anim_front.png': png(64, 128), 'graphics/pokemon/sprout/back.png': png(64, 64), 'graphics/pokemon/sprout/icon.png': png(32, 64), 'graphics/pokemon/sprout/overworld.png': png(192, 32),
@@ -191,6 +195,21 @@ describe('emerald-expansion importer', () => {
     expect(x.pack.items.tonic.effect).toEqual({ kind: 'heal', hp: 25 })
     expect(x.pack.maps!['ex-tinytownshop'].objects.find((o) => o.kind === 'character')).toMatchObject({ script: [{ t: 'shop', items: ['tonic'] }] })
     expect(x.pack.maps!['ex-field'].encounters).toEqual({ rate: 10, list: [{ species: 'sprout', min: 2, max: 4, weight: 80 }, { species: 'bloom', min: 5, max: 5, weight: 20 }] })
+  })
+  it('reads what lives in water, and what is in the way', () => {
+    const m = x.pack.maps!['ex-field']
+    expect(m.water).toEqual({ rate: 2, list: [{ species: 'bloom', min: 7, max: 9, weight: 100 }] })
+    expect(m.fishing).toEqual([{ species: 'sprout', min: 3, max: 3, weight: 100, rod: 1 }, { species: 'bloom', min: 6, max: 6, weight: 100, rod: 2 }])
+    expect(m.objects.find((o) => o.x === 2)).toMatchObject({ kind: 'character', obstacle: 'cut', sprite: 'ex-cuttabletree' })
+    expect(x.pack.characters['ex-cuttabletree']).toMatchObject({ layout: 'still', frameW: 16 })
+  })
+  it('reads Mega Evolution and what items can teach', () => {
+    const { bloom, bloomdusk, sprout } = x.pack.species
+    expect([bloom.mega, bloomdusk.mega, sprout.mega]).toEqual([[{ to: 'bloomdusk', item: 'bloomite' }], undefined, undefined])
+    expect([sprout.teach, bloom.teach]).toEqual([['return', 'cut'], ['icebeam', 'return', 'relicsong']])
+    expect([x.pack.items.bloomite.effect, x.pack.items.hmcut, x.pack.items.goodrod.effect]).toMatchObject([{ kind: 'mega' }, { name: 'HM01 Cut', effect: { kind: 'teach', move: 'cut' } }, { kind: 'rod', rod: 2 }])
+    const p = addFromPack(tinyProject(), x.pack, x.files, { species: ['bloom'] }).project
+    expect([!!p.species.bloomdusk, !!p.items.bloomite]).toEqual([true, true])
   })
   it('adds a place with its buildings, and joins neighbours as they arrive', () => {
     const one = addFromPack(tinyProject(), x.pack, x.files, { maps: ['ex-tinytown'] }), p1 = one.project

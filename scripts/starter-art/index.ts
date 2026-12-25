@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { indoors, outdoors } from './tiles'
-import { people, trainers } from './people'
+import { obstacles, people, trainers } from './people'
 import { creatures } from './creatures'
 import { icons } from './icons'
 import type { Px } from './px'
@@ -18,5 +18,5 @@ const sets = [outdoors(), indoors()]
 for (const t of sets) save(t.json.image, t.sheet)
 writeFileSync(join(out, 'tilesets.json'), JSON.stringify(Object.fromEntries(sets.map((t) => [t.json.id, t.json]))))
 let n = sets.length
-for (const group of [people(), trainers(), creatures(), icons()]) for (const [path, img] of Object.entries(group)) { save(path, img); n++ }
+for (const group of [people(), obstacles(), trainers(), creatures(), icons()]) for (const [path, img] of Object.entries(group)) { save(path, img); n++ }
 console.log(`${n} images written`)

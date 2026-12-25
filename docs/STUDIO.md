@@ -129,9 +129,8 @@ in grass and caves.
 - "Add everything" leaves maps out: there are more than 900.
 - Long story scripts are not run. People say what they'd say at the start of
   the story, and those who only appear later are left out.
-- Not carried over: music, surfing and fishing encounters, bridges you can walk
-  both over and under, moving floors, puzzles, cuttable trees and boulders, and
-  the rooms for playing over a cable.
+- Not carried over: music, bridges you can walk both over and under, water
+  currents, moving floors, puzzles, diving, and the rooms for playing over a cable.
 
 ## Evolutions
 `src/engine/evolution.ts` decides. An evolution can need a time of day (the
@@ -143,7 +142,19 @@ names a place, the maker picks the map; until then it doesn't happen. The few
 that count things during battle, need map weather, or belong to a story event
 import as "doesn't happen by itself".
 
+## Getting around
+Surf, Waterfall, Cut, Rock Smash and Strength work outside battle when a party
+member knows the move, or the bag holds an item with the "field move" effect.
+Surfing isn't a saved state: whoever stands on a water tile is surfing. Things
+in the way are characters with an `obstacle`; they return when you come back.
+Maps keep separate wild Pokémon for land, surfing and each of three rods.
+
+## Mega Evolution
+`species.mega` lists forms, each by a held item (effect `mega`) or a known
+move. A form is an ordinary Pokémon entry, so its stats and pictures can be
+edited like any other. `GameDex` gives the simulator an item per stone. The
+change lasts for one battle and is never written to the save.
+
 ## Later
-Mega Evolution and other battle-only forms as a mechanic. Water encounters and
-surfing, repels and other field items, importing from a ROM, DS-style looks,
-custom window icons on Windows, signed builds.
+Other battle-only forms, Gigantamax and Tera. Importing from a ROM, DS-style
+looks, custom window icons on Windows, signed builds.
