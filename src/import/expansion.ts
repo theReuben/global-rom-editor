@@ -5,7 +5,7 @@
  */
 import { without } from './gifts'
 import { Dex } from '@pkmn/sim'
-import { walkBlocks, wildLists } from '../engine/project'
+import { walkBlocks, wildLists, type Block } from '../engine/project'
 import type { CharacterSprite, Credit, Evolution, EvolutionNeed, Growth, Item, Species, Trainer } from '../engine/project'
 import { clean, Cpp, entries, enumValues, fields, parts, tokens, type Tok } from './cpp'
 import { hashOf, type Pack, type PackFiles, type Source } from './pack'
@@ -14,14 +14,14 @@ import { readArt } from './screens'
 import { NATURES } from '../engine/battle/formulas'
 import { sourceCries } from './cries'
 import { sourceMusic } from './music'
-import { pngInfo, readPal, recolour } from './png'
+import { pngInfo, paletteOf, pixelsOf, readPal, recolour, writePng } from './png'
 
 const MARK = 'src/data/pokemon/species_info/'
 export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(charmap\.txt|src\/(fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/people|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/script_menu\.h|src\/(starter_choose|battle_controllers|strings|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|trainers|script_menu|event_object_movement|daycare|battle_frontier)\.h|src\/data\/(pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|trainers(_frlg)?\.party|wild_encounters\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -317,6 +317,19 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     characters[id] = { id, name: v ? `${name} (Kanto)` : name, image: path, frameW: 16, frameH: 16, layout: 'still', group: 'Obstacles' }
   }
 
+  // Everything else that stands about on maps: machines, boxes, legendary Pokémon.
+  const about = clean(await read('src/data/object_events/object_event_graphics_info.h')), sizes = new Map([...about.matchAll(/ObjectEventGraphicsInfo_\w+\s*=\s*\{([^;]*?)\};/g)].map((m) => { const g = (k: string) => new RegExp(`\\.${k}\\s*=\\s*(\\w+)`).exec(m[1])?.[1] ?? ''; return [g('images'), { w: Number(g('width')), h: Number(g('height')), pal: g('paletteTag').replace('OBJ_EVENT_PAL_TAG_', '').toLowerCase() }] }))
+  for (const m of clean(tables).matchAll(/sPicTable_(\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)) {
+    const id = `ex-${toID(m[1])}`, one = /(overworld_ascending_frames|overworld_frame|obj_frame_tiles)\((\w+)(?:\s*,\s*\d+\s*,\s*\d+\s*,\s*(\d+))?/.exec(m[2]), path = one && pictures.get(one[2])?.path, size = sizes.get(`sPicTable_${m[1]}`)
+    if (characters[id] || !path || !size?.w || !/^graphics\/object_events\/pics\/(misc|pokemon_old)\//.test(path)) continue
+    const b = await bytes(path), info = b && pngInfo(b), n = info ? info.w / size.w : 0, pal = `graphics/object_events/palettes/${size.pal}.pal`
+    if (!b || !info || info.h !== size.h || !Number.isInteger(n) || !n) continue
+    const order = [...m[2].matchAll(/overworld_frame\(\w+\s*,\s*\d+\s*,\s*\d+\s*,\s*(\d+)\s*\)/g)].map((x) => Number(x[1])), layout = one[1] === 'overworld_ascending_frames' ? (n >= 9 ? 'walk9' : n >= 3 ? 'stand3' : 'still') : order.length >= 3 && order[0] === 0 && order[1] === 1 && order[2] === 2 ? 'stand3' : 'still'
+    const to = `expansion/characters/things/${toID(m[1])}.png`
+    files.set(to, recolour(b, have.has(pal) ? readPal(await read(pal)) : undefined))
+    characters[id] = { id, name: title(m[1].replace(/Frlg$/, '').replace(/([a-z])([A-Z0-9])/g, '$1 $2')), image: to, frameW: size.w, frameH: size.h, layout, ...(layout === 'still' && order[0] ? { still: order[0] } : {}), group: 'Things' }
+  }
+
   // Some berries share a tree and only change its colours.
   const orchard = clean(await read('src/data/object_events/berry_tree_graphics_tables.h'))
   for (const m of clean(await read('src/berry.c')).matchAll(/\[BERRY_ID_(\w+)\]\s*=(?:(?!\[BERRY_ID_)[\s\S])*?berryTreePicTable\s*=\s*(\w+)\s*,\s*\.berryTreePaletteSlotTable\s*=\s*(\w+)/g)) {
@@ -390,7 +403,20 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   const looks = new Map([...clean(await read('src/data/object_events/object_event_graphics_info.h')).matchAll(/gObjectEventGraphicsInfo_(\w+)\s*=\s*\{[^;]*?\.images\s*=\s*sPicTable_(\w+)/g)].map((m) => [m[1], `ex-${toID(m[2])}`]))
   const cast = new Map([...clean(await read('src/data/object_events/object_event_graphics_info_pointers.h')).matchAll(/\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)/g)].map((m) => [m[1], looks.get(m[2]) ?? '']))
   const { art, scenes, byMap } = await readArt({ have, read, bytes, files })
-  const { maps, tilesets, switches } = await readMaps({
+  const cards = new Map<boolean, { px: { w: number; h: number; px: Uint8Array }; pal: number[][] } | null>()
+  /** One badge from the strip on the trainer card. */
+  const badge = async (n: number, kanto: boolean) => {
+    const from = `graphics/trainer_card/${kanto ? 'frlg/' : ''}badges.png`, to = `expansion/badges/${kanto ? 'kanto-' : ''}${n}.png`
+    if (!cards.has(kanto)) { const b = have.has(from) ? await bytes(from) : null, px = b && pixelsOf(b), pal = b && paletteOf(b); cards.set(kanto, px && pal ? { px, pal } : null) }
+    const c = cards.get(kanto)
+    if (!c || c.px.w < n * 16) return ''
+    const out = new Uint8Array(256)
+    for (let y = 0; y < 16; y++) out.set(c.px.px.subarray(y * c.px.w + (n - 1) * 16, y * c.px.w + n * 16), y * 16)
+    files.set(to, writePng(16, 16, out, c.pal))
+    return to
+  }
+  const { maps, tilesets, switches, story } = await readMaps({
+    badge,
     scene: (c) => byMap[c],
     cpp, have, files, bytes, read, note, trainers, song: (s) => heard.id(s === 'MUS_ROUTE118' ? 'MUS_ROUTE119' : s), species: speciesId,
     tree: (berry) => (characters[`ex-berry${toID(berry)}`] ? `ex-berry${toID(berry)}` : ''),
@@ -458,6 +484,9 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
   for (const s of Object.values(species)) for (const e of s.evolutions) if (e.needs?.some((n) => ((n.k === 'hold' || n.k === 'bag') && !items[n.item]) || (n.k === 'member' && !species[n.species]))) { note('Evolution conditions that couldn’t be matched', s.name); e.method = 'other' }
 
   // Leave out what couldn't be found rather than point at nothing.
+  const sound = (l: Block[]) => { const out = without(l, (b) => (b.t === 'giveItem' || b.t === 'takeItem') && !items[b.item]); for (const b of walkBlocks(out)) if (b.t === 'shop') b.items = b.items.filter((i) => items[i]); return out }
+  for (const l of Object.values(story.objects)) for (const o of l) if ('script' in o) o.script = sound(o.script)
+  for (const e of Object.values(story.events)) e.script = sound(e.script)
   for (const m of Object.values(maps)) {
     m.objects = m.objects.filter((o) => o.kind !== 'item' || items[o.item])
     for (const o of m.objects) if ('script' in o) o.script = without(o.script, (b) => b.t === 'giveItem' && !items[b.item])
@@ -483,10 +512,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   say('Finishing', 0.97)
   const shown = new Set<string>()
-  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio, art], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio, art, story.badges], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, audio: heard.audio, music: heard.music, art, look: { scenes }, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, story, audio: heard.audio, music: heard.music, art, look: { scenes }, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)

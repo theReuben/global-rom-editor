@@ -6,7 +6,8 @@
  */
 import { layGround } from './ground'
 import { once } from './gifts'
-import { cell, emptyMap, type Block, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type Trainer, type Weather } from '../engine/project'
+import { Story, tidy, type StoryPlace } from './story'
+import { cell, emptyMap, walkBlocks, type Badge, type Block, type CharacterObject, type Condition, type Project, type Dir, type Edge, type GameMap, type MapObject, type Tileset, type SharedEvent, type Trainer, type Weather } from '../engine/project'
 import { clean, Cpp, enumValues } from './cpp'
 import { pixelsOf, readPal } from './png'
 import { sourceMoves } from './tile-anims'
@@ -32,6 +33,22 @@ export interface MapTools {
   /** The library's id for a song, or ''. */
   song(symbol: string): string
   tick: (done: number) => Promise<void>
+  /** Badges on their own, by number. */
+  badge?(n: number, kanto: boolean): Promise<string>
+}
+
+/** The original story: what people do on each map as the player gets on with it. */
+export interface StoryPack {
+  objects: Record<string, MapObject[]>
+  events: Record<string, SharedEvent>
+  switches: Record<string, string>
+  variables: Record<string, string>
+  /** Story switches that are on in a new game. */
+  on: string[]
+  badges: Badge[]
+  start?: Partial<Project['start']>
+  dexAfter?: string
+  runAfter?: string
 }
 const toID = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
 const words = (s: string) => s.replace(/_Frlg$/, '').replace(/_/g, ' ').replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/([A-Z])([A-Z][a-z])/g, '$1 $2').replace(/Pokemon/g, 'Pokémon').replace(/\bMt /, 'Mt. ')
@@ -46,13 +63,16 @@ const u16 = (b: Uint8Array) => { const v = new DataView(b.buffer, b.byteOffset, 
 class Scripts {
   private at = new Map<string, [string[], number]>()
   constructor(readonly t: MapTools, readonly flags: Set<string>, readonly shared?: Scripts) {}
-  private find(label: string): [string[], number] | undefined { return this.at.get(label) ?? this.shared?.find(label) }
+  find(label: string): [string[], number] | undefined { return this.at.get(label) ?? this.shared?.find(label) }
   lines(label: string): string { const a = this.find(label); return a ? a[0].slice(a[1], a[1] + 12).join('\n') : '' }
   add(text: string) {
     const lines = text.split('\n').map((l) => l.replace(/^\s+/, '').replace(/\s+@.*$/, '').trimEnd())
     lines.forEach((l, i) => { const m = /^(\w+)::?$/.exec(l); if (m && !this.at.has(m[1])) this.at.set(m[1], [lines, i + 1]) })
   }
-  text(label: string, sign = false): string {
+  /** The first words here that fit. */
+  said(what: RegExp): string { const [l] = this.at.values().next().value ?? [[]]; return what.exec(l.map((x) => /^\.string\s+"(.*)"$/.exec(x)?.[1] ?? '').join('').replace(/\\[nlp]/g, ' ').replace(/\{[^}]*\}/g, ''))?.[1] ?? '' }
+  has(line: string): boolean { return [...this.at.values()].some(([l]) => l.includes(line)) }
+  text(label: string, sign = false, fill?: (slot: string) => string): string {
     const a = this.find(label)
     if (!a) return ''
     let s = ''
@@ -60,6 +80,7 @@ class Scripts {
       const m = /^\.string\s+"(.*)"$/.exec(a[0][i])
       if (m) { s += m[1]; if (/\$$/.test(m[1])) break } else if (s || !/^(\.|$|#)/.test(a[0][i])) break
     }
+    if (fill) s = s.replace(/\{(STR_VAR_\d)\}/g, (_, k) => fill(k) || '…').replace(/\{RIVAL\}/g, '{text:ex-rival}').replace(/\{B_\w+\}/g, '…')
     // Words filled in by code we don't run would leave holes.
     if (/\{STR_VAR|\{B_/.test(s)) return ''
     return s.replace(/\$$/, '').replace(/\{PLAYER\}/g, '{player}').replace(/\{RIVAL\}/g, 'your rival').replace(/\{POKEBLOCK\}/g, 'Pokéblock').replace(/\{(LEFT|RIGHT|UP|DOWN)_ARROW\}/g, (_, d) => ({ LEFT: '←', RIGHT: '→', UP: '↑', DOWN: '↓' })[d as 'UP'])
@@ -133,13 +154,14 @@ const SKIES: Record<string, Weather> = { RAIN: 'rain', RAIN_THUNDERSTORM: 'storm
 /** `weather` is the source's own name for it, with or without WEATHER_ in front. */
 export const skyOf = (weather: string, dark: boolean): Partial<GameMap> => { const w = SKIES[weather.replace(/^WEATHER_/, '')]; return { ...(w ? { weather: w } : {}), ...(dark ? { dark } : {}) } }
 
-export async function readMaps(t: MapTools): Promise<{ maps: Record<string, GameMap>; tilesets: Record<string, Tileset>; switches: Record<string, string> }> {
+export async function readMaps(t: MapTools): Promise<{ maps: Record<string, GameMap>; tilesets: Record<string, Tileset>; switches: Record<string, string>; story: StoryPack }> {
+  const story: StoryPack = { objects: {}, events: {}, switches: {}, variables: {}, on: [], badges: [] }
   const switches: Record<string, string> = {}
   const maps: Record<string, GameMap> = {}, tilesets: Record<string, Tileset> = {}
   const { read, bytes, note } = t
   const json = async (p: string) => { try { return JSON.parse(await read(p)) } catch { return null } }
   const layouts = new Map<string, any>(((await json('data/layouts/layouts.json'))?.layouts ?? []).filter((l: any) => l?.id).map((l: any) => [l.id, l]))
-  if (!layouts.size) return { maps, tilesets, switches }
+  if (!layouts.size) return { maps, tilesets, switches, story }
 
   /* Tile pictures */
   const symbols = new Map<string, string[]>()
@@ -189,7 +211,9 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   /* What's known at the start of the story */
   const hidden = new Set([...(await read('data/scripts/new_game.inc')).matchAll(/^\s*setflag\s+(\w+)/gm)].map((m) => m[1]))
   const trees = new Map([...(await read('data/scripts/new_game.inc')).matchAll(/^\s*setberrytree\s+(\w+)\s*,\s*(?:BERRY_ID_|ITEM_TO_BERRY\(ITEM_)(\w+?)(?:_BERRY\))?\s*,/gm)].map((m) => [m[1], m[2]]))
-  const shared = new Scripts(t, hidden)
+  // Some scenes borrow lines from another place, so everyone's are kept to hand.
+  const everywhere = new Scripts(t, hidden), shared = new Scripts(t, hidden, everywhere)
+  for (const f of [...t.have].filter((f) => /^data\/maps\/[^/]+\/scripts\.inc$/.test(f)).sort()) everywhere.add(await read(f))
   for (const f of [...t.have].filter((f) => /^data\/(text|scripts)\/[^/]*\.inc$/.test(f) || f === 'data/event_scripts.s').sort()) shared.add(await read(f))
 
   const wild = new Map<string, any>()
@@ -214,6 +238,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
   sheets.settle()
 
   /* Second pass: everything else */
+  const told = await storyteller({ t, story, shared, raw, sheets, hidden })
   n = 0
   for (const { j, name, id, p, grid, w, h } of raw.values()) {
     if (++n % 20 === 0) await t.tick(0.5 + (n / raw.size) * 0.4)
@@ -254,7 +279,7 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
       const block = /CUTTABLE_TREE/.test(o.graphics_id) ? 'cut' : /BREAKABLE_ROCK/.test(o.graphics_id) ? 'rocksmash' : /PUSHABLE_BOULDER/.test(o.graphics_id) ? 'strength' : null
       if (block && sprite) { put({ kind: 'character', name: { cut: 'Small tree', rocksmash: 'Cracked rock', strength: 'Boulder' }[block], x: o.x, y: o.y, sprite, dir: 'down', movement: 'still', script: [], trainer: null, obstacle: block }, k); return }
       if (!sprite) { note('Things on maps without a matching character', words(o.graphics_id.replace(/OBJ_EVENT_GFX_/, '').toLowerCase())); return }
-      const r = s.play(o.script), mv = String(o.movement_type ?? '')
+      const r = CARE.test(o.script) ? { blocks: CARER, set: [], fight: undefined } : s.play(o.script), mv = String(o.movement_type ?? '')
       const dir = (/FACE_(UP|DOWN|LEFT|RIGHT)|WALK_(?:SEQUENCE_)?(UP|DOWN|LEFT|RIGHT)/.exec(mv)?.slice(1).find(Boolean) ?? 'DOWN').toLowerCase() as Dir
       const fight = r.fight && t.trainers[`ex-${toID(r.fight.id.replace('TRAINER_', ''))}`]
       if (fight && r.fight) {
@@ -299,10 +324,205 @@ export async function readMaps(t: MapTools): Promise<{ maps: Record<string, Game
     const rods = field('fishing_mons')?.groups
     if (all?.fishing_mons && rods) m.fishing = (['old_rod', 'good_rod', 'super_rod'] as const).flatMap((r, i) => table('fishing_mons', rods[r] ?? []).list.map((e) => ({ ...e, rod: (i + 1) as 1 | 2 | 3 })))
     maps[id] = m
+    told.map(raw.get(j.id)!, m, s)
   }
+  await told.finish()
 
   Object.assign(tilesets, sheets.finish(t.files, (id) => `expansion/tilesets/${id.slice(3)}.png`))
   // A few maps have nothing in one of their two halves.
   for (const m of Object.values(maps)) if (m.tilesets.some((x) => !tilesets[x])) { note('Maps that couldn’t be read', m.name); delete maps[m.id] }
-  return { maps, tilesets, switches }
+  for (const k of Object.keys(story.objects)) if (!maps[k]) delete story.objects[k]
+  return { maps, tilesets, switches, story }
 }
+
+/* --------------------------------------------------------------- story */
+
+/** Whoever looks after Pokémon does it with the engine's own nursery. */
+const CARE = /EventScript_Day_?[Cc]are(Man|Woman|Lady)$/, CARER: Block[] = [{ t: 'nursery' }]
+
+type Raw = { j: any; name: string; id: string; p: Pair; grid: Uint16Array; w: number; h: number }
+/** Reads the story of each map with the same eyes as the maps themselves; see story.ts for the scripts. */
+async function storyteller({ t, story, shared, raw, sheets, hidden }: { t: MapTools; story: StoryPack; shared: Scripts; raw: Map<string, Raw>; sheets: TileSheets; hidden: Set<string> }) {
+  const { read, note } = t
+  /* Constants */
+  const cpp = new Cpp(), values = new Map<string, number>()
+  cpp.macros = new Map(t.cpp.macros)
+  for (const f of ['global', 'flags', 'vars', 'event_objects', 'metatile_labels', 'battle', 'party_menu', 'pokemon', 'field_weather', 'trainers', 'script_menu', 'event_object_movement', 'daycare', 'battle_frontier']) enumValues(cpp, cpp.run(await read(`include/constants/${f}.h`)), values)
+  for (const [k, v] of [['TRUE', 1], ['FALSE', 0], ['YES', 1], ['NO', 0], ['MALE', 0], ['FEMALE', 1]] as const) if (!values.has(k)) values.set(k, v)
+  const number = (x: string): number | null => (/^-?(\d+|0x[0-9a-f]+)$/i.test(x) ? Number(x) : values.has(x) ? values.get(x)! : cpp.macros.has(x) ? cpp.number([x]) : null)
+  /* Menus */
+  const menus = new Map<string, string[]>(), src = clean(await read('src/data/script_menu.h')), strings = new Map([...clean(await read('src/strings.c')).matchAll(/\b(gText_\w+)\[\]\s*=\s*_\("([^"]*)"\)/g)].map((m) => [m[1], m[2]]))
+  const lists = new Map([...src.matchAll(/MenuAction (\w+)\[\]\s*=\s*\{([\s\S]*?)\};/g)].map((m) => [m[1], [...m[2].matchAll(/\{\s*(?:COMPOUND_STRING\("([^"]*)"\)|(\w+))/g)].map((x) => (x[1] ?? strings.get(x[2]) ?? '').replace(/\{[^}]*\}/g, '').replace(/\\./g, ' ').trim() || '…')]))
+  for (const m of src.matchAll(/\[(MULTI_\w+)\]\s*=\s*MULTICHOICE\((\w+)\)/g)) if (lists.has(m[2])) menus.set(m[1], lists.get(m[2])!)
+  const boy = t.character('OBJ_EVENT_GFX_BRENDAN_NORMAL'), girl = t.character('OBJ_EVENT_GFX_MAY_NORMAL')
+  const ways: { map: string; x: number; y: number; dir: Dir }[] = [], badges = new Map<string, Badge>(), left = new Map<string, number>()
+  const temp = (name: string) => { const n = number(name); return n !== null && (/^FLAG/.test(name) ? n < 0x20 : n >= 0x4000 && n < 0x4010) }
+  const lost = new Map<string, string>()
+
+  const place = (r: Raw, s: Scripts): StoryPlace => {
+    const kanto = /_Frlg$/.test(r.name)
+    const at = (id: string): number => { const n = number(id), l = r.j.object_events ?? []; const k = l.findIndex((o: any) => o.local_id === id); return k >= 0 ? k : n && n <= l.length ? n - 1 : -1 }
+    const events = story.events, seen = new Map<string, string>()
+    return {
+      events, switches: story.switches, numbers: story.variables, boy,
+      find: (l) => s.find(l), text: (l, fill) => s.text(l, false, fill ?? (() => '')), number, species: t.species, item: t.item,
+      trainer: (c) => { const k = `ex-${toID(c.replace(/^TRAINER_/, ''))}`; return /^TRAINER_/.test(c) && t.trainers[k] ? k : '' },
+      sound: (c) => t.song(c),
+      who: (id) => {
+        if (id === 'VAR_LAST_TALKED') return 'self'
+        if (/^(LOCALID|OBJ_EVENT_ID)_PLAYER$/.test(id) || id === '255') return 'player'
+        if (/^(LOCALID|OBJ_EVENT_ID)_CAMERA$/.test(id) || id === '127') return 'camera'
+        const k = at(id)
+        return k < 0 ? '' : `character${k + 1}`
+      },
+      flagOf: (w) => { const f = r.j.object_events?.[Number(w.replace('character', '')) - 1]?.flag; return /^FLAG_/.test(f ?? '') ? f : '' },
+      tile: (name, solid) => { const n = number(name), l = n === null ? null : r.p.look(n & 0x3ff); return l ? [cell(l.slot, l.ground), 0, l.over >= 0 ? cell(l.slot, l.over) : 0, sheets.mark(r.p, l, solid)] : null },
+      warp: (map, a, b) => {
+        const to = raw.get(map)
+        if (!to) return null
+        const w = b === undefined ? to.j.warp_events?.[number(a) ?? 0] : { x: number(a), y: number(b) }
+        if (!w || w.x === null || w.y === null) return null
+        const x = w.x < 0 || w.x >= to.w ? to.w >> 1 : w.x, y = w.y < 0 || w.y >= to.h ? to.h >> 1 : w.y, exit = exitOf(to.p.look(to.grid[y * to.w + x] & 0x3ff)?.does ?? '')
+        return { map: to.id, x, y, dir: exit ? BACK[exit] : 'down' }
+      },
+      choices: (id) => menus.get(id) ?? [],
+      badge: (f) => {
+        const n = /^FLAG_BADGE0(\d)_GET$/.exec(f)?.[1]
+        if (!n) return ''
+        if (!seen.has(n)) { const id = `ex-${kanto ? 'kanto-' : ''}badge-${n}`; seen.set(n, id); if (!badges.has(id)) badges.set(id, { id, name: '', icon: '' }) }
+        const b = badges.get(seen.get(n)!)!, known = !b.name && s.has(`setflag ${f}`) ? s.said(/received the\s+([A-Z]+?) ?BADGE/) : ''
+        if (known) b.name = `${known[0]}${known.slice(1).toLowerCase()} Badge`
+        return b.id
+      },
+      sky: (w) => SKIES[w.replace(/^WEATHER_/, '')] ?? '',
+      left: (what) => { left.set(what, (left.get(what) ?? 0) + 1) },
+      loses: (k, text) => { if (text) lost.set(k, text) },
+      later: (to) => { const k = ways.findIndex((x) => x.map === to.map && x.x === to.x && x.y === to.y); return k >= 0 ? k + 1 : ways.push(to) },
+    }
+  }
+
+  /* Choosing a first Pokémon is a screen of its own in the original. */
+  const c2 = new Cpp()
+  c2.macros = new Map(t.cpp.macros)
+  const starters = /sStarterMon\[[^\]]*\]\s*=\s*\{([^}]*)\}/.exec(clean(await read('src/starter_choose.c')))?.[1].split(',').map((x) => x.trim()).filter(Boolean) ?? []
+  c2.run(await read('src/starter_choose.c'))
+  const firsts = starters.map((x) => t.species(c2.name(c2.expand([x])))).filter(Boolean), foe = /CreateWildMon\((SPECIES_\w+),\s*(\d+)\)/.exec(clean(await read('src/battle_controllers.c'))), help = strings.get('gText_BirchInTrouble')?.replace(/\\n/g, ' ')
+  if (firsts.length) story.events['ex-choose-starter'] = { id: 'ex-choose-starter', name: 'Choose the first Pokémon', script: [
+    { t: 'choose', text: help || 'Which Pokémon will you choose?', options: firsts.map((sp, k) => ({ label: title(starters[k], c2), then: [{ t: 'var', id: 'ex-starter-mon', op: 'set', value: k }, { t: 'givePokemon', species: sp, level: 5 }] })) },
+    ...(foe && t.species(foe[1]) ? [{ t: 'wildBattle', species: t.species(foe[1]), level: Number(foe[2]), canLose: true } as Block] : [])] }
+  if (firsts.length) story.variables['ex-starter-mon'] = 'Starter mon'
+
+  const map = (r: Raw, m: GameMap, s: Scripts) => {
+    // Challenges that the original runs from its own code stay as they are.
+    if (/^(BattleFrontier_\w*(Room|Corridor|Lobby|Floor|Top)|\w+BattleTent(Lobby|Corridor|BattleRoom)|TrainerHill|TrainerTower|SevenIsland_TrainerTower|ContestHall|LinkContest|LilycoveCity_Contest|SecretBase)/.test(r.name)) return
+    const { j } = r, p = place(r, s), out: MapObject[] = [], play = (l: string) => (CARE.test(l) ? CARER : new Story(p).event(l)), inside = (o: { x: number; y: number }) => o.x >= 0 && o.y >= 0 && o.x < m.w && o.y < m.h
+    const here = (flag: string): Condition | null => (/^FLAG_/.test(flag ?? '') ? { kind: 'switch', id: new Story(p).flag(flag), value: false } : null)
+    const byId = new Map(m.objects.map((o) => [o.id, o]))
+    // Doors, things lying about and wild grass are the same either way.
+    out.push(...m.objects.filter((o) => o.kind === 'door' || (o.kind === 'item' && o.hidden) || o.name === 'Storage computer'))
+    const varies: [CharacterObject, string][] = []
+    ;(j.object_events ?? []).forEach((o: any, k: number) => {
+      if (o.type === 'clone' || !o.graphics_id || !inside(o)) return
+      const plain = byId.get(`character${k + 1}`) ?? byId.get(`item${k + 1}`), showIf = here(o.flag)
+      if (plain?.kind === 'item') { out.push(/FLAG_HIDE/.test(o.flag ?? '') ? { ...plain, showIf } : plain); return }
+      if (plain?.kind === 'character' && (plain.obstacle || /_BERRY_TREE$/.test(o.graphics_id))) { out.push(plain); return }
+      const script = s.find(o.script) ? play(o.script) : []
+      if (/_INVISIBLE$/.test(o.movement_type ?? '')) { if (script.length) out.push({ kind: 'sign', id: `character${k + 1}`, name: 'Hidden event', x: o.x, y: o.y, script, showIf }); return }
+      const vary = /^OBJ_EVENT_GFX_VAR_(\w)$/.exec(o.graphics_id)?.[1], sprite = vary ? '' : t.character(o.graphics_id)
+      if (!vary && !sprite) { if (script.length) out.push({ kind: 'sign', id: `character${k + 1}`, name: words(String(o.script).replace(/^.*EventScript_/, '')), x: o.x, y: o.y, script, showIf }); return }
+      const mv = String(o.movement_type ?? ''), dir = (/FACE_(UP|DOWN|LEFT|RIGHT)|WALK_(?:SEQUENCE_)?(UP|DOWN|LEFT|RIGHT)/.exec(mv)?.slice(1).find(Boolean) ?? 'DOWN').toLowerCase() as Dir
+      const seen = o.trainer_type !== 'TRAINER_TYPE_NONE' ? Math.max(0, Math.min(9, Number(o.trainer_sight_or_berry_tree_id) || 0)) : 0
+      const fights = [...walkBlocks(script)].filter((b) => b.t === 'trainerBattle'), foe = seen && fights[0]?.t === 'trainerBattle' ? fights[0].trainer : ''
+      const c: CharacterObject = { kind: 'character', id: `character${k + 1}`, name: foe ? t.trainers[foe].name : (s.find(o.script) ? words(String(o.script).replace(/^.*EventScript_/, '')) : words(o.graphics_id.replace(/^OBJ_EVENT_GFX_/, '').replace(/^VAR_.*/, '').toLowerCase()).replace(/\b[a-z]/g, (x: string) => x.toUpperCase())) || 'Person', x: o.x, y: o.y, sprite, dir, movement: /WANDER|WALK_/.test(mv) ? 'wander' : /LOOK_AROUND|ROTATE|FACE_\w+_AND_/.test(mv) ? 'look' : 'still', script, trainer: null, showIf }
+      if (foe) {
+        // Challenges on sight: the battle is theirs, and only what follows a win stays in the script.
+        const top = script.find((b) => b.t === 'if' && b.cond.kind === 'beaten' && b.cond.id === foe)
+        const lose = top?.t === 'if' ? (top.cond.value === false ? top.then : top.else) : [], said = top?.t === 'if' ? (top.cond.value === false ? top.else : top.then) : []
+        const i = lose.findIndex((b) => b.t === 'trainerBattle'), intro = lose[i - 1], after = said.find((b) => b.t === 'say')
+        c.trainer = { id: foe, sight: seen }
+        c.script = i >= 0 ? lose.slice(i + 1) : []
+        if (intro?.t === 'say') t.trainers[foe].before = intro.text
+        if (after?.t === 'say') t.trainers[foe].after = after.text
+      }
+      if (vary) varies.push([c, vary])
+      out.push(c)
+    })
+    ;(j.bg_events ?? []).forEach((e: any, k: number) => { if (e.type !== 'sign' || !inside(e) || !s.find(e.script)) return; const script = play(e.script); if (script.length) out.push({ kind: 'sign', id: `sign${k + 1}`, name: 'Sign', x: e.x, y: e.y, script, showIf: null }) })
+
+    /* Places that notice you, joined up where they do the same thing */
+    const spots: { x: number; y: number; w: number; h: number; script: string; var: string; value: string }[] = []
+    for (const e of j.coord_events ?? []) if (e.type === 'trigger' && inside(e) && s.find(e.script)) spots.push({ x: e.x, y: e.y, w: 1, h: 1, script: e.script, var: e.var, value: String(e.var_value) })
+    for (const along of [true, false]) for (let i = 0; i < spots.length; i++) for (let k = i + 1; k < spots.length; k++) {
+      const [a, b] = [spots[i], spots[k]]
+      if (a.script !== b.script || a.var !== b.var || a.value !== b.value) continue
+      if (along ? a.y === b.y && a.h === b.h && (b.x === a.x + a.w || a.x === b.x + b.w) : a.x === b.x && a.w === b.w && (b.y === a.y + a.h || a.y === b.y + b.h)) {
+        if (along) { a.x = Math.min(a.x, b.x); a.w += b.w } else { a.y = Math.min(a.y, b.y); a.h += b.h }
+        spots.splice(k, 1); k = i
+      }
+    }
+    const is = (v: string, n: string): Condition | null => (/^VAR_/.test(v) ? { kind: 'var', id: new Story(p).number(v), op: '=', value: number(n) ?? 0 } : /^FLAG_/.test(v) ? { kind: 'switch', id: new Story(p).flag(v), value: Number(n) !== 0 } : null)
+    const label = (l: string) => words(l.replace(/^.*EventScript_|^.*_(?=On[A-Z])/, ''))
+    const event = (id: string, name: string, when: 'step' | 'arrive' | 'before', script: Block[], showIf: Condition | null, at = { x: 0, y: 0, w: 1, h: 1 }) => { if (script.length) out.push({ kind: 'trigger', id, name, ...at, once: false, when, script, showIf }) }
+    spots.forEach((e, k) => event(`step${k + 1}`, label(e.script), 'step', play(e.script), is(e.var, e.value), { x: e.x, y: e.y, w: e.w, h: e.h }))
+
+    /* What the map does by itself */
+    const head = s.find(`${r.name}_MapScripts`), before: MapObject[] = []
+    if (head) for (const [kind, when] of [['ON_TRANSITION', 'before'], ['ON_LOAD', 'before'], ['ON_RESUME', 'before'], ['ON_WARP_INTO_MAP_TABLE', 'before'], ['ON_FRAME_TABLE', 'arrive']] as const) {
+      const l = head[0].slice(head[1]).find((x, i, all) => x.startsWith(`map_script MAP_SCRIPT_${kind},`) && !all.slice(0, i).some((y) => /^\w+::?$/.test(y)))?.split(',')[1].trim()
+      if (!l) continue
+      if (!kind.endsWith('TABLE')) { event(kind.toLowerCase().replace(/_/g, '-'), label(l), when, play(l), null); continue }
+      const table = s.find(l)
+      for (let i = table?.[1] ?? 0, k = 1; table && i < table[0].length && !/^\.2byte|::?$/.test(table[0][i]); i++) {
+        const row = /^map_script_2\s+(\w+)\s*,\s*(\w+)\s*,\s*(\w+)/.exec(table[0][i])
+        if (row) event(`${when === 'arrive' ? 'scene' : 'enter'}${k++}`, label(row[3]), when, play(row[3]), is(row[1], row[2]))
+      }
+    }
+
+    /* Things that only last a visit start again each time */
+    const used = JSON.stringify(out), clear: Block[] = []
+    for (const [k, , ] of Object.entries(story.switches)) if (forgets.has(k) && used.includes(`"${k}"`)) clear.push({ t: 'switch', id: k, on: false })
+    for (const k of Object.keys(story.variables)) if (forgets.has(k) && used.includes(`"${k}"`)) clear.push({ t: 'var', id: k, op: 'set', value: 0 })
+    if (clear.length) before.push({ kind: 'trigger', id: 'fresh', name: 'Start afresh', x: 0, y: 0, w: 1, h: 1, once: false, when: 'before', script: clear, showIf: null })
+
+    /* Who they are can depend on the player */
+    for (const [c, v] of varies) {
+      const k = `ex-obj-gfx-id-${v.toLowerCase()}`, found = new Map<number, string>()
+      const scan = (l: Block[], deep = 0) => { for (const b of walkBlocks(l)) { if (b.t === 'var' && b.id === k && b.op === 'set') { const sprite = gfx.get(b.value); if (sprite) found.set(b.value, sprite) } if (b.t === 'shared' && deep < 3) scan(story.events[b.id]?.script ?? [], deep + 1) } }
+      for (const o of out) if ('script' in o) scan(o.script)
+      const list = [...found]
+      c.sprite = list[0]?.[1] ?? ''
+      if (list.length > 1) c.looks = list.map(([value, sprite]) => ({ when: { kind: 'var', id: k, op: '=', value }, sprite }))
+    }
+    story.objects[r.id] = [...before, ...out.filter((o) => o.kind !== 'character' || o.sprite)]
+    // The way back out of somewhere that moves.
+    ;(j.warp_events ?? []).forEach((e: any, k: number) => { if (e.dest_map === 'MAP_DYNAMIC' && inside(e)) { story.objects[r.id] = story.objects[r.id].filter((o) => o.id !== `door${k + 1}`); story.objects[r.id].push({ kind: 'trigger', id: `out${k + 1}`, name: 'Way out', x: e.x, y: e.y, w: 1, h: 1, once: false, script: [{ t: 'shared', id: 'ex-way-out' }], showIf: null }) } })
+  }
+
+  /* Names that stand for something only kept for a visit */
+  const forgets = new Set<string>()
+  for (const k of [...cpp.macros.keys(), ...values.keys()]) if (/^(FLAG|VAR)_/.test(k) && temp(k)) forgets.add(`ex-${k.toLowerCase().replace(/^(flag|var)_/, '').replace(/_/g, '-')}`)
+  const gfx = new Map<number, string>()
+  for (const k of [...values.keys(), ...cpp.macros.keys()]) if (/^OBJ_EVENT_GFX_(?!VAR_)/.test(k)) { const n = number(k), c = n === null || gfx.has(n) ? '' : t.character(k); if (c) gfx.set(n!, c) }
+
+  const finish = async () => {
+    for (const [k, text] of lost) if (/^I lost!$/.test(t.trainers[k].defeat)) t.trainers[k].defeat = text
+    const name = (f: string) => `ex-${f.toLowerCase().replace(/^flag_/, '').replace(/_/g, '-')}`
+    for (const f of hidden) if (story.switches[name(f)]) story.on.push(name(f))
+    if (ways.length) story.events['ex-way-out'] = { id: 'ex-way-out', name: 'Way out', script: ways.map((to, k) => ({ t: 'if', cond: { kind: 'var', id: 'ex-way-out', op: '=', value: k + 1 }, then: [{ t: 'warp', ...to }, { t: 'end' }], else: [] })) }
+    for (const b of badges.values()) { const n = Number(b.id.slice(-1)); b.name ||= `Badge ${n}`; b.icon = (await t.badge?.(n, b.id.includes('kanto'))) ?? ''; story.badges.push(b) }
+    if (story.switches['ex-sys-pokedex-get']) story.dexAfter = 'ex-sys-pokedex-get'
+    if (story.switches['ex-sys-b-dash']) story.runAfter = 'ex-sys-b-dash'
+    /* The opening: who you are, then the first place */
+    const first = raw.get('MAP_INSIDE_OF_TRUCK'), birch = (k: string): Block[] => { const text = shared.text(`gText_Birch_${k}`, false, () => ''); return text ? [{ t: 'say', text }] : [] }
+    if (first && boy && girl && birch('Welcome').length) {
+      const ask = birch('BoyOrGirl')[0], who = (sprite: string, rival: string): Block[] => [{ t: 'look', sprite }, { t: 'word', id: 'ex-rival', text: rival }], named = (k: string) => (strings.get(`gText_ExpandedPlaceholder_${k}`) ?? k).toLowerCase().replace(/^./, (x) => x.toUpperCase())
+      story.events['ex-opening'] = { id: 'ex-opening', name: 'The opening', script: tidy([...birch('Welcome'), ...birch('Pokemon'), ...birch('MainSpeech'), ...birch('AndYouAre'),
+        { t: 'choose', text: ask?.t === 'say' ? ask.text : 'Who are you?', options: [{ label: 'Boy', then: who(boy, named('May')) }, { label: 'Girl', then: who(girl, named('Brendan')) }] },
+        { t: 'typeText', id: '', text: shared.text('gText_Birch_WhatsYourName') || "What's your name?", suggest: '' }, ...birch('YourePlayer'), ...birch('AreYouReady')]) }
+      story.start = { map: first.id, x: first.w >> 1, y: first.h >> 1, dir: 'down', sprite: boy, money: 3000, intro: 'ex-opening' }
+    }
+    for (const [k] of [...left].sort((a, b) => b[1] - a[1])) note('Parts of the original story left out', k)
+  }
+  return { map, finish }
+}
+const title = (x: string, c: Cpp) => { const s = c.name(c.expand([x])).replace('SPECIES_', '').toLowerCase(); return s.replace(/^./, (y) => y.toUpperCase()) }

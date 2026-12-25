@@ -1,8 +1,8 @@
 /** Moves things between asset packs and projects. Pure data, no UI or storage. */
-import { walkBlocks, wildLists, type Assets, type Block, type Edge, type GameMap, type Moment, type Project } from '../engine/project'
+import { conditions, walkBlocks, wildLists, type Condition, type Assets, type Block, type Edge, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
-export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'art', 'maps'] as const
+export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'tilesets', 'audio', 'art', 'maps', 'events'] as const
 export type Kind = (typeof KINDS)[number]
 export type Picks = Partial<Record<Kind, Iterable<string>>>
 type Table = Record<string, any>
@@ -28,13 +28,46 @@ function placed<T>(o: T, pack: Pack, files: PackFiles, used: Map<string, string>
   return walk(o)
 }
 
-/** Items a script sells or gives. */
-const handed = (script: Block[]): string[] => [...walkBlocks(script)].flatMap((b) => (b.t === 'shop' ? b.items : b.t === 'giveItem' ? [b.item] : []))
-/** Names the story switches that maps from a pack rely on. */
-function nameSwitches(p: Project, pack: Pack, maps: Iterable<GameMap>) {
-  const add: Record<string, string> = {}
-  for (const m of maps) for (const o of m.objects) if ('script' in o) for (const b of walkBlocks(o.script)) if (b.t === 'switch' && !p.switches[b.id]) add[b.id] = pack.switches?.[b.id] ?? b.id
-  if (Object.keys(add).length) p.switches = { ...p.switches, ...add }
+/** Everything a script or a condition points at. */
+export function* wants(script: Block[]): Generator<[Kind, string | undefined]> {
+  for (const b of walkBlocks(script)) switch (b.t) {
+    case 'shop': for (const i of b.items) yield ['items', i]; break
+    case 'giveItem': case 'takeItem': yield ['items', b.item]; break
+    case 'givePokemon': case 'cry': case 'wildBattle': yield ['species', b.species]; break
+    case 'trainerBattle': yield ['trainers', b.trainer]; yield ['trainers', b.second]; yield ['trainers', b.partner]; break
+    case 'beat': yield ['trainers', b.trainer]; break
+    case 'music': case 'sound': yield ['audio', b.id]; break
+    case 'look': yield ['characters', b.sprite]; break
+    case 'shared': yield ['events', b.id]; break
+    case 'if': yield* asks(b.cond); break
+  }
+}
+function* asks(c: Condition | null | undefined): Generator<[Kind, string | undefined]> { for (const x of conditions(c)) if (x.kind === 'item') yield ['items', x.id]; else if (x.kind === 'beaten') yield ['trainers', x.id] }
+const scripts = (m: GameMap): Block[][] => m.objects.flatMap((o) => ('script' in o ? [o.script] : []))
+
+/** The pack with its maps as the original story has them. */
+export function told(pack: Pack): Pack {
+  const { story } = pack
+  if (!story) return pack
+  const maps = Object.fromEntries(Object.entries(pack.maps ?? {}).map(([k, m]) => [k, story.objects[k] ? { ...m, objects: story.objects[k] } : m]))
+  return { ...pack, maps, events: story.events, switches: { ...pack.switches, ...story.switches } }
+}
+/** Names and starting points for what these maps and events rely on. */
+function settle(p: Project, pack: Pack, files: PackFiles, used: Map<string, string>, maps: Iterable<GameMap>, events: Iterable<SharedEvent>) {
+  const sw = new Set<string>(), vars = new Set<string>(), badges = new Set<string>(), words = new Set<string>()
+  const look = (c: Condition | null | undefined) => { for (const x of conditions(c)) (x.kind === 'switch' ? sw : x.kind === 'var' ? vars : x.kind === 'badge' ? badges : words).add(x.kind === 'switch' || x.kind === 'var' || x.kind === 'badge' ? x.id : '') }
+  const read = (l: Block[]) => { for (const b of walkBlocks(l)) { if (b.t === 'switch') sw.add(b.id); if (b.t === 'var') vars.add(b.id); if (b.t === 'badge') badges.add(b.id); if (b.t === 'word') words.add(b.id); if (b.t === 'if') look(b.cond) } }
+  for (const m of maps) for (const o of m.objects) { look(o.showIf); if (o.kind === 'character') o.looks?.forEach((l) => look(l.when)); if ('script' in o) read(o.script) }
+  for (const e of events) read(e.script)
+  const names = (now: Record<string, string>, ids: Set<string>, from: Record<string, string> = {}) => { const add = [...ids].filter((i) => i && now[i] === undefined); return add.length ? { ...now, ...Object.fromEntries(add.map((i) => [i, from[i] ?? i])) } : now }
+  p.switches = names(p.switches, sw, pack.switches)
+  const { story } = pack
+  if (!story) return
+  p.variables = names(p.variables, vars, story.variables)
+  p.texts = names(p.texts ?? {}, words, { 'ex-rival': 'Rival' })
+  const on = story.on.filter((i) => sw.has(i) && !p.start.switches?.includes(i)), mine = new Set(p.badges?.map((b) => b.id)), more = story.badges.filter((b) => badges.has(b.id) && !mine.has(b.id)).sort((a, b) => (a.id < b.id ? -1 : 1))
+  if (on.length) p.start = { ...p.start, switches: [...(p.start.switches ?? []), ...on] }
+  if (more.length) p.badges = [...(p.badges ?? []), ...more.map((b) => placed(b, pack, files, used))]
 }
 
 /** Adds what the picks can't work without: evolutions, team members, their items and moves. */
@@ -66,12 +99,14 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
       for (const l of wildLists(m)) for (const e of l) add('species', e.species)
       for (const o of m.objects) {
         if (o.kind === 'item') add('items', o.item)
-        if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id) }
+        if (o.kind === 'character') { add('characters', o.sprite); add('trainers', o.trainer?.id); for (const l of o.looks ?? []) add('characters', l.sprite) }
+        for (const [w, i] of asks(o.showIf)) add(w, i)
         // Buildings come with the place they stand in; neighbouring places don't.
         if (o.kind === 'door' && o.to && pack.maps![o.to.map]?.indoor) add('maps', o.to.map)
-        if ('script' in o) { for (const i of handed(o.script)) add('items', i); for (const b of walkBlocks(o.script)) if (b.t === 'music' || b.t === 'sound') add('audio', b.id) }
+        if ('script' in o) for (const [w, i] of wants(o.script)) add(w, i)
       }
     }
+    if (k === 'events') for (const [w, i] of wants(pack.events![id].script)) add(w, i)
   }
   for (const k of KINDS) for (const id of picks[k] ?? []) add(k, id)
   return out
@@ -98,12 +133,16 @@ function rejoin(m: GameMap, from: GameMap, maps: Table, fresh: Set<string>): Gam
   return same ? m : { ...m, ...below, connections, objects }
 }
 /** All assets. Maps are left for people to choose: there are hundreds, and they'd swamp a game. What only maps use waits for them. */
-export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && ((k !== 'tilesets' && k !== 'audio') || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))
+export const everything = (pack: Pack): Picks => Object.fromEntries(KINDS.filter((k) => k !== 'maps' && k !== 'events' && ((k !== 'tilesets' && k !== 'audio') || !Object.keys(pack.maps ?? {}).length)).map((k) => [k, Object.keys(table(pack, k))]))
 
 export interface Change { project: Project; files: [string, Uint8Array][]; added: number; kept: string[] }
 
 /** Copies entries into a project. Anything already there with the same id is left alone. */
-export function addFromPack(project: Project, pack: Pack, files: PackFiles, picks: Picks): Change {
+export function addFromPack(project: Project, pack: Pack, files: PackFiles, picks: Picks, how: { /** With the original story's scenes. */ story?: boolean; /** New games begin the way the original does. */ begin?: boolean } = {}): Change {
+  const story = !!pack.story && (how.story || !!project.packs?.[pack.id]?.story)
+  if (story) pack = told(pack)
+  const begin = story && how.begin ? pack.story!.start : undefined
+  if (begin) picks = { ...picks, maps: [...(picks.maps ?? []), begin.map!], events: [...(picks.events ?? []), begin.intro!] }
   const p = { ...project, credits: [...project.credits], packs: { ...project.packs } }
   const used = new Map<string, string>(), kept: string[] = []
   // A game's first places bring its battle music, unless the maker has chosen some.
@@ -112,7 +151,7 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
   // They also bring what's behind battles.
   const views = [...(picks.maps ?? [])].length ? Object.entries(pack.look?.scenes ?? {}).filter(([k, id]) => pack.art?.[id] && p.look?.scenes?.[k as 'field'] === undefined) : []
   if (views.length) { p.look = { ...p.look, scenes: { ...Object.fromEntries(views), ...p.look?.scenes } }; picks = { ...picks, art: [...(picks.art ?? []), ...views.map(([, id]) => id)] } }
-  const use = { name: pack.name, version: pack.version, hash: pack.hash, added: { ...project.packs?.[pack.id]?.added } }
+  const use = { name: pack.name, version: pack.version, hash: pack.hash, ...(story ? { story } : {}), added: { ...project.packs?.[pack.id]?.added } }
   let added = 0
   for (const [k, ids] of withNeeds(pack, picks)) {
     if (!ids.size) continue
@@ -133,9 +172,14 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
         if (next !== to[i]) { if (mark(to[i]) === was) use.added[`maps/${i}`] = mark(next); to[i] = next }
       }
       p.mapOrder = [...p.mapOrder, ...fresh]
-      nameSwitches(p, pack, [...fresh].map((i) => to[i]))
+      if (!story) settle(p, pack, files, used, [...fresh].map((i) => to[i]), [])
     }
     ;(p as any)[k] = to
+  }
+  if (story) settle(p, pack, files, used, Object.keys(use.added).filter((k) => k.startsWith('maps/')).map((k) => p.maps[k.slice(5)]).filter(Boolean), Object.values(p.events ?? {}))
+  if (begin) {
+    p.start = { ...p.start, ...begin }
+    p.rules = { ...p.rules, dexAfter: p.rules.dexAfter ?? pack.story!.dexAfter, runAfter: p.rules.runAfter ?? pack.story!.runAfter }
   }
   if (added) { p.packs[pack.id] = use; credit(p, pack) }
   return { project: added ? p : project, files: collect(files, used), added, kept }
@@ -164,6 +208,7 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
   const was = project.packs?.[pack.id]
   const none: Update = { project, files: [], added: 0, kept: [], changed: [], gone: [] }
   if (!was) return none
+  if (was.story) pack = told(pack)
   const p = { ...project, credits: [...project.credits], packs: { ...project.packs } }
   const used = new Map<string, string>(), out = { ...none, added: 0 }
   const now: Record<string, string> = {}
@@ -182,10 +227,13 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
     now[key] = mark(next)
   }
   // People may sell or give something this game doesn't have yet.
-  const updated = Object.entries(tables.get('maps')!).filter(([id, m]) => now[`maps/${id}`] === mark(m)).map(([, m]) => m as GameMap), wanted = updated.flatMap((m) => m.objects.flatMap((o) => ('script' in o ? handed(o.script) : [])))
+  const updated = Object.entries(tables.get('maps')!).filter(([id, m]) => now[`maps/${id}`] === mark(m)).map(([, m]) => m as GameMap)
+  const calls = Object.entries(tables.get('events')!).filter(([id, e]) => now[`events/${id}`] === mark(e)).map(([, e]) => e as SharedEvent)
+  const needed: Partial<Record<Kind, string[]>> = {}
+  for (const l of [...updated.flatMap(scripts), ...calls.map((e) => e.script)]) for (const [k, id] of wants(l)) if (id) (needed[k] ??= []).push(id)
   const tuned = [...updated, ...Object.entries(tables.get('trainers')!).filter(([id, t]) => now[`trainers/${id}`] === mark(t)).map(([, t]) => t)].map((x) => x.music).filter(Boolean)
-  for (const [k, ids] of withNeeds(pack, { items: wanted, audio: tuned, art: updated.map((m) => m.scene ?? '') })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
-  nameSwitches(p, pack, updated)
+  for (const [k, ids] of withNeeds(pack, { ...needed, audio: [...tuned, ...(needed.audio ?? [])], art: updated.map((m) => m.scene ?? '') })) for (const id of ids) if (!tables.get(k)![id]) { tables.get(k)![id] = placed(table(pack, k)[id], pack, files, used); now[`${k}/${id}`] = mark(tables.get(k)![id]) }
+  settle(p, pack, files, used, updated, calls)
   for (const [k, t] of tables) (p as any)[k] = t
   // An evolution may now lead to something this game doesn't have.
   for (const s of Object.values(tables.get('species')!)) for (const e of s.evolutions) if (!tables.get('species')![e.to] && now[`species/${s.id}`]) {
@@ -195,7 +243,7 @@ export function updateFromPack(project: Project, pack: Pack, files: PackFiles): 
     tables.get('species')![s.id] = next
     break
   }
-  p.packs[pack.id] = { name: pack.name, version: pack.version, hash: pack.hash, added: now }
+  p.packs[pack.id] = { name: pack.name, version: pack.version, hash: pack.hash, ...(was.story ? { story: true } : {}), added: now }
   credit(p, pack)
   return { ...out, project: p, files: collect(files, used) }
 }

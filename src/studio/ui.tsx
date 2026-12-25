@@ -53,8 +53,8 @@ export function SelectField<T extends string>({ label, value, options, onChange,
 export function Select<T extends string>({ id, label, value, options, onChange }: { id?: string; label?: string; value: T; options: readonly { id: T; name: string }[]; onChange: (v: T) => void }) {
   return <select id={id} aria-label={label} value={value} onChange={(e) => onChange(e.target.value as T)}>{options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select>
 }
-export function Check({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
-  return <label className="check"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>
+export function Check({ label, checked, onChange, hint, disabled }: { disabled?: boolean; label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) {
+  return <label className="check"><input type="checkbox" disabled={disabled} checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>{label}{hint && <small>{hint}</small>}</span></label>
 }
 
 /* --------------------------------------------------- searchable picker */

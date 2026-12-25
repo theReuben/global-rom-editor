@@ -8,7 +8,7 @@ import { Button, Check, Dialog, Field, Icon, IconButton, NumberField, NumberInpu
 import { characterChoices, itemChoices, mapChoices, musicChoices, speciesChoices, trainerChoices } from '../lists'
 import { newTrainer } from '../database/defaults'
 import { deleteObject, duplicateObject, updateObject } from './actions'
-import { DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
+import { ConditionEditor, DIR_NAMES, ScriptEditor, ShowIf } from './Blocks'
 import { MapPoint } from './MapPoint'
 
 const KIND_NAMES = { character: 'Character', door: 'Door', sign: 'Sign or thing to examine', item: 'Item to pick up', trigger: 'Step trigger' }
@@ -24,6 +24,7 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
     <TextField label="Name" required value={o.name} onChange={(v) => up('Rename', (d) => { d.name = v }, 'name')} />
     {o.kind === 'character' && <>
       <Field label="Looks like">{(id) => <Picker id={id} label="Looks like" value={o.sprite} choices={() => characterChoices(p)} onChange={(v) => up<CharacterObject>('Change sprite', (d) => { d.sprite = v })} />}</Field>
+      <Looks o={o} set={(fn) => up<CharacterObject>('Change looks', fn, 'looks')} />
       <div className="cols"><SelectField label="Facing" value={o.dir} options={DIR_NAMES} onChange={(v) => up<CharacterObject>('Turn', (d) => { d.dir = v })} />
         <SelectField label="Movement" value={o.movement} options={[{ id: 'still', name: 'Stands still' }, { id: 'look', name: 'Looks around' }, { id: 'wander', name: 'Wanders' }]} onChange={(v) => up<CharacterObject>('Change movement', (d) => { d.movement = v })} /></div>
       <SelectField label="In the way" value={o.obstacle ?? ''} options={[{ id: '', name: 'No, this is a person' }, { id: 'cut', name: 'Until cut down (Cut)' }, { id: 'rocksmash', name: 'Until broken (Rock Smash)' }, { id: 'strength', name: 'Until pushed aside (Strength)' }]} onChange={(v) => up<CharacterObject>('Change obstacle', (d) => { d.obstacle = (v || null) as CharacterObject['obstacle']; if (v) { d.trainer = null; d.movement = 'still' } })} />
@@ -45,10 +46,10 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
     </>}
     {o.kind === 'sign' && script('When examined', o.script)}
     {o.kind === 'trigger' && <>
-      <SelectField label="Happens" value={o.when ?? 'step'} options={[{ id: 'step', name: 'When stepped on' }, { id: 'arrive', name: 'On coming to this map' }]} onChange={(v) => up('Change trigger', (d: any) => { d.when = v })} />
-      {o.when !== 'arrive' && <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>}
+      <SelectField label="Happens" value={o.when ?? 'step'} options={[{ id: 'step', name: 'When stepped on' }, { id: 'arrive', name: 'On coming to this map' }, { id: 'before', name: 'Just before this map is seen' }]} onChange={(v) => up('Change trigger', (d: any) => { d.when = v })} />
+      {(o.when ?? 'step') === 'step' && <div className="cols"><NumberField label="Width" value={o.w} min={1} max={map.w} onChange={(v) => up('Resize', (d: any) => { d.w = v }, 'size')} /><NumberField label="Height" value={o.h} min={1} max={map.h} onChange={(v) => up('Resize', (d: any) => { d.h = v }, 'size')} /></div>}
       <Check label="Happens only once" checked={o.once} onChange={(v) => up('Change trigger', (d: any) => { d.once = v })} />
-      {script(o.when === 'arrive' ? 'What happens' : 'When stepped on', o.script)}
+      {script((o.when ?? 'step') !== 'step' ? 'What happens' : 'When stepped on', o.script)}
     </>}
     {o.kind === 'item' && <>
       <div className="cols"><Field label="Item">{(id) => <Picker id={id} label="Item" value={o.item} choices={() => itemChoices(p)} onChange={(v) => up('Change item', (d: any) => { if (d.name === p.items[d.item]?.name) d.name = p.items[v].name; d.item = v })} />}</Field>
@@ -60,6 +61,11 @@ export function Inspector({ map, object }: { map: GameMap; object: MapObject }) 
   </div>
 }
 
+function Looks({ o, set }: { o: CharacterObject; set: (fn: (d: CharacterObject) => void) => void }) {
+  const p = useProject()
+  return <>{(o.looks ?? []).map((l, i) => <div key={i} className="lookif"><div className="row"><Picker label={`Other look ${i + 1}`} value={l.sprite} choices={() => characterChoices(p)} onChange={(v) => set((d) => { d.looks![i].sprite = v })} /><span>when</span><IconButton icon="x" label="Remove this look" onClick={() => set((d) => { d.looks!.splice(i, 1); if (!d.looks!.length) delete d.looks })} /></div><ConditionEditor value={l.when} onChange={(c) => set((d) => { d.looks![i].when = c })} /></div>)}
+    <Button small look="quiet" icon="plus" onClick={() => set((d) => { (d.looks ??= []).push({ sprite: d.sprite, when: { kind: 'switch', id: '', value: true } }) })}>Look different sometimes</Button></>
+}
 function DoorFields({ map, door }: { map: GameMap; door: DoorObject }) {
   const p = useProject()
   const [choosing, setChoosing] = useState(false)

@@ -81,3 +81,10 @@ export function recolour(b: Uint8Array, palette?: number[][]): Uint8Array {
   }
   return join(out)
 }
+
+/** The colours in an indexed picture. */
+export function paletteOf(b: Uint8Array): number[][] | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength)
+  for (let p = 8; p + 12 <= b.length; p += 12 + v.getUint32(p)) if (String.fromCharCode(...b.subarray(p + 4, p + 8)) === 'PLTE') { const c = b.subarray(p + 8, p + 8 + v.getUint32(p)); return Array.from({ length: c.length / 3 }, (_, i) => [...c.subarray(i * 3, i * 3 + 3)]) }
+  return null
+}

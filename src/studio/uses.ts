@@ -13,7 +13,7 @@ export function usesOf(p: Project, kind: Notes | 'badges' | 'events', id: string
     const hit = [...walkBlocks(s.script)].some((b) => (b.t === block && 'id' in b && b.id === id) || (b.t === 'if' && conditions(b.cond).some((c) => c.kind === condition && c.id === id)) || (!!token && 'text' in b && b.text.includes(token)))
     if (hit) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   }
-  if (condition) for (const m of Object.values(p.maps)) for (const o of m.objects) if (conditions(o.showIf).some((c) => c.kind === condition && c.id === id)) out.push({ text: `When ${o.name} appears in ${m.name}`, map: m.id, object: o.id })
+  if (condition) for (const m of Object.values(p.maps)) for (const o of m.objects) if ([o.showIf, ...(o.kind === 'character' ? (o.looks ?? []).map((l) => l.when) : [])].some((x) => conditions(x).some((c) => c.kind === condition && c.id === id))) out.push({ text: `When ${o.name} appears in ${m.name}`, map: m.id, object: o.id })
   if (kind === 'events' && p.start.intro === id) out.push({ text: 'The opening of the game' })
   return out
 }
@@ -33,7 +33,7 @@ export function entryUses(p: Project, kind: 'species' | 'items' | 'trainers' | '
   }
   const inBlock = (b: Block) =>
     (kind === 'species' && (('species' in b && b.species === id) || ('want' in b && b.want === id))) || (kind === 'items' && (('item' in b && b.item === id) || (b.t === 'shop' && b.items.includes(id)))) ||
-    (kind === 'trainers' && 'trainer' in b && (b.trainer === id || b.second === id || b.partner === id)) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
+    (kind === 'trainers' && 'trainer' in b && (b.trainer === id || (b.t === 'trainerBattle' && (b.second === id || b.partner === id)))) || (kind === 'moves' && 'move' in b && b.move === id) || (!!tests && b.t === 'if' && conditions(b.cond).some((c) => c.kind === tests && c.id === id))
   for (const s of allScripts(p)) if ([...walkBlocks(s.script)].some(inBlock)) out.push({ text: s.name[0].toUpperCase() + s.name.slice(1), map: s.map, object: s.object, event: s.map ? undefined : Object.values(p.events ?? {}).find((e) => e.script === s.script)?.id })
   const on = (text: string, tab: Use['tab'], entry: string) => out.push({ text, tab, entry })
   for (const t of Object.values(p.trainers)) if (t.party.some((m) => (kind === 'species' && m.species === id) || (kind === 'items' && m.item === id) || (kind === 'moves' && m.moves.includes(id))) || (kind === 'items' && t.items?.includes(id))) on(`${t.title} ${t.name}'s team`.trim(), 'trainers', t.id)

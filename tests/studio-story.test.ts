@@ -1,0 +1,109 @@
+import { afterEach, describe, expect, it } from 'vitest'
+import { addFromPack, emptyPack, told, updateFromPack } from '../src/import/library'
+import type { Pack } from '../src/import/pack'
+import { Story, type StoryPlace } from '../src/import/story'
+import { emptyMap, type Block, type MapObject, type SharedEvent } from '../src/engine/project'
+import { Player } from './studio-player'
+import { tinyProject } from './studio-fixture'
+
+/** A made-up place: scripts by label, and texts that say their own name. */
+function place(src: string) {
+  const lines = src.split('\n').map((l) => l.trim()), left: string[] = [], events: Record<string, SharedEvent> = {}
+  const constants: Record<string, number> = { TRUE: 1, FALSE: 0, YES: 1, NO: 0, MALE: 0, FEMALE: 1, MON_GIVEN_TO_PARTY: 0 }
+  const t: StoryPlace = {
+    find: (l) => { const i = lines.indexOf(`${l}:`); return i < 0 ? undefined : [lines, i + 1] },
+    text: (l, fill) => (l.startsWith('T_') ? l.slice(2).replace(/\{(\w+)\}/g, (_, k) => fill?.(k) || '…') : ''), number: (n) => (/^-?\d+$/.test(n) ? Number(n) : (constants[n] ?? null)),
+    species: (c) => c.replace('SPECIES_', '').toLowerCase(), item: (c) => c.replace('ITEM_', '').toLowerCase(), trainer: (c) => (c.startsWith('TRAINER_') ? c.slice(8).toLowerCase() : ''), sound: (c) => c.toLowerCase(),
+    who: (i) => (i === 'PLAYER' ? 'player' : i === 'CAMERA' ? 'camera' : i === 'VAR_LAST_TALKED' ? 'self' : i.toLowerCase()), flagOf: (w) => (w === 'guard' ? 'FLAG_HIDE_GUARD' : ''), tile: () => [5, 0, 0, 1],
+    warp: (map, x, y) => ({ map, x: Number(x), y: Number(y ?? 0), dir: 'down' }), choices: (i) => (i === 'MULTI_TWO' ? ['One', 'Two'] : []), badge: (f) => (f === 'FLAG_BADGE01_GET' ? 'first' : ''), boy: 'boy', sky: () => 'rain', left: (w) => { left.push(w) }, loses() {}, later: () => 1,
+    events, switches: {}, numbers: {},
+  }
+  return { t, left, play: (l: string) => new Story(t).event(l) }
+}
+const say = (text: string): Block => ({ t: 'say', text })
+
+describe('turning scripts into events', () => {
+  it('jumps become ifs, and what happens either way is written once', () => {
+    const { play, t } = place('A:\nlock\ngoto_if_set FLAG_MET, B\nmsgbox T_first\nsetflag FLAG_MET\ngoto C\nB:\nmsgbox T_again\ngoto C\nC:\nmsgbox T_bye\nrelease\nend')
+    expect(play('A')).toEqual([{ t: 'if', cond: { kind: 'switch', id: 'ex-met', value: true }, then: [say('again')], else: [say('first'), { t: 'switch', id: 'ex-met', on: true }] }, say('bye')])
+    expect(t.switches['ex-met']).toBe('Met')
+  })
+  it('answers to questions and menus are followed to their ends', () => {
+    const { play } = place('A:\nmsgbox T_ready, MSGBOX_YESNO\ngoto_if_eq VAR_RESULT, NO, N\nmsgbox T_go\nend\nN:\nmsgbox T_ok\nend\nM:\nmessage T_which\nmultichoice 0, 0, MULTI_TWO, FALSE\nswitch VAR_RESULT\ncase 0, X\ncase 1, Y\nend\nX:\nmsgbox T_x\nend\nY:\nmsgbox T_y\nend')
+    expect(play('A')).toEqual([{ t: 'ask', text: 'ready', yes: [say('go')], no: [say('ok')] }])
+    expect(play('M')).toEqual([{ t: 'choose', text: 'which', options: [{ label: 'One', then: [say('x')] }, { label: 'Two', then: [say('y')] }] }])
+  })
+  it('calls come back, bring their answers, and can stop everything', () => {
+    const { play } = place('A:\ncall Q\ngoto_if_eq VAR_RESULT, 1, W\nmsgbox T_zero\nend\nW:\nmsgbox T_one\nend\nQ:\nsetvar VAR_RESULT, 1\nreturn\nS:\ncall_if_set FLAG_NO, Z\nmsgbox T_on\nend\nZ:\nmsgbox T_stop\nend')
+    expect(play('A')).toEqual([say('one')])
+    expect(play('S')).toEqual([{ t: 'if', cond: { kind: 'switch', id: 'ex-no', value: true }, then: [say('stop'), { t: 'end' }], else: [] }, say('on')])
+  })
+  it('people move together, and are only waited for where the original waits', () => {
+    const { play } = place('A:\napplymovement GUARD, G\napplymovement PLAYER, P\nwaitmovement 0\napplymovement GUARD, E\nwaitmovement 0\nremoveobject GUARD\nend\nG:\nwalk_fast_left\nwalk_in_place_faster_up\nstep_end\nP:\nwalk_up\njump_2_down\nstep_end\nE:\nemote_exclamation_mark\nstep_end')
+    expect(play('A')).toEqual([
+      { t: 'move', who: 'guard', steps: ['fast left', 'look up'], through: true, meanwhile: true }, { t: 'move', who: 'player', steps: ['up', 'jump down', 'jump down'], through: true, meanwhile: true }, { t: 'settle' },
+      { t: 'emote', who: 'guard', emote: '!' }, { t: 'vanish', who: 'guard', gone: true, brief: true }, { t: 'switch', id: 'ex-hide-guard', on: true }])
+  })
+  it('battles go on after a win, and beaten trainers say something else', () => {
+    const { play } = place('A:\ntrainerbattle_single TRAINER_JO, T_hey, T_ow, Won\nmsgbox T_later\nend\nWon:\nsetflag FLAG_BADGE01_GET\nend')
+    expect(play('A')).toEqual([{ t: 'if', cond: { kind: 'beaten', id: 'jo', value: true }, then: [say('later')], else: [say('hey'), { t: 'trainerBattle', trainer: 'jo' }, { t: 'badge', id: 'first', on: true, quiet: true }] }])
+  })
+  it('asks who the player is once, and nothing it already knows', () => {
+    const { play } = place('A:\ncheckplayergender\ncall_if_eq VAR_RESULT, MALE, B\ncall_if_eq VAR_RESULT, FEMALE, G\ngoto_if_set FLAG_X, X\nend\nB:\nmsgbox T_boy\nreturn\nG:\nmsgbox T_girl\nreturn\nX:\ngoto_if_unset FLAG_X, B\nmsgbox T_x\nend')
+    expect(play('A')).toEqual([{ t: 'if', cond: { kind: 'look', id: 'boy', value: true }, then: [say('boy')], else: [say('girl')] }, { t: 'if', cond: { kind: 'switch', id: 'ex-x', value: true }, then: [say('x')], else: [] }])
+  })
+  it('loops become events that play again, and nothing runs away', () => {
+    const { play, t } = place('A:\nmsgbox T_more, MSGBOX_YESNO\ngoto_if_eq VAR_RESULT, YES, A\nend')
+    const again = play('A')
+    expect(again[0]).toMatchObject({ t: 'ask', yes: [{ t: 'shared', id: 'ex-a' }], no: [] })
+    expect(t.events['ex-a'].script[0]).toMatchObject({ t: 'ask' })
+  })
+  it('fills in names it knows and says what it had to leave out', () => {
+    const { play, left } = place('A:\nbufferspeciesname STR_VAR_1, SPECIES_BLOOM\nmsgbox T_a_{STR_VAR_1}\nspecial MakeCoffee\nend')
+    expect(play('A')).toEqual([say('a_Bloom')])
+    expect(left).toEqual(['“make coffee”'])
+  })
+  it('a dark screen brightens again after a screen the original would have shown', () => {
+    const { play } = place('A:\nfadescreen FADE_TO_BLACK\nspecial ShowClock\nwaitstate\nend')
+    expect(play('A').map((b) => b.t === 'fade' && b.to)).toEqual(['black', 'clear'])
+  })
+})
+
+let g: Player | null = null
+afterEach(() => { g?.stop(); g = null })
+const p0 = tinyProject(), set = Object.keys(p0.tilesets)[0], sprite = Object.keys(p0.characters)[0]
+const guard = (script: Block[], showIf: MapObject['showIf'] = null): MapObject => ({ kind: 'character', id: 'g', name: 'Guard', x: 1, y: 1, sprite, dir: 'down', movement: 'still', script, trainer: null, showIf })
+const pack = (): Pack => ({ ...emptyPack('ex', 'Ex'), tilesets: { [set]: p0.tilesets[set] }, characters: { [sprite]: p0.characters[sprite] }, maps: { a: { ...emptyMap('a', 'A', 6, 6, set), solid: Array(36).fill(2), objects: [guard([say('hello')])] } },
+  story: { objects: { a: [guard([{ t: 'shared', id: 'talk' }], { kind: 'switch', id: 'gone', value: false })] }, events: { talk: { id: 'talk', name: 'Talk', script: [{ t: 'var', id: 'n', op: 'add', value: 1 }, { t: 'badge', id: 'b', on: true, quiet: true }] }, begin: { id: 'begin', name: 'Begin', script: [{ t: 'word', id: 'ex-rival', text: 'Sam' }] } },
+    switches: { gone: 'Guard has gone' }, variables: { n: 'Times' }, on: ['gone', 'elsewhere'], badges: [{ id: 'b', name: 'B', icon: '' }], start: { map: 'a', x: 3, y: 3, dir: 'up', intro: 'begin' } } })
+
+describe('adding a story to a game', () => {
+  it('only when asked, with its events, names and starting switches', () => {
+    const plain = addFromPack(tinyProject(), pack(), new Map(), { maps: ['a'] }).project
+    expect([plain.events?.talk, plain.packs!.ex.story, (plain.maps.a.objects[0] as { script: Block[] }).script]).toEqual([undefined, undefined, [say('hello')]])
+    const p = addFromPack(tinyProject(), pack(), new Map(), { maps: ['a'] }, { story: true }).project
+    expect(p.events!.talk.name).toBe('Talk')
+    expect([p.switches.gone, p.variables.n, p.start.switches, p.badges?.map((b) => b.id)]).toEqual(['Guard has gone', 'Times', ['gone'], ['b']])
+    expect(p.start.map).toBe(tinyProject().start.map)
+  })
+  it('can begin where the story begins, and plays', async () => {
+    const p = addFromPack(tinyProject(), pack(), new Map(), {}, { story: true, begin: true }).project
+    expect([p.start.map, p.start.intro, p.start.name]).toEqual(['a', 'begin', tinyProject().start.name])
+    g = new Player(p, {})
+    await g.run(20)
+    const { game } = g
+    expect(game.world.present(game.world.entities[0])).toBe(false)
+    game.s.switches.gone = false
+    await g.play((p.maps.a.objects[0] as { script: Block[] }).script)
+    expect([game.s.vars.n, game.s.badges.b]).toEqual([1, true])
+  })
+  it('updates keep to the story, and to what the maker changed', () => {
+    const p = addFromPack(tinyProject(), pack(), new Map(), { maps: ['a'] }, { story: true }).project, next = { ...pack(), hash: '1'.repeat(64) }
+    next.story!.events.talk.script = [{ t: 'shared', id: 'more' }]; next.story!.events.more = { id: 'more', name: 'More', script: [say('new')] }
+    const u = updateFromPack(p, next, new Map())
+    expect([u.changed, u.project.events!.more?.script, u.project.packs!.ex.story]).toEqual([['Talk'], [say('new')], true])
+    const mine = { ...p, events: { ...p.events, talk: { ...p.events!.talk, script: [say('mine')] } } }
+    expect(updateFromPack(mine, next, new Map()).project.events!.talk.script).toEqual([say('mine')])
+    expect(told(next).maps!.a.objects[0].showIf).toBeTruthy()
+  })
+})

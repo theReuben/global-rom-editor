@@ -116,12 +116,13 @@ export const cell = (slot: number, tile: number) => (slot << 16) | (tile + 1)
 export const cellSlot = (v: number) => v >>> 16
 export const cellTile = (v: number) => (v & 0xffff) - 1
 
-export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look'
+export type ConditionKind = 'switch' | 'var' | 'item' | 'party' | 'badge' | 'badges' | 'species' | 'beaten' | 'money' | 'owned' | 'time' | 'result' | 'look' | 'facing' | 'team'
 export interface Condition {
   /**
    * 'switch' tests a story switch, 'var' a number, 'item' the bag, 'party' that you own a Pokémon,
    * 'badge' one badge, 'badges', 'money' and 'owned' (kinds caught) an amount, 'species' who is in the party,
-   * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character.
+   * 'beaten' a trainer, 'time' the part of the day, 'result' how the last battle ended, 'look' the player's character,
+   * 'facing' which way the player looks, 'team' how many Pokémon are in the party.
    */
   kind: ConditionKind
   /** What it tests: a switch, item, trainer… */
@@ -149,6 +150,8 @@ export type Obstacle = 'cut' | 'rocksmash' | 'strength'
 export interface CharacterObject extends ObjectBase {
   kind: 'character'
   sprite: string
+  /** Looks different while something holds; the first that does wins. */
+  looks?: { when: Condition; sprite: string }[]
   dir: Dir
   movement: 'still' | 'look' | 'wander'
   script: Block[]
@@ -178,8 +181,8 @@ export interface TriggerObject extends ObjectBase {
   w: number
   h: number
   once: boolean
-  /** 'arrive' runs on coming to the map, wherever the player stands. */
-  when?: 'step' | 'arrive'
+  /** 'arrive' runs on coming to the map, wherever the player stands; 'before' just before it's seen. */
+  when?: 'step' | 'arrive' | 'before'
   script: Block[]
 }
 export type MapObject = CharacterObject | DoorObject | SignObject | ItemObject | TriggerObject
@@ -263,11 +266,12 @@ export type Block =
   | { t: 'ask'; text: string; yes: Block[]; no: Block[] }
   | { t: 'if'; cond: Condition; then: Block[]; else: Block[] }
   | { t: 'switch'; id: string; on: boolean }
-  | { t: 'var'; id: string; op: 'set' | 'add'; value: number }
+  /** 'random' picks from 0 up to one below the value. */
+  | { t: 'var'; id: string; op: 'set' | 'add' | 'random'; value: number }
   | { t: 'giveItem'; item: string; qty: number }
   | { t: 'takeItem'; item: string; qty: number }
   | { t: 'money'; amount: number }
-  | { t: 'givePokemon'; species: string; level: number; nickname?: string; item?: string; shiny?: boolean }
+  | { t: 'givePokemon'; species: string; level: number; nickname?: string; item?: string; shiny?: boolean; /** Still in its egg. */ egg?: boolean }
   /** `canLose`: the story goes on after a defeat. */
   | { t: 'trainerBattle'; trainer: string; canLose?: boolean; /** Another opponent at the same time. */ second?: string; /** A trainer who fights at your side. */ partner?: string }
   | { t: 'wildBattle'; species: string; level: number; shiny?: boolean; canLose?: boolean; /** Another one alongside it. */ second?: string }
@@ -279,7 +283,10 @@ export type Block =
   /** Does `then`, and not again in this place until the hours have passed. */
   | { t: 'every'; hours: number; key: string; then: Block[]; else: Block[] }
   | { t: 'warp'; map: string; x: number; y: number; dir: Dir }
-  | { t: 'move'; who: string; steps: Dir[] }
+  /** `meanwhile`: the next step doesn't wait. `through`: nothing gets in the way. */
+  | { t: 'move'; who: string; steps: MoveStep[]; meanwhile?: boolean; through?: boolean }
+  /** Waits for everyone who is still walking. */
+  | { t: 'settle' }
   | { t: 'face'; who: string; dir: Dir | 'player' }
   | { t: 'wait'; ms: number }
   | { t: 'sound'; id: string }
@@ -288,15 +295,23 @@ export type Block =
   | { t: 'random'; percent: number; then: Block[]; else: Block[] }
   /** Runs one of the project's shared events. */
   | { t: 'shared'; id: string }
-  | { t: 'badge'; id: string; on: boolean }
+  /** `quiet`: nothing is said or shown. */
+  | { t: 'badge'; id: string; on: boolean; quiet?: boolean }
+  /** Counts a trainer as beaten, or as not. */
+  | { t: 'beat'; trainer: string; on: boolean }
   /** Lets the player type a word; '' renames the player. */
   | { t: 'typeText'; id: string; text: string; suggest: string }
+  /** Fills in a word without asking. */
+  | { t: 'word'; id: string; text: string }
   | { t: 'teach'; move: string }
   | { t: 'takePokemon'; species: string }
   | { t: 'trade'; want: string; species: string; nickname: string; then: Block[]; else: Block[] }
   | { t: 'emote'; who: string; emote: Emote }
-  /** Goes away, or comes back, for the rest of the game. */
-  | { t: 'vanish'; who: string; gone: boolean }
+  /** Goes away, or comes back, for the rest of the game; `brief` only until the player leaves. */
+  | { t: 'vanish'; who: string; gone: boolean; brief?: boolean }
+  /** Changes one tile: a cell for each layer, then the mark that says whether it's walkable. Lasts until the player leaves unless kept. */
+  | { t: 'tile'; x: number; y: number; cells: [number, number, number, number]; keep?: boolean }
+  | { t: 'cry'; species: string }
   | { t: 'place'; who: string; x: number; y: number; dir: Dir }
   | { t: 'fade'; to: 'clear' | 'black' | 'white'; ms: number }
   | { t: 'shake'; ms: number }
@@ -311,6 +326,10 @@ export type Block =
   /** Rolls the credits, then returns to the title screen. */
   | { t: 'credits' }
   | { t: 'end' }
+/** 'look' turns, 'wait' stays put for a moment, and 'hop' jumps on the spot. */
+export type MoveStep = Dir | `${'fast' | 'slow' | 'look' | 'jump'} ${Dir}` | 'hop' | 'wait' | 'hide' | 'show'
+/** Plays whatever the map itself does. */
+export const MAP_MUSIC = '@map'
 export type BlockType = Block['t']
 export const EMOTES = ['!', '?', '…', '♥', '♪', 'Zz'] as const
 export type Emote = (typeof EMOTES)[number]
@@ -538,6 +557,8 @@ export interface PackUse {
   name: string
   version: string
   hash: string
+  /** Its maps come with the original story. */
+  story?: boolean
   /** Short fingerprint of each entry as it was added, keyed `kind/id`, to tell apart the ones changed since. */
   added: Record<string, string>
 }
@@ -563,6 +584,8 @@ export interface Project {
   start: { map: string; x: number; y: number; dir: Dir; sprite: string; name: string; money: number
     /** Characters to choose from in a new game; fewer than two skips the question. */
     looks?: string[]
+    /** Story switches that are on in a new game. */
+    switches?: string[]
     /** Shared event that opens a new game, before the first map is seen. */
     intro?: string }
   startItems: { item: string; qty: number }[]
@@ -872,11 +895,12 @@ export function checkProject(p: Project, assets?: Assets): Problem[] {
       case 'giveItem': case 'takeItem': return !p.items[b.item] && 'an item'
       case 'wildBattle': return (!p.species[b.species] || (!!b.second && !p.species[b.second])) && 'a Pokémon'
       case 'givePokemon': case 'takePokemon': return !p.species[b.species] && 'a Pokémon'
+      case 'cry': return !p.species[b.species] && 'a Pokémon'
+      case 'beat': return !p.trainers[b.trainer] && 'a trainer'
       case 'picture': return !!b.species && !p.species[b.species] && 'a Pokémon'
       case 'trade': return !(p.species[b.species] && p.species[b.want]) && 'a Pokémon'
       case 'trainerBattle': return [b.trainer, b.second, b.partner].some((x, i) => (x || !i) && !p.trainers[x!]?.party.length) && 'a trainer'
-      case 'warp': return !p.maps[b.map] && 'a map'
-      case 'shared': return !p.events?.[b.id] && 'a shared event'
+            case 'shared': return !p.events?.[b.id] && 'a shared event'
       case 'badge': return !p.badges?.some((x) => x.id === b.id) && 'a badge'
       case 'look': return !p.characters[b.sprite] && 'a character'
       default: return false

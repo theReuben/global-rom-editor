@@ -132,3 +132,6 @@ button.frame { cursor: pointer; padding: 0 } .artcards .card[aria-pressed=true] 
 .animlook { display: grid; grid-template-columns: minmax(300px, 480px) minmax(320px, 1fr); gap: 24px; align-items: start } .animlook > :first-child { position: sticky; top: 0 } .steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px } .steps > li { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; display: grid; gap: 8px } .steps > li.with { margin-bottom: -5px; border-bottom-style: dashed } .steps .field { margin: 0 }
 @media (max-width: 1000px) { .animlook { grid-template-columns: 1fr } .animlook > :first-child { position: static } }
 .animpage.page > * { max-width: 1180px } .animpage > .row { margin-bottom: 16px } .animpage .hint { margin-bottom: 12px } .twoviews > .switcher button { white-space: nowrap }
+.notes .onfirst { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--dim) } .notes .onfirst input { flex: none }
+.marks { padding-top: 0 } .lookif { border-left: 3px solid var(--edge); padding-left: 10px; margin: 6px 0 }
+.kinds details { margin-top: 4px } .kinds summary { cursor: pointer; padding: 4px 3px; font-weight: 550 }

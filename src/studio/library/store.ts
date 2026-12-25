@@ -53,8 +53,8 @@ export async function removePack(id: string) { await shelf.remove(id); if (held?
 
 /* ------------------------------------------------------- projects */
 
-export function addToProject(x: Loaded, picks: Picks): { added: number; kept: string[] } {
-  const c = addFromPack(studio().project, x.pack, x.files, picks)
+export function addToProject(x: Loaded, picks: Picks, how?: Parameters<typeof addFromPack>[4]): { added: number; kept: string[] } {
+  const c = addFromPack(studio().project, x.pack, x.files, picks, how)
   if (c.added) { putAssets(c.files); commitProject(`Add from ${x.pack.name}`, c.project) }
   return c
 }

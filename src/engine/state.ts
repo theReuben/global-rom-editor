@@ -40,6 +40,8 @@ export interface GameState {
   badges: Record<string, true>
   /** Characters an event sent away, as `map/object`. */
   gone: Record<string, true>
+  /** Tiles an event changed for good, by map and cell. */
+  tiles?: Record<string, Record<number, [number, number, number, number]>>
   /** Words the player typed in. */
   texts: Record<string, string>
   /** Outdoor maps the player has set foot on. */
@@ -60,7 +62,7 @@ export function newState(p: Project, over: Partial<GameState> = {}): GameState {
   return {
     version: 1, name, sprite, map, x, y, dir, rest: { map, x, y, dir }, party: [], box: [],
     bag: Object.fromEntries(p.startItems.filter((i) => p.items[i.item]).map((i) => [i.item, i.qty])),
-    money, switches: {}, vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, visited: {}, outside: '', fastDays: p.rules.daylight === 'fast', seconds: 0,
+    money, switches: Object.fromEntries((p.start.switches ?? []).map((k) => [k, true])), vars: {}, done: {}, beaten: {}, seen: {}, owned: {}, badges: {}, gone: {}, texts: {}, visited: {}, outside: '', fastDays: p.rules.daylight === 'fast', seconds: 0,
     options: { textSpeed: 2, music: 0.6, sound: 0.7 }, ...over,
   }
 }
@@ -103,6 +105,8 @@ function test(s: GameState, c: Condition): boolean {
     case 'time': return is(timeOfDay(hourOf(s)) === c.id)
     case 'result': return is(s.last === c.id)
     case 'look': return is(s.sprite === c.id)
+    case 'facing': return is(s.dir === c.id)
+    case 'team': return amount(s.party.length)
     case 'badges': return amount(Object.keys(s.badges).length)
     case 'money': return amount(s.money)
     case 'owned': return amount(Object.keys(s.owned).length)

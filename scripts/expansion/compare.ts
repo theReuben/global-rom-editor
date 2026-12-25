@@ -5,8 +5,8 @@ import { Dex } from '@pkmn/sim'
 import { BattleSession } from '../../src/engine/battle/session'
 import { GameDex } from '../../src/engine/battle/dex'
 import { createMon } from '../../src/engine/battle/mon'
-import { cellSlot, cellTile, checkProject, LAYERS, STATS, walkBlocks, wildLists, type Project } from '../../src/engine/project'
-import { addFromPack, everything } from '../../src/import/library'
+import { cellSlot, cellTile, checkProject, LAYERS, STATS, walkBlocks, wildLists, type Block, type Project } from '../../src/engine/project'
+import { addFromPack, everything, table, told, wants } from '../../src/import/library'
 import type { Pack, PackFiles } from '../../src/import/pack'
 import { pngInfo } from '../../src/import/png'
 import { blankProject } from '../../src/starter'
@@ -23,7 +23,7 @@ export const LIMITS = {
   redrawn: 0.05,
 }
 /** Far below any real release; catches an importer that silently read half the data. */
-export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20, songs: 100, sounds: 100, 'maps with music': 450, frames: 15, backgrounds: 15, fonts: 3 }
+export const LEAST = { pokemon: 1000, characters: 80, trainers: 500, moves: 500, maps: 500, people: 2000, 'items on maps': 500, 'presents on maps': 20, songs: 100, sounds: 100, 'maps with music': 450, frames: 15, backgrounds: 15, fonts: 3, 'story steps': 20000, 'story battles': 200, 'story scenes': 200 }
 
 /** Pixels of an indexed, non-interlaced PNG as RGBA numbers (0 = see-through). */
 export function pixels(b: Uint8Array): Uint32Array {
@@ -60,11 +60,16 @@ export function onMaps(p: Pack) {
   return { people: all.filter((o) => o.kind === 'character').length, 'items on maps': all.filter((o) => o.kind === 'item').length, 'presents on maps': all.filter((o) => 'script' in o && [...walkBlocks(o.script)].some((b) => b.t === 'giveItem')).length, songs: heard.filter((a) => a.kind === 'music').length, sounds: heard.filter((a) => a.kind === 'sound').length, 'maps with music': Object.values(p.maps ?? {}).filter((m) => p.audio?.[m.music]).length }
 }
 
+/** The original story: how much of it came across. */
+const tale = (p: Pack) => {
+  const all = Object.values(p.story?.objects ?? {}).flat().flatMap((o) => ('script' in o ? [...walkBlocks(o.script)] : []))
+  return { 'story steps': all.length, 'story battles': all.filter((b) => b.t === 'trainerBattle').length, 'story scenes': Object.values(p.story?.objects ?? {}).flat().filter((o) => o.kind === 'trigger' && (o.when ?? 'step') !== 'before').length }
+}
 const screens = (p: Pack) => { const n = (u: string) => Object.values(p.art ?? {}).filter((a) => a.use === u).length; return { frames: n('frame'), backgrounds: n('scene'), fonts: n('font') } }
 
 /** Things that must be right in any version. Empty means good. */
 export function faults({ pack, files }: Loaded): string[] {
-  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size, ...onMaps(pack), ...screens(pack) }
+  const out: string[] = [], n = { ...counts(pack), moves: movesUsed(pack).size, ...onMaps(pack), ...screens(pack), ...tale(pack) }
   for (const [k, least] of Object.entries(LEAST)) if (n[k as keyof typeof n] < least) out.push(`Only ${n[k as keyof typeof n]} ${k} were read; at least ${least} were expected.`)
   const bad = new Map<string, string[]>(), say = (kind: string, what: string) => bad.set(kind, [...(bad.get(kind) ?? []), what])
   const look = (path: string | undefined, who: string, what: string, ok: (w: number, h: number) => boolean) => {
@@ -109,6 +114,12 @@ export function faults({ pack, files }: Loaded): string[] {
     for (const o of m.objects) if (o.x < 0 || o.y < 0 || o.x >= m.w || o.y >= m.h ? false : (o.kind === 'door' && o.to && !maps[o.to.map]) || (o.kind === 'item' && !pack.items[o.item]) || (o.kind === 'character' && (!pack.characters[o.sprite] || (o.trainer && !pack.trainers[o.trainer.id])))) say('Broken thing on a map', `${m.name}: ${o.name}`)
     if (wildLists(m).some((l) => l.some((e) => !pack.species[e.species]))) say('Unknown wild Pokémon', m.name)
   }
+  if (pack.story) {
+    const whole = told(pack), scripts: [string, Block[]][] = [...Object.entries(pack.story.objects).flatMap(([m, l]) => l.flatMap((o): [string, Block[]][] => ('script' in o ? [[`${maps[m]?.name}: ${o.name}`, o.script]] : []))), ...Object.values(pack.story.events).map((e): [string, Block[]] => [e.name, e.script])]
+    for (const [who, l] of scripts) for (const [k, id] of wants(l)) if (id && !id.startsWith('@') && !table(whole, k)[id]) say('Story event with something missing', `${who} (${id})`)
+    for (const [m, l] of Object.entries(pack.story.objects)) for (const o of l) if (o.kind === 'character' && (!pack.characters[o.sprite] || o.looks?.some((x) => !pack.characters[x.sprite]))) say('Nobody to show in the story', `${maps[m]?.name}: ${o.name}`)
+    for (const b of pack.story.badges) look(b.icon, b.name, 'badge', (w, h) => w === 16 && h === 16)
+  }
   for (const [k, l] of bad) out.push(`${k} (${l.length}): ${l.slice(0, 15).join(', ')}${l.length > 15 ? '…' : ''}`)
   if (!pack.credits.some((c) => /art/.test(c.what)) || !pack.credits.some((c) => /contributors/.test(c.what))) out.push('The credits could not be read.')
   return out
@@ -124,7 +135,7 @@ export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: s
     if (gone.length) hold.push(`${gone.length} ${noun} removed: ${list(gone.map((i) => label(a[i])))}`)
     if (added.length) summary.push(`${added.length} ${noun} added: ${list(added.map((i) => label(b[i])))}`)
   }
-  const [a, b] = [onMaps(old.pack), onMaps(now.pack)]
+  const [a, b] = [{ ...onMaps(old.pack), ...tale(old.pack) }, { ...onMaps(now.pack), ...tale(now.pack) }]
   for (const k of Object.keys(a) as (keyof typeof a)[]) if (b[k] < a[k] * 0.98) hold.push(`Fewer ${k}: ${a[k]} before, ${b[k]} now`)
   const both = Object.keys(old.pack.species).filter((i) => now.pack.species[i])
   const changed: string[] = [], jumps: string[] = [], lost: string[] = [], mute: string[] = [], redrawn: string[] = []
@@ -148,7 +159,7 @@ export function concerns(old: Loaded, now: Loaded): { hold: string[]; summary: s
   const most = (share: number, least: number) => Math.max(least, both.length * share)
   if (changed.length) (changed.length > most(LIMITS.changedShare, LIMITS.changedMin) ? hold : summary).push(`${changed.length} Pokémon with changed stats, types or abilities: ${list(changed)}`)
   if (redrawn.length) (redrawn.length > most(LIMITS.artShare, LIMITS.artMin) ? hold : summary).push(`${redrawn.length} Pokémon with redrawn pictures: ${list(redrawn)}`)
-  const fresh = now.pack.notes.filter((n) => !old.pack.notes.includes(n))
+  const fresh = now.pack.notes.filter((n) => !n.startsWith('Parts of the original story') && !old.pack.notes.includes(n))
   if (fresh.length) hold.push(`New things the importer had to leave out: ${fresh.join('; ')}`)
   return { hold, summary }
 }

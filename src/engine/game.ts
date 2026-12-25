@@ -25,7 +25,7 @@ import { landingOf } from './region'
 import { playerCard, pokedex, regionMap } from './screens'
 import { addItem, adoptState, holds, dayTime, hourOf, newState, obtain, type GameState } from './state'
 import { UI, panel, frameOf, dress, TYPE_COLORS } from './ui'
-import { entity, neighbours, World, type Entity } from './world'
+import { entity, World, type Entity } from './world'
 
 export interface SaveStore { read(): Promise<unknown>; write(s: SaveFile): Promise<void> }
 export interface PlayOptions {
@@ -170,7 +170,7 @@ export class Game {
     const { p, o } = this
     await wear(p, this.images, this.assets)
     await this.images.all([
-      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? x.sprite : '')))].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
+      ...Object.values(p.tilesets).map((t) => t.image), ...[p.start.sprite, ...(p.start.looks ?? []), ...Object.values(p.maps).flatMap((m) => m.objects.map((x) => (x.kind === 'character' ? [x.sprite, ...(x.looks ?? []).map((l) => l.sprite)] : [])).flat())].map((id) => p.characters[id]?.image), ...Object.values(p.items).map((i) => i.icon),
     ])
     if (o.from) {
       this.s = newState(p, { ...o.from })
@@ -298,6 +298,7 @@ export class Game {
     this.inWorld = true
     this.busy = false
     this.quit = false
+    await this.prepare()
     const intro = fresh && this.p.events?.[this.p.start.intro ?? '']
     if (intro) {
       this.stage.veil = 1
@@ -327,16 +328,27 @@ export class Game {
   }
   private quit = false
   private arrived = false
+  /** Events on this map that have had their turn since the player came. */
+  private greeted = new Set<string>()
   /** Events that play by themselves on coming to a map. */
   private async welcome(): Promise<boolean> {
     const { world, s } = this
     for (const o of world.map.objects) {
-      if (o.kind !== 'trigger' || o.when !== 'arrive' || !o.script.length || !holds(s, o.showIf) || s.done[world.key(o)]) continue
+      if (o.kind !== 'trigger' || o.when !== 'arrive' || !o.script.length || !holds(s, o.showIf) || s.done[world.key(o)] || this.greeted.has(o.id)) continue
+      this.greeted.add(o.id)
       if (o.once) s.done[world.key(o)] = true
       await this.scene(() => this.run(o.script, null))
       return true
     }
     return false
+  }
+  /** Sets the map up while nobody can see it. */
+  async prepare() {
+    const { world, s } = this
+    for (const o of world.map.objects) if (o.kind === 'trigger' && o.when === 'before' && o.script.length && !s.done[world.key(o)] && holds(s, o.showIf)) {
+      if (o.once) s.done[world.key(o)] = true
+      await this.run(o.script, null)
+    }
   }
   private walked = false
   /** The ground is about to carry the player this way. */
@@ -371,6 +383,7 @@ export class Game {
       me.x = r.x; me.y = r.y; me.high = r.high
       world.enter(r.map.id)
       this.arrive()
+      await this.prepare()
     } else {
       const afloat = world.wet(me)
       world.begin(me, dir, afloat ? RUN : frames)
@@ -396,8 +409,10 @@ export class Game {
     const ready = nurseryStep(this.p, this.s, this.random)
     const door = world.objectAt(me.x, me.y, 'door')
     if (door?.kind === 'door' && !door.exit && door.to) return this.scene(() => this.useDoor(door))
+    // Walked in from next door: what the map does on arriving comes first, and may ready what's underfoot.
+    if (this.arrived) { const was = [world.map.id, me.x, me.y].join(); while (await this.welcome()) if ([world.map.id, me.x, me.y].join() !== was) return }
     const t = world.objectAt(me.x, me.y, 'trigger')
-    if (t?.kind === 'trigger' && t.when !== 'arrive' && t.script.length && !this.s.done[world.key(t)]) {
+    if (t?.kind === 'trigger' && t.script.length && !this.s.done[world.key(t)]) {
       if (t.once) this.s.done[world.key(t)] = true
       return this.scene(() => this.run(t.script, null, world.key(t)))
     }
@@ -440,7 +455,7 @@ export class Game {
   private async scene(f: () => Promise<unknown>) {
     this.busy = true
     this.walked = false
-    try { await f() } finally { this.busy = false; if (!this.quit) this.sync() }
+    try { await f() } finally { this.busy = false; this.arrived = true; if (!this.quit) this.sync() }
   }
 
   private arrive() {
@@ -452,6 +467,7 @@ export class Game {
     this.sky = m.weather ?? ''
     if (!m.dark) { this.s.lit = undefined; this.glow = 0 }
     this.arrived = true
+    this.greeted.clear()
   }
 
   private async interact() {
@@ -485,7 +501,7 @@ export class Game {
     const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir], x = me.x + dx, y = me.y + dy, m = world.map
     if (me.high || world.entityAt(x, y)) return false
     if (x >= 0 && y >= 0 && x < m.w && y < m.h) return swims(kindAt(this.p, m, x, y))
-    return neighbours(this.p, m).some((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
+    return world.around().some((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
   }
   /** "Leafy used Cut!", or just the tool's name. */
   private async useField(move: FieldMove) {
@@ -500,7 +516,7 @@ export class Game {
     await this.useField('surf')
     const { world } = this, me = world.player, [dx, dy] = DELTA[me.dir]
     const x = me.x + dx, y = me.y + dy
-    const over = x >= 0 && y >= 0 && x < world.map.w && y < world.map.h ? null : neighbours(this.p, world.map).find((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
+    const over = x >= 0 && y >= 0 && x < world.map.w && y < world.map.h ? null : world.around().find((n) => swims(kindAt(this.p, n.map, x - n.dx, y - n.dy)))
     this.sound.play('hop')
     world.begin(me, me.dir, 18, false)
     me.mv!.hop = true
@@ -749,6 +765,7 @@ export class Game {
     this.world.enter(to.map, true)
     this.arrive()
     this.sync()
+    await this.prepare()
     // Coming out of a doorway, take a step so you aren't standing in it.
     const door = this.world.objectAt(me.x, me.y, 'door')
     const steps = door?.kind === 'door' && !door.exit && this.world.tryStep(me, to.dir).kind === 'ok'
@@ -921,7 +938,7 @@ export class Game {
 
   /* ------------------------------------------------------------- events */
 
-  run(blocks: Block[], self: Entity | null, source = '') { this.events.source = source; return this.events.run(blocks, self) }
+  run(blocks: Block[], self: Entity | null, source = '') { this.sync(); this.events.source = source; return this.events.run(blocks, self) }
 
   /** What a cutscene has done to the screen. */
   stage = { veil: 0, color: '0,0,0', shake: 0, flash: 0, cam: [0, 0] as [number, number], picture: '' }
@@ -1152,7 +1169,7 @@ export class Game {
     const me = world.player, [ox, oy] = this.shift(me)
     const [px, py] = this.stage.cam
     const camX = me.x * TILE + ox + 8 - W / 2 + Math.round(px * TILE), camY = me.y * TILE + oy + 8 - H / 2 + Math.round(py * TILE)
-    const parts = [{ map: world.map, dx: 0, dy: 0 }, ...neighbours(this.p, world.map)]
+    const parts = [{ map: world.map, dx: 0, dy: 0 }, ...world.around()]
     this.drawBorder(world.map, camX, camY)
     for (const layer of ['ground', 'detail'] as LayerName[]) for (const q of parts) this.drawLayer(q.map, layer, q.dx * TILE - camX, q.dy * TILE - camY)
     const people = parts.flatMap((q) => world.entitiesOf(q.map.id).filter((e) => world.present(e, q.map) && !(e.obj?.kind === 'item' && e.obj.hidden)).map((e) => ({ e, q })))
@@ -1262,7 +1279,7 @@ export class Game {
       if (img) c.drawImage(img, x - 1, y - 3, 18, 18)
       return
     }
-    const pal = e === this.world.pal, s = pal ? this.palSprite : this.p.characters[o?.kind === 'character' ? o.sprite : this.s.sprite]
+    const pal = e === this.world.pal, s = pal ? this.palSprite : this.p.characters[o ? this.world.spriteOf(o) : this.s.sprite]
     const img = s && this.images.get(s.image)
     let lift = 0
     if (e.mv?.hop) {

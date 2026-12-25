@@ -1,5 +1,6 @@
 /** A set of imported assets: kept in the library and copied into projects. */
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import type { StoryPack } from './maps'
 import type { Art, CharacterSprite, Credit, CustomMove, GameMap, Item, Project, Species, Tileset, Trainer } from '../engine/project'
 
 export interface Pack {
@@ -18,6 +19,8 @@ export interface Pack {
   tilesets?: Record<string, Tileset>
   /** Places, with links to each other that are kept only where both ends are in a game. */
   maps?: Record<string, GameMap>
+  /** Shared events that maps run. */
+  events?: Project['events']
   audio?: Project['audio']
   /** Frames, backgrounds and fonts. */
   art?: Record<string, Art>
@@ -25,6 +28,8 @@ export interface Pack {
   look?: Pick<NonNullable<Project['look']>, 'scenes'>
   /** What this game plays for battles and the title. */
   music?: Project['music']
+  /** The original story, for people who ask for it. */
+  story?: StoryPack
   /** Names for the story switches the maps use. */
   switches?: Record<string, string>
   credits: Credit[]

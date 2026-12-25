@@ -3,7 +3,7 @@ import { Sound } from '../../engine/audio'
 import { cellSlot, cellTile, LAYERS, type GameMap, type Project } from '../../engine/project'
 import { pageUrl, type Approved } from '../../import/approved'
 import { everything, MINE, outdated, table, type Kind, type Update } from '../../import/library'
-import { Button, Dialog, Icon, IconButton, toast } from '../ui'
+import { Button, Check, Dialog, Icon, IconButton, toast } from '../ui'
 import { openMap, useOpen, useStudio } from '../store'
 import { addToProject, applyUpdate, approvedVersion, bringIn, bringInRom, bundledVersion, downloadExpansion, droppedFiles, EXPANSION, keepInLibrary, loadPack, planUpdate, removePack, sourceFrom, useLibrary, type Card, type Loaded } from './store'
 
@@ -140,7 +140,7 @@ function picture(k: Kind, o: any): { path?: string; w?: number; h?: number } {
 export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind; id?: string; onClose: () => void }) {
   const cards = useLibrary(), project = useStudio((s) => s.project)
   const [from, setFrom] = useState(id), [x, setX] = useState<Loaded | null>(null), [tab, setTab] = useState(kind), [q, setQ] = useState('')
-  const [picks, setPicks] = useState<ReadonlyMap<string, Kind>>(new Map()), [getting, setGetting] = useState<'expansion' | 'rom' | false>(false), [updating, setUpdating] = useState(false)
+  const [picks, setPicks] = useState<ReadonlyMap<string, Kind>>(new Map()), [getting, setGetting] = useState<'expansion' | 'rom' | false>(false), [updating, setUpdating] = useState(false), [story, setStory] = useState(false)
   const card = cards?.find((c) => c.id === from) ?? cards?.[0]
   useEffect(() => { setX(null); setPicks(new Map()); if (card) void attempt(async () => setX(await loadPack(card.id))) }, [card?.id, card?.hash])
   const tabs = x ? TABS.filter((t) => Object.keys(table(x.pack, t.id)).length) : [], shown = tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id
@@ -161,12 +161,13 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
   if (updating && x) return <ReviewUpdate x={x} onClose={() => setUpdating(false)} />
   const old = !!card && card.id !== MINE && outdated(project, card)
   const idOf = (o: any, k: Kind) => (k === 'audio' ? Object.keys(x!.pack.audio ?? {}).find((i) => x!.pack.audio![i] === o)! : o.id)
-  const add = (all?: boolean) => {
-    const by: Partial<Record<Kind, string[]>> = {}
-    for (const [key, k] of picks) (by[k] ??= []).push(key.slice(k.length + 1))
-    const r = addToProject(x!, all ? everything(x!.pack) : by)
+  const told = !!card && !!project.packs?.[card.id]?.story, hoenn = x?.pack.story?.start ? Object.keys(x.pack.maps ?? {}).filter((m) => !m.endsWith('frlg')) : []
+  const add = (all?: boolean, whole?: boolean) => {
+    const by: Partial<Record<Kind, string[]>> = whole ? { maps: hoenn } : {}
+    if (!whole) for (const [key, k] of picks) (by[k] ??= []).push(key.slice(k.length + 1))
+    const r = addToProject(x!, all ? everything(x!.pack) : by, { story: story || whole, begin: whole })
     toast(r.added ? `${count(r.added, 'thing')} added, with what they need.${r.kept.length ? ` ${r.kept.length} already in your game were left alone.` : ''}` : 'Those are already in your game.', r.added ? { undo: true } : {})
-    if (!all && by.maps?.length) openMap(by.maps[0])
+    if (!all && by.maps?.length) openMap(whole ? x!.pack.story!.start!.map! : by.maps[0])
     onClose()
   }
   return <Dialog title="Add from library" size="large" onClose={onClose} actions={<>{x && !old && <Button title={Object.keys(x.pack.maps ?? {}).length ? 'Every Pokémon, character, trainer and item. Choose maps one by one.' : undefined} onClick={() => add(true)}>{Object.keys(x.pack.maps ?? {}).length ? 'Add everything but maps' : 'Add everything'}</Button>}<span className="spring" /><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={!picks.size || old} onClick={() => add()}>{picks.size ? `Add ${picks.size} selected` : 'Add selected'}</Button></>}>
@@ -178,6 +179,8 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
         const { o, name } = list[i], oid = idOf(o, shown!), key = `${shown}/${oid}`, inside = !!table(project, shown!)[oid], on = picks.has(key)
         return <button key={key} type="button" className={`tilebtn ${on ? 'on' : ''} ${shown === 'maps' ? 'wrap' : ''}`} disabled={inside} aria-pressed={on} title={inside ? `${name} is already in your game` : name} onClick={() => { const m = new Map(picks); if (on) m.delete(key); else m.set(key, shown!); setPicks(m); if (shown === 'audio') { if (on) quiet(); else listen(oid) } }}>{shown === 'maps' ? <MapPic x={x} m={o} size={44} /> : shown === 'audio' ? <Icon name={o.kind === 'music' ? 'music' : 'play'} size={26} /> : <PackPic x={x} {...picture(shown!, o)} size={52} />}<span>{name}</span>{(on || inside) && <i><Icon name="check" size={13} /></i>}</button>
       }} />
+      {shown === 'maps' && x.pack.story && <div className="row wrap"><Check label="Include the original story" hint={told ? 'This game already uses it' : "Cutscenes, and people who change as the story goes on. Otherwise people say what they do at the start."} checked={story || told} disabled={told} onChange={setStory} />
+        {hoenn.length > 0 && !old && <Button icon="map" title={`All ${hoenn.length} maps. New games will begin with the original opening.`} onClick={() => add(false, true)}>Add all of Hoenn, with its story</Button>}</div>}
       <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : shown === 'art' ? 'Text box frames, battle backgrounds and fonts. Once added, choose them in Settings, under Look.' : ''}</p></>}
   </Dialog>
 }

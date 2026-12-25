@@ -18,6 +18,8 @@ export interface Entity {
   hidden: boolean
   /** Up on a bridge that others can pass under. */
   high: boolean
+  /** An event brought them here, whatever their conditions say. */
+  shown?: boolean
 }
 
 export const entity = (id: string, x: number, y: number, dir: Dir, obj: MapObject | null = null): Entity =>
@@ -48,6 +50,10 @@ export type StepResult =
   | { kind: 'push'; e: Entity }
   | { kind: 'cross'; map: GameMap; x: number; y: number; tile: TileKind; high: boolean }
 
+const retile = (m: GameMap, i: number, [g, d, o, s]: [number, number, number, number]): GameMap => {
+  const put = (l: number[], v: number) => { const c = l.slice(); c[i] = v; return c }
+  return { ...m, layers: { ground: put(m.layers.ground, g), detail: put(m.layers.detail, d), over: put(m.layers.over, o) }, solid: put(m.solid, s) }
+}
 const passable = (k: TileKind) => k === 'floor' || k === 'grass' || k === 'cave' || k === 'ice' || k === 'thin' || k === 'cracked' || k.startsWith('push-') || k.startsWith('spin-')
 const LEDGE: Partial<Record<TileKind, Dir>> = { 'ledge-down': 'down', 'ledge-left': 'left', 'ledge-right': 'right' }
 
@@ -63,9 +69,24 @@ export class World {
   private cache = new Map<string, Entity[]>()
 
   constructor(readonly p: Project, readonly s: GameState, readonly player: Entity) {
-    this.map = p.maps[s.map]
+    this.map = this.mapOf(s.map)
     this.enter(s.map)
   }
+
+  /** A map with the changes events have made to it. */
+  mapOf(id: string): GameMap {
+    const m = this.p.maps[id], more = this.s.tiles?.[id]
+    return more ? Object.entries(more).reduce((a, [i, c]) => retile(a, Number(i), c), m) : m
+  }
+  around(m = this.map): Neighbour[] { const l = neighbours(this.p, m); return this.s.tiles ? l.map((n) => ({ ...n, map: this.mapOf(n.map.id) })) : l }
+  changeTile(x: number, y: number, cells: [number, number, number, number], keep = false) {
+    const { map } = this, i = y * map.w + x
+    if (x < 0 || y < 0 || x >= map.w || y >= map.h) return
+    this.map = retile(map, i, cells)
+    if (keep) ((this.s.tiles ??= {})[map.id] ??= {})[i] = cells
+  }
+  /** What someone looks like now. */
+  spriteOf(o: MapObject): string { return o.kind !== 'character' ? '' : (o.looks?.find((l) => holds(this.s, l.when) && this.p.characters[l.sprite])?.sprite ?? o.sprite) }
 
   /** People and things on a map; positions survive walking across an edge and back. */
   entitiesOf(id: string): Entity[] {
@@ -80,7 +101,7 @@ export class World {
   }
   enter(id: string, fresh = false) {
     if (this.map.id !== id || fresh) { this.cracks.clear(); this.spinning = null }
-    this.map = this.p.maps[id]
+    this.map = this.mapOf(id)
     this.s.map = id
     if (fresh) this.cache.clear()
     this.entities = this.entitiesOf(id)
@@ -90,7 +111,7 @@ export class World {
   present(e: Entity, map = this.map): boolean {
     if (e.hidden) return false
     const o = e.obj
-    if (!o) return true
+    if (!o || e.shown) return true
     if (this.s.gone[`${map.id}/${o.id}`]) return false
     if (o.kind === 'item' && this.s.done[`${map.id}/${o.id}`]) return false
     return holds(this.s, o.showIf)
@@ -103,7 +124,7 @@ export class World {
   /** Signs, doors, triggers and hidden items, which aren't drawn or solid. */
   objectAt(x: number, y: number, kind: MapObject['kind']): MapObject | null {
     return this.map.objects.find((o) => {
-      if (o.kind !== kind || !holds(this.s, o.showIf)) return false
+      if (o.kind !== kind || !holds(this.s, o.showIf) || (o.kind === 'trigger' && (o.when ?? 'step') !== 'step')) return false
       const w = o.kind === 'trigger' ? o.w : 1, h = o.kind === 'trigger' ? o.h : 1
       return x >= o.x && y >= o.y && x < o.x + w && y < o.y + h
     }) ?? null
@@ -148,7 +169,7 @@ export class World {
     const m = this.map
     if (x < 0 || y < 0 || x >= m.w || y >= m.h) {
       if (e !== this.player) return { kind: 'blocked' }
-      for (const n of neighbours(this.p, m)) {
+      for (const n of this.around()) {
         const nx = x - n.dx, ny = y - n.dy
         if (nx < 0 || ny < 0 || nx >= n.map.w || ny >= n.map.h) continue
         const high = this.level(e, dir, n.map, nx, ny)
@@ -179,9 +200,8 @@ export class World {
     return this.canEnter(e, tile, dir) ? { kind: 'ok', tile } : { kind: 'blocked' }
   }
 
-  begin(e: Entity, dir: Dir, frames: number, hop = false) {
+  begin(e: Entity, dir: Dir, frames: number, hop = false, k = hop ? 2 : 1) {
     const [dx, dy] = DELTA[dir]
-    const k = hop ? 2 : 1
     const pal = this.pal
     if (e === this.player && pal && (pal.x !== e.x || pal.y !== e.y)) {
       const px = e.x - pal.x, py = e.y - pal.y

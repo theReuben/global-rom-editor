@@ -1,7 +1,8 @@
 /** Plays story events: one step of a script after another. */
 import { healMon, monName } from './battle/mon'
-import { WALK, type Game } from './game'
-import type { Block } from './project'
+import { HATCH } from './nursery'
+import { RUN, WALK, type Game } from './game'
+import { MAP_MUSIC, type Block, type Dir, type MoveStep } from './project'
 import { addItem, holds, obtain } from './state'
 import type { Entity } from './world'
 
@@ -17,13 +18,34 @@ export class Events {
     const { g } = this
     this.ended = false
     this.depth++
-    try { await this.exec(blocks, self) } finally {
+    try { await this.exec(blocks, self); if (this.depth === 1) await this.settle() } finally {
       this.ended = false
       // However a script ends, the player gets the screen back.
       if (!--this.depth) await g.clearStage()
     }
   }
 
+  /** Everyone who is walking while the event goes on. */
+  private walking: Promise<void>[] = []
+  private async settle() { const all = this.walking; this.walking = []; await Promise.all(all) }
+  private async walk(e: Entity, steps: MoveStep[], through: boolean) {
+    const { g } = this, { world } = g
+    for (const step of steps) {
+      const [a, b] = step.split(' ') as [string, Dir | undefined], d = b ?? (a as Dir)
+      if (step === 'wait') await g.wait(8)
+      else if (step === 'hide' || step === 'show') { e.hidden = step === 'hide'; if (!e.hidden && e.obj) e.shown = true }
+      else if (step === 'hop') { e.mv = { dx: 0, dy: 0, t: 0, total: WALK, hop: true }; await g.settle(e) }
+      else if (a === 'look') { e.dir = d; await g.wait(4) }
+      else {
+        const frames = a === 'fast' ? RUN : a === 'slow' ? WALK * 2 : WALK
+        e.dir = d
+        if (!through && world.tryStep(e, d).kind !== 'ok') { await g.wait(8); continue }
+        if (a === 'jump') { world.begin(e, d, WALK, true, 1); g.sound.play('hop') } else world.begin(e, d, frames)
+        await g.settle(e)
+      }
+    }
+    g.sync()
+  }
   private who(id: string, self: Entity | null): Entity | null {
     if (id === 'player') return this.g.world.player
     if (id === 'self' || !id) return self
@@ -59,13 +81,14 @@ export class Events {
         return e && this.exec(e.script, self)
       }
       case 'switch': s.switches[b.id] = b.on; return
-      case 'var': s.vars[b.id] = b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; return
+      case 'var': s.vars[b.id] = b.op === 'random' ? Math.floor(g.random() * Math.max(1, b.value)) : b.op === 'set' ? b.value : (s.vars[b.id] ?? 0) + b.value; return
       case 'typeText': {
         const word = await ui.typeName(b.text || 'What will you write?', g.fill(b.id ? s.texts[b.id] || b.suggest : s.name))
         if (b.id) s.texts[b.id] = word
         else s.name = word
         return
       }
+      case 'word': s.texts[b.id] = g.fill(b.text); return
       case 'giveItem': return g.gain(b.item, b.qty)
       case 'takeItem': return addItem(s, b.item, -b.qty)
       case 'money': s.money = Math.max(0, s.money + b.amount); return
@@ -75,7 +98,7 @@ export class Events {
         if (!b.on) { delete s.badges[b.id]; return }
         const had = s.badges[b.id]
         s.badges[b.id] = true
-        if (had) return
+        if (had || b.quiet) return
         await g.images.load(badge.icon)
         const close = g.overlay(() => ui.showcase(badge.icon))
         try { sound.play('caught'); await ui.say(`{player} received the ${badge.name}!`) } finally { close() }
@@ -84,6 +107,7 @@ export class Events {
       case 'givePokemon': {
         if (!p.species[b.species]) return
         const m = g.make(b.species, b.level, { item: b.item, shiny: b.shiny })
+        if (b.egg) { Object.assign(m, { egg: HATCH, item: '', hp: 0, friendship: 120 }); obtain(s, m); sound.play('item'); return ui.say('{player} received an egg! Carry it with you until it hatches.') }
         m.nickname = b.nickname ? g.fill(b.nickname) : ''
         const where = obtain(s, m)
         sound.play('caught')
@@ -136,16 +160,20 @@ export class Events {
         ;(s.timers ??= {})[key] = now
         return this.exec(b.then, self)
       }
-      case 'warp': return g.warp(b)
+      case 'warp': return p.maps[b.map] && g.warp(b)
       case 'move': {
         const e = this.who(b.who, self)
         if (!e) return
-        for (const d of b.steps) {
-          e.dir = d
-          if (world.tryStep(e, d).kind === 'ok') { world.begin(e, d, WALK); await g.settle(e) } else await g.wait(8)
-        }
-        return g.sync()
+        const going = this.walk(e, b.steps, !!b.through)
+        if (!b.meanwhile) return going
+        // Leaving the game stops everyone; that isn't an error.
+        this.walking.push(going.catch(() => {}))
+        return
       }
+      case 'settle': return this.settle()
+      case 'beat': if (b.on) s.beaten[b.trainer] = true; else delete s.beaten[b.trainer]; return
+      case 'cry': return g.cry(b.species)
+      case 'tile': return world.changeTile(b.x, b.y, b.cells, b.keep)
       case 'place': {
         const e = this.who(b.who, self)
         if (!e) return
@@ -171,7 +199,8 @@ export class Events {
       case 'vanish': {
         const e = this.who(b.who, self)
         if (!e) return
-        if (e.obj) { const k = world.key(e.obj); if (b.gone) s.gone[k] = true; else delete s.gone[k] }
+        e.shown = !b.gone
+        if (e.obj && !b.brief) { const k = world.key(e.obj); if (b.gone) s.gone[k] = true; else delete s.gone[k] }
         e.hidden = b.gone
         return
       }
@@ -194,7 +223,7 @@ export class Events {
       }
       case 'wait': return g.wait(frames(b.ms))
       case 'sound': sound.play(b.id); return
-      case 'music': sound.music(b.id); return
+      case 'music': sound.music(b.id === MAP_MUSIC ? world.map.music : b.id); return
       case 'credits': return g.finale()
       case 'end': this.ended = true
     }
