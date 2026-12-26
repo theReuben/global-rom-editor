@@ -56,7 +56,7 @@ async function game() {
   const zip = join(dir, 'Starter.zip'), out = join(dir, 'out')
   writeFileSync(zip, Buffer.concat(buildGame(target, readFileSync(join('desktop/runtimes', blank)), { title: 'Starter', id: 'starter-check', pack: packProject(project, usedAssets(project, files)), web, main: readFileSync('dist-desktop/game-main.cjs'), preload: readFileSync('dist-desktop/game-preload.cjs'), licences: readFileSync('dist-desktop/LICENCES.txt', 'utf8') })))
   // What each system does when the ZIP is double-clicked.
-  if (win) execFileSync('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${out}'`], { stdio: 'inherit' })
+  if (win) execFileSync('powershell', ['-NoProfile', '-Command', `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory('${zip}', '${out}')`], { stdio: 'inherit' })
   else if (mac) execFileSync('ditto', ['-xk', zip, out])
   else execFileSync('unzip', ['-q', zip, '-d', out])
   const app = win ? join(out, 'Starter', 'Starter.exe') : mac ? join(out, 'Starter.app', 'Contents', 'MacOS', 'Electron') : join(out, 'Starter', 'Play Starter.sh')
