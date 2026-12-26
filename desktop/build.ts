@@ -7,8 +7,8 @@ import { join } from 'node:path'
 const out = 'dist-desktop'
 await build({ entryPoints: ['main', 'preload', 'game-main', 'game-preload', 'smoke'].map((f) => `desktop/${f}.ts`), outdir: out, outExtension: { '.js': '.cjs' }, bundle: true, platform: 'node', format: 'cjs', target: 'node22', external: ['electron'], minify: false })
 copyFileSync('node_modules/electron/checksums.json', `${out}/checksums.json`)
-const text = (d: string) => { const f = readdirSync(d).find((n) => /^licen[cs]e/i.test(n)); return f ? readFileSync(join(d, f), 'utf8') : '' }
-writeFileSync(`${out}/LICENCES.txt`, ['@pkmn/sim', 'fflate', 'electron'].map((n) => `${n}\n${'='.repeat(n.length)}\n${text(`node_modules/${n}`)}`).join('\n\n'))
+const text = (d: string) => { const f = readdirSync(d).find((n) => /^licen[cs]e/i.test(n)); if (f) return readFileSync(join(d, f), 'utf8'); const j = JSON.parse(readFileSync(join(d, 'package.json'), 'utf8')); return `${j.license} licence. ${j.author?.name ?? j.author ?? ''} ${j.homepage ?? ''}`.trim() + '\n' }
+writeFileSync(`${out}/LICENCES.txt`, [['Game Studio', '.'], ...['@pkmn/sim', '@pkmn/sets', '@pkmn/streams', 'ts-chacha20', 'fflate', 'immer', 'react', 'react-dom', 'scheduler', 'electron'].map((n) => [n, `node_modules/${n}`])].map(([n, dir]) => `${n}\n${'='.repeat(n.length)}\n${text(dir)}`).join('\n\n'))
 
 if (process.argv.includes('--runtime')) {
   const version = JSON.parse(readFileSync('node_modules/electron/package.json', 'utf8')).version

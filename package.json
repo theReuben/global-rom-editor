@@ -2,6 +2,7 @@
   "name": "global-rom-editor",
   "private": true,
   "version": "0.1.0",
+  "license": "MIT",
   "description": "Universal all-in-one Pokémon ROM editor — edit Pokémon games in your browser with zero coding.",
   "type": "module",
   "scripts": {

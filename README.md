@@ -235,3 +235,10 @@ at load time, and only struct *shapes* live in this repository.
 Use ROMs you legally own. Share hacks as **patches** (IPS), never as full
 ROMs — the export flow makes the legal path the easy path. This project is
 not affiliated with Nintendo, Game Freak or The Pokémon Company.
+
+## Licence
+
+The code and the original starter art are under the [MIT licence](LICENSE).
+Games you make are yours; exported games include the licence notices they need.
+The licence doesn't cover anything you import, such as Pokémon, ROM content or
+community sprites, which belong to their owners.
