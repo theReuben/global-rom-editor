@@ -37,7 +37,9 @@ npm run audit:formchanges <rom.gba>   # every battle form can revert
    (`tests/fixtures.ts`) containing only public-knowledge signature bytes.
    Never commit ROMs, built or otherwise (.gitignore already blocks them).
    The same goes for emerald-expansion assets, in commits, CI artifacts and
-   screenshots; `tests/studio-import.test.ts` guards this.
+   screenshots; `tests/studio-import.test.ts` guards this. One exception, made
+   by the owner: the README guide's own screenshots, PNGs in `docs/images/`.
+   Take those by hand; CI must never make or upload them.
 4. **All edits go through `Rom` write helpers** (`src/core/rom.ts`) so
    change tracking, revert and IPS export keep working.
 5. **Data that outgrows its footprint relocates** via
