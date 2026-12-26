@@ -3,7 +3,7 @@ import { addBuilding, brush, rectCells } from '../src/engine/build'
 import { blankProject, starterProject } from '../src/starter'
 import { readFileSync } from 'node:fs'
 import { downloadUrl, systemOf } from '../src/studio/Downloads'
-import { GUIDE, nextStep, painted, type GuideFlags } from '../src/studio/guide'
+import { GUIDE, nextStep, painted, type GuideFlags } from '../src/studio/guide-steps'
 
 const none: GuideFlags = { skipped: [] }, now = (p: Parameters<typeof nextStep>[0], f = none) => nextStep(p, f)?.id
 

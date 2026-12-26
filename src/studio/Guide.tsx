@@ -1,6 +1,6 @@
 /** The panel that walks someone through their first game. It never blocks the editor. */
 import { useEffect, useSyncExternalStore } from 'react'
-import { GUIDE, nextStep, type GuideFlags } from './guide'
+import { GUIDE, nextStep, type GuideFlags } from './guide-steps'
 import { useTest } from './play'
 import { useProject } from './store'
 import { Button, Icon, IconButton } from './ui'

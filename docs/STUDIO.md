@@ -386,7 +386,7 @@ File names are set in `electron-builder.yml`; `src/studio/Downloads.tsx` and
 
 ## The first-game guide
 
-`src/studio/guide.ts` lists the steps. Each looks at the real project to tell
+`src/studio/guide-steps.ts` lists the steps. Each looks at the real project to tell
 whether it's done, so people can do them in any way or order. `at` lists the
 controls to outline (`data-g` attributes). Progress is kept per project on this
 computer, never in the project file.

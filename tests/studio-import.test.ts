@@ -371,6 +371,10 @@ describe('keeping other people’s assets out of the repository', () => {
   it('tracks no pictures, sounds, archives or packs besides the starter art and our own icon', () => {
     expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/') && f !== 'desktop/icon.png')).toEqual([])
   })
+  it('has no two files that Windows and Macs would mix up', () => {
+    const seen = new Map<string, string>()
+    for (const f of tracked.filter((f) => existsSync(f))) { const k = f.toLowerCase().replace(/\.tsx?$/, ''), was = seen.get(k); expect(was === undefined || was === f ? '' : `${was} and ${f}`).toBe(''); seen.set(k, f) }
+  })
   it('uploads nothing from workflows except the website and the studio’s installers', () => {
     for (const f of readdirSync('.github/workflows')) {
       const text = readFileSync(`.github/workflows/${f}`, 'utf8')
