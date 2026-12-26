@@ -368,8 +368,13 @@ describe('approving a version', () => {
 
 describe('keeping other people’s assets out of the repository', () => {
   const tracked = existsSync('.git') ? execFileSync('git', ['ls-files', '-co', '--exclude-standard'], { encoding: 'utf8' }).trim().split('\n') : []
-  it('tracks no pictures, sounds, archives or packs besides the starter art and our own icon', () => {
-    expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/') && f !== 'desktop/icon.png')).toEqual([])
+  it('tracks no pictures, sounds, archives or packs besides the starter art, our own icon and the guide’s screenshots', () => {
+    expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/') && f !== 'desktop/icon.png' && !/^docs\/images\/[\w-]+\.png$/.test(f))).toEqual([])
+  })
+  it('keeps the guide’s screenshots out of the website and the workflows', () => {
+    for (const f of [...readdirSync('.github/workflows').map((w) => `.github/workflows/${w}`), 'vite.config.ts', 'electron-builder.yml', 'desktop/build.ts']) expect(readFileSync(f, 'utf8'), f).not.toContain('docs/images')
+    const used = readFileSync('README.md', 'utf8')
+    for (const f of tracked.filter((f) => f.startsWith('docs/images/'))) expect(used, f).toContain(f)
   })
   it('has no two files that Windows and Macs would mix up', () => {
     const seen = new Map<string, string>()
