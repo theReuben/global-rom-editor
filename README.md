@@ -9,7 +9,7 @@ normal app for Windows, Mac or Linux. No code, and no internet needed.**
 · [Try it in your browser](https://thereuben.github.io/global-rom-editor/)
 · [Edit a ROM directly](#edit-a-rom-directly)
 
-Every picture here is from *Pokémon Frostfall*, an example game made for this
+Nearly every picture here is from *Pokémon Frostfall*, an example game made for this
 guide. Its town, blue Charizard, Aurora type, moves and trainer aren't in any
 official game. The [recipes](#recipes) show how to make things like them.
 
@@ -133,13 +133,14 @@ world** and drag them together.
 ### Choose the wild Pokémon
 
 *Example: Glimmer Pass has Snom, Galarian Ponyta, Bergmite and Hisuian Sneasel
-by day, and Hisuian Zorua at night.*
+by day, and Hisuian Zorua and Froslass at night.*
 
 1. Open the map and choose **Map settings**, then scroll to **Wild Pokémon**.
 2. Use **Add a Pokémon…**, then set its levels and how common it is.
 3. Change **Where** to set different Pokémon for night, surfing or each rod.
 
-Night Pokémon need **Day and night** switched on in **Settings → Rules**.
+Night follows the player's own clock. To darken the screen at night too, or to make
+days pass faster, change **Day and night** in **Settings → Rules**.
 
 ![Wild Pokémon settings for Glimmer Pass](docs/images/wild.png)
 
