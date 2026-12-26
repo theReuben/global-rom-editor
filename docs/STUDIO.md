@@ -373,11 +373,13 @@ installer is built and the studio opened. Only original art is used.
 
 ## Releasing the studio
 
-1. Set the new version in `package.json` (`npm version --no-git-tag-version x.y.z`) and commit it.
-2. Push the tag `vx.y.z` on that commit. `release.yml` builds and opens the
-   studio on all four systems, then publishes a pre-release with checksums.
-3. Merge to `main`. The site links to the installers for the version in
-   `package.json`, so tag before merging or the links won't work yet.
+1. Set the new version in `package.json` (`npm version --no-git-tag-version x.y.z`).
+2. Merge it to `main`. `release.yml` builds the installers, opens the studio on
+   all four systems, then tags the commit and publishes a pre-release with
+   checksums. A version that already has a release is left alone.
+
+The site links to the version in `package.json`, so for the few minutes until
+the release is up those links don't work.
 
 File names are set in `electron-builder.yml`; `src/studio/Downloads.tsx` and
 `.github/release-notes.md` use the same ones.

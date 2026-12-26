@@ -381,7 +381,7 @@ describe('keeping other people’s assets out of the repository', () => {
     const text = readFileSync('.github/workflows/release.yml', 'utf8').replace(/^\s*#.*$/gm, '')
     expect(text.match(/upload-artifact@/g)).toHaveLength(1)
     expect([...text.matchAll(/path: (release.*)/g)].map((m) => m[1])).toEqual(['release/Game-Studio-*.*'])
-    expect(text.match(/gh release .*/g)).toEqual(['gh release create "$GITHUB_REF_NAME" Game-Studio-* SHA256SUMS.txt \\'])
+    expect(text.match(/gh release .*/g)).toEqual(['gh release create "$TAG" Game-Studio-* SHA256SUMS.txt \\'])
     // Nothing that could bring somebody else's files into the build.
     expect(text).not.toMatch(/expansion|import|curl|wget|git clone|repository:|\.gba/i)
   })

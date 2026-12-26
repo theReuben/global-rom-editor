@@ -1,17 +1,44 @@
 name: Release
 
-# Builds the studio's installers for a tag such as v0.1.0, opens each one's app,
-# and puts them on the releases page. The tag has to match package.json.
+# Builds the studio's installers and opens the app on each system. On main, if
+# the version in package.json has no release yet, it then publishes them.
+# Other branches only build, to try changes to this file.
 # Everything comes from a clean checkout, so only original art goes in.
 on:
   push:
-    tags: ['v*']
+    branches: ['**']
+    paths: [package.json, electron-builder.yml, .github/workflows/release.yml, .github/release-notes.md]
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+      wanted: ${{ steps.look.outputs.wanted }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v$(node -p "require('./package.json').version")"
+          # A failed look-up stops here, so it can't be mistaken for "no release".
+          known=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<< "$known" && [ "$GITHUB_REF" = refs/heads/main ]; then wanted=no; else wanted=yes; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "wanted=$wanted" >> "$GITHUB_OUTPUT"
+          echo "$tag wanted=$wanted"
+
   build:
+    needs: check
+    if: needs.check.outputs.wanted == 'yes'
     strategy:
       matrix:
         # macos-latest is Apple silicon.
@@ -26,9 +53,6 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - name: Check the tag matches the version
-        shell: bash
-        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
       - run: npm ci
       - run: npm test
         if: runner.os == 'Linux'
@@ -46,7 +70,8 @@ jobs:
           retention-days: 3
 
   publish:
-    needs: build
+    needs: [check, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,12 +85,13 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           cd out
           rm -f ./*.blockmap
           ls -l
           for f in Game-Studio-Windows.exe Game-Studio-Mac-arm64.dmg Game-Studio-Mac-x64.dmg Game-Studio-Linux.AppImage; do test -s "$f"; done
           sha256sum Game-Studio-* > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" Game-Studio-* SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
-            --title "Game Studio ${GITHUB_REF_NAME#v} (test release)" --notes-file ../.github/release-notes.md
+          gh release create "$TAG" Game-Studio-* SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "Game Studio ${TAG#v} (test release)" --notes-file ../.github/release-notes.md
