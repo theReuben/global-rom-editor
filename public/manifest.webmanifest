@@ -1,7 +1,7 @@
 {
-  "name": "Global ROM Editor",
-  "short_name": "ROM Editor",
-  "description": "The all-in-one Pokémon ROM hacking studio. Edit Pokémon, moves, trainers, wild encounters and maps — no coding required.",
+  "name": "Game Studio",
+  "short_name": "Game Studio",
+  "description": "Make your own Pokémon-style games, or edit existing ROMs. Everything stays on your computer.",
   "start_url": "./",
   "display": "standalone",
   "background_color": "#0f1218",

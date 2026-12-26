@@ -26,7 +26,7 @@ import { discoverMaps, type Gen3MapIndex } from '../gba/mapscan'
 import { buildTrainerLocations, type TrainerLocationIndex } from '../gba/trainer-locations'
 import { buildTrainerSprites } from '../gba/trainer-sprites'
 import { buildExpansionTrainers } from '../gba/expansion-trainers'
-import { buildExpansionItems, ITEM_ENTRY } from '../gba/expansion-items'
+import { buildExpansionItems, itemStrideKnown } from '../gba/expansion-items'
 import { buildWildModule } from '../gba/wild'
 import {
   EVOLUTION_ENTRY,
@@ -195,11 +195,11 @@ export function tryBuildGen3Expansion(rom: Rom, gameName: string, platform: stri
   const itemNames = findItemNames(bytes, scan)
   let itemModule: ItemModule | null = null
   let itemOptions: SelectOption[] | null = null
-  if (itemNames && itemNames.table.stride === ITEM_ENTRY) {
-    const items = buildExpansionItems(rom, { offset: itemNames.table.base, count: itemNames.names.length })
+  if (itemNames && itemStrideKnown(bytes, itemNames.table, itemNames.names.length)) {
+    const items = buildExpansionItems(rom, { offset: itemNames.table.base, count: itemNames.names.length, stride: itemNames.table.stride })
     itemModule = items.module
     itemOptions = items.options
-    regions.push({ name: `Item data (${items.count})`, offset: items.offset, length: items.count * ITEM_ENTRY })
+    regions.push({ name: `Item data (${items.count})`, offset: items.offset, length: items.count * itemNames.table.stride })
   } else if (itemNames) {
     itemOptions = itemNames.names.map((label, value) => ({ value, label: value === 0 ? '— none —' : label || `Item #${value}` }))
     warnings.push("The item table has an unexpected entry size — item names are shown but item editing is disabled.")
@@ -733,7 +733,7 @@ export function tryBuildGen3Expansion(rom: Rom, gameName: string, platform: stri
       regions.push({
         name: `Trainer sprites (${sprites.count})`,
         offset: sprites.offset,
-        length: sprites.count * 32,
+        length: sprites.count * sprites.stride,
       })
     }
   } catch {
@@ -961,6 +961,7 @@ export function tryBuildGen3Expansion(rom: Rom, gameName: string, platform: stri
     wildModule,
     itemOptions,
     itemModule,
+    tables: { species: { base: table.base, stride: table.stride, pointers: ptr }, items: itemModule && itemNames ? { base: itemNames.table.base, stride: itemNames.table.stride } : null },
     typeChart: null,
     evolutions,
     formChanges,

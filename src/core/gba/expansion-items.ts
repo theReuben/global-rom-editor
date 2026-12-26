@@ -40,6 +40,19 @@ import { decompressGraphics } from './compress'
 import { decodeTile4bpp, readPalette } from '../tiles'
 
 export const ITEM_ENTRY = 44
+/** 1.18 added a pointer to the end (`shopCriteriaFunc`); the rest is unchanged. */
+export const ITEM_ENTRY_1_18 = 48
+
+/** The longer entry is only trusted when its last word is empty or a pointer throughout. */
+export function itemStrideKnown(bytes: Uint8Array, table: { base: number; stride: number }, count: number): boolean {
+  if (table.stride === ITEM_ENTRY) return true
+  if (table.stride !== ITEM_ENTRY_1_18) return false
+  for (let i = 0; i < count; i++) {
+    const o = table.base + i * table.stride + ITEM_ENTRY
+    if ((bytes[o] | bytes[o + 1] | bytes[o + 2] | bytes[o + 3]) !== 0 && readGbaPointer(bytes, o) === null) return false
+  }
+  return true
+}
 export const IT = {
   price: 0x00,
   secondaryId: 0x04,
@@ -113,10 +126,10 @@ function writeSharedText(
   return true
 }
 
-export function buildExpansionItems(rom: Rom, table: { offset: number; count: number }): ExpansionItems {
+export function buildExpansionItems(rom: Rom, table: { offset: number; count: number; stride?: number }): ExpansionItems {
   const bytes = rom.bytes
-  const { offset, count } = table
-  const entryAt = (id: number) => offset + id * ITEM_ENTRY
+  const { offset, count, stride = ITEM_ENTRY } = table
+  const entryAt = (id: number) => offset + id * stride
 
   const nameOf = (id: number): string => {
     const p = readGbaPointer(bytes, entryAt(id) + IT.name)
@@ -290,7 +303,7 @@ export function buildExpansionItems(rom: Rom, table: { offset: number; count: nu
         const term = rom.original.subarray(original, Math.min(original + max + 1, rom.original.length)).indexOf(0xff)
         if (term >= 0) rom.revertRange(original, term + 1)
       }
-      rom.revertRange(entryAt(id), ITEM_ENTRY)
+      rom.revertRange(entryAt(id), stride)
       refresh(id)
     },
   }
