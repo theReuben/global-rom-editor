@@ -7,6 +7,8 @@ import { starterAssets } from '../starter/files'
 import { AssetsTab } from './assets/AssetsTab'
 import { ItemsTab, MovesTab, PokemonTab, TrainersTab } from './database/Database'
 import { download, ExportDialog, fileName } from './ExportDialog'
+import { Downloads } from './Downloads'
+import { Guide, markGuide, startGuide, useGuide } from './Guide'
 import { MapsTab } from './maps/MapsTab'
 import { playFrom, useTest } from './play'
 import { StoryTab } from './Story'
@@ -32,6 +34,8 @@ function Editor() {
   const past = useStudio((s) => s.past), future = useStudio((s) => s.future)
   const testing = useTest() !== null
   const [panel, setPanel] = useState<'export' | 'problems' | null>(null)
+  const guide = useGuide(p.id)
+  useEffect(() => { if (panel === 'export') markGuide(p.id, { shared: true }) }, [panel, p.id])
   const problems = useMemo(() => checkProject(p, assets), [p, assets])
   const errors = problems.filter((x) => x.severity === 'error').length
   const start = () => { if (!p.maps[p.start.map]) return setPanel('problems'); playFrom() }
@@ -59,11 +63,13 @@ function Editor() {
       <IconButton icon="undo" label={past.length ? `Undo: ${past[past.length - 1].label} (Ctrl+Z)` : 'Nothing to undo'} disabled={!past.length} onClick={undo} />
       <IconButton icon="redo" label={future.length ? `Redo: ${future[future.length - 1].label} (Ctrl+Y)` : 'Nothing to redo'} disabled={!future.length} onClick={redo} />
       {problems.length > 0 && <Button small look="quiet" icon="warn" className={errors ? 'bad' : ''} onClick={() => setPanel('problems')}>{problems.length} {problems.length === 1 ? 'problem' : 'problems'}</Button>}
-      <Button look="primary" icon="play" title="F5" onClick={start}>Play</Button>
-      <Button icon="export" onClick={() => setPanel('export')}>Export</Button>
+      {guide?.shut && <Button small look="quiet" onClick={() => markGuide(p.id, { shut: false })}>Guide</Button>}
+      <Button look="primary" icon="play" title="F5" data-g="play" onClick={start}>Play</Button>
+      <Button icon="export" data-g="export" onClick={() => setPanel('export')}>Export</Button>
     </header>
-    <nav className="nav" aria-label="Sections">{TABS.map((t) => <button key={t.id} type="button" aria-current={tab === t.id ? 'page' : undefined} onClick={() => go(t.id)}><Icon name={t.icon} size={21} /><span>{t.name}</span></button>)}</nav>
+    <nav className="nav" aria-label="Sections">{TABS.map((t) => <button key={t.id} type="button" data-g={`nav-${t.id}`} aria-current={tab === t.id ? 'page' : undefined} onClick={() => go(t.id)}><Icon name={t.icon} size={21} /><span>{t.name}</span></button>)}</nav>
     <div className="view"><View /></div>
+    <Guide />
     {panel === 'export' && <ExportDialog onClose={() => setPanel(null)} onProblems={() => setPanel('problems')} />}
     {panel === 'problems' && <Dialog title="Problems" onClose={() => setPanel(null)}>{problems.length ? <ul className="problems">{problems.slice(0, 200).map((x, i) => <li key={i} className={x.severity}><Icon name="warn" /><span>{x.text}</span>{x.map && <Button small onClick={() => { setPanel(null); openMap(x.map!, x.object) }}>Show</Button>}</li>)}</ul> : <p>Everything looks good.</p>}</Dialog>}
     <TestPortal />
@@ -86,12 +92,15 @@ function Welcome() {
       openProject(project, assets, true)
     } catch (e) { toast((e as Error).message, { tone: 'error' }) }
   }
+  const learn = async () => { try { const p = blankProject('My first game'); startGuide(p.id); openProject(p, await starterAssets(), true) } catch (e) { toast((e as Error).message, { tone: 'error' }) } }
   const { over, props } = useDrop(importFile)
   const backup = async (x: ProjectInfo) => { try { const r = await storage.load(x.id); download(`${fileName(x.title)}.gamestudio`, packProject(r.project, r.assets)) } catch (e) { toast((e as Error).message, { tone: 'error' }) } }
   return <main className={`welcome ${over ? 'over' : ''}`} {...props}>
     <header><h1>Make your own Pokémon-style game</h1><p>Build maps, creatures and stories by dragging things into place. Everything stays on this computer.</p>
-      <div className="row"><Button look="primary" icon="plus" onClick={() => setMaking(true)}>New game</Button><FileButton icon="folder" label="Open project file" accept=".gamestudio,.zip" onFiles={importFile} /></div></header>
+      {list?.length === 0 && <button type="button" className="learn" onClick={learn}><strong>New here? Make your first game step by step</strong><small>A guide points at what to press. Takes about ten minutes, with nothing to download.</small></button>}
+      <div className="row"><Button look={list?.length === 0 ? undefined : 'primary'} icon="plus" onClick={() => setMaking(true)}>New game</Button>{list && list.length > 0 && <Button onClick={learn}>Step-by-step guide</Button>}<FileButton icon="folder" label="Open project file" accept=".gamestudio,.zip" onFiles={importFile} /></div></header>
     {list && list.length > 0 && <section><h2>Your games</h2><ul className="projects">{list.map((x) => <li key={x.id}><button type="button" className="proj" onClick={() => open(x.id)}><strong>{x.title}</strong><small>{when(x.updated)}</small></button><IconButton icon="export" label={`Save a copy of ${x.title}`} onClick={() => backup(x)} />{window.studioDesktop && <IconButton icon="folder" label={`Show files of ${x.title}`} onClick={() => window.studioDesktop!.reveal(x.id)} />}<IconButton icon="trash" label={`Delete ${x.title}`} onClick={() => setRemoving(x)} /></li>)}</ul></section>}
+    <Downloads />
     <footer><a href="./rom.html">Edit an existing ROM file instead</a></footer>
     {making && <NewGame onClose={() => setMaking(false)} />}
     {removing && <Dialog title={`Delete ${removing.title}?`} size="small" onClose={() => setRemoving(null)} actions={<><Button onClick={() => setRemoving(null)}>Keep it</Button><Button look="danger" onClick={async () => { const x = removing; setRemoving(null); try { await storage.remove(x.id) } catch (e) { toast((e as Error).message, { tone: 'error' }) } void load() }}>Delete game</Button></>}><p>This deletes the whole project from this computer. It can't be undone.</p></Dialog>}

@@ -370,3 +370,23 @@ from addresses.
 when the desktop code changes. `scripts/play-export.ts` exports the starter
 game, unzips it as that system would, plays, saves and reopens it, then the
 installer is built and the studio opened. Only original art is used.
+
+## Releasing the studio
+
+1. Set the new version in `package.json` (`npm version --no-git-tag-version x.y.z`).
+2. Merge it to `main`. `release.yml` builds the installers, opens the studio on
+   all four systems, then tags the commit and publishes a pre-release with
+   checksums. A version that already has a release is left alone.
+
+The site links to the version in `package.json`, so for the few minutes until
+the release is up those links don't work.
+
+File names are set in `electron-builder.yml`; `src/studio/Downloads.tsx` and
+`.github/release-notes.md` use the same ones.
+
+## The first-game guide
+
+`src/studio/guide-steps.ts` lists the steps. Each looks at the real project to tell
+whether it's done, so people can do them in any way or order. `at` lists the
+controls to outline (`data-g` attributes). Progress is kept per project on this
+computer, never in the project file.

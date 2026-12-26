@@ -4,7 +4,8 @@ icon: desktop/icon.png
 directories: { output: release }
 files: [dist/**, dist-desktop/**, '!dist-desktop/smoke.cjs', package.json, '!node_modules/**']
 extraResources: [{ from: desktop/runtimes, to: runtimes }]
-win: { target: nsis }
-mac: { target: dmg, category: public.app-category.developer-tools }
-linux: { executableName: game-studio, target: AppImage, category: Development }
+# The site and the release page link to these names.
+win: { target: nsis, artifactName: 'Game-Studio-Windows.${ext}' }
+mac: { target: dmg, artifactName: 'Game-Studio-Mac-${arch}.${ext}', category: public.app-category.developer-tools }
+linux: { executableName: game-studio, target: AppImage, artifactName: 'Game-Studio-Linux.${ext}', category: Development }
 publish: null
