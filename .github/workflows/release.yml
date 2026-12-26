@@ -40,6 +40,7 @@ jobs:
     needs: check
     if: needs.check.outputs.wanted == 'yes'
     strategy:
+      fail-fast: false
       matrix:
         # macos-latest is Apple silicon.
         os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
