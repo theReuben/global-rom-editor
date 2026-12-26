@@ -21,7 +21,7 @@ function sayings(l: Layout) {
   const rows = l.put(at.flatMap((p, i) => [...ptr(p), i, 0, 0, 0, 1, 0, 0, 0])), values = l.put(Array.from({ length: 5 }, (_, i) => half(i + 1)).flat())
   return l.put(Array.from({ length: 22 }, (_, g) => [...ptr([0, 18, 19, 21].includes(g) ? values : rows), 5, 0, 5, 0]).flat())
 }
-function rom(change?: (l: Layout) => void) {
+function rom(change?: (l: Layout) => void, gap: number[] = [0, 0]) {
   const l = new Layout()
   sayings(l)
   const mons = l.put(Array.from({ length: 60 }, (_, i) => [...half(1 + (i % 39)), ...half(1 + i), 0, 0, 0, 0, 0, 0, 1 + (i % 24), 0b000011, i % 25, 0, 0, 0]).flat())
@@ -32,7 +32,7 @@ function rom(change?: (l: Layout) => void) {
   l.put([0xee, 0xee, 0xee, 0xee])
   // Pictures, then classes, and nothing that also fits further on.
   l.put([...Array.from({ length: 50 }, (_, i) => i + 90), 0xee, 0xee, ...Array.from({ length: 50 }, (_, i) => i + 7), 0xee, 0xee])
-  l.put([...Array.from({ length: 30 }, (_, i) => i), 0, 0, ...Array.from({ length: 20 }, (_, i) => i + 30), ...Array.from({ length: 30 }, (_, i) => i + 100), 0, 0, ...Array.from({ length: 20 }, (_, i) => i + 130)])
+  l.put([...Array.from({ length: 30 }, (_, i) => i), ...gap, ...Array.from({ length: 20 }, (_, i) => i + 30), ...Array.from({ length: 30 }, (_, i) => i + 100), ...gap, ...Array.from({ length: 20 }, (_, i) => i + 130)])
   l.put(Array.from({ length: 7 }, (_, i) => [i + 2, i + 9, 1, 1]).flat())
   l.put(Array.from({ length: 42 }, (_, i) => (Math.floor(i / 6) === 4 ? Array(20).fill(0) : [...half(1 + (i % 39)), ...half(201), 31, 3, 255, 0, 255, 0, 0, 0, ...half(1), ...half(2), ...half(3), ...half(4)])).flat())
   l.put(Array.from({ length: 10 }, (_, r) => [4, 2, 2, 1, 2, 1, 1].flatMap((n, k) => [0, 1, 2, 3].map((j) => (j < n ? 1 + r + k + j : 0)))).flat())
@@ -49,6 +49,10 @@ describe('the Battle Frontier in a ROM', () => {
     expect(f.fighters).toHaveLength(120)
     expect(f.fighters[3]).toMatchObject({ name: 'KIM', cls: 10, pic: 93, walk: 103, before: 'Hello!', defeat: expect.stringMatching(/^Hello/) })
     expect(f.fighters[33].walk).toBe(133)
+  })
+  it('reads the lists just as well without gaps between them', () => {
+    const g = readRomFrontier(rom(undefined, []).b, names)!
+    expect([g.fighters[3].walk, g.fighters[33].walk]).toEqual([103, 133])
   })
   it('gives them six different Pokémon, trained as listed', () => {
     const t = f.fighters[0].team

@@ -29,7 +29,7 @@ export function findFrames(b: Uint8Array): { gfx: number; pal: number }[] {
     const steps = (k: 'gfx' | 'pal', d: number) => l.slice(1).filter((x, i) => x[k] - l[i][k] === d).length
     for (const n of [20, 10]) {
       if (l.length < n) continue
-      const own = l.splice(n), apart = steps('gfx', 288) >= n * 0.6 && steps('pal', 32) >= n * 0.6, turns = steps('gfx', 320) >= n * 0.8 && steps('pal', 320) >= n * 0.8
+      const own = l.splice(n), apart = steps('gfx', 288) >= n * 0.6 && steps('pal', 32) >= n * 0.6, turns = steps('gfx', 320) >= n * 0.8 && l.every((x) => x.pal === x.gfx + 288)
       // A real frame has its colours filled in, and something in every corner or edge.
       if ((apart || turns) && l.every((x) => new Set(b.subarray(x.gfx, x.gfx + 288)).size > 1 && new Set(b.subarray(x.pal, x.pal + 32)).size > 2)) return l
       l.push(...own)

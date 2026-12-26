@@ -41,7 +41,12 @@ export function findWords(b: Uint8Array): ((w: number) => { group: number; index
   return null
 }
 
-export function readRomFrontier(b: Uint8Array, k: FrontierNames): RomFrontier | null {
+export function readRomFrontier(b: Uint8Array, names: FrontierNames): RomFrontier | null {
+  // These are asked millions of times while searching, for the same few hundred numbers.
+  const once = (f: (n: number) => string) => { const had: (string | undefined)[] = []; return (n: number) => had[n] ?? (had[n] = f(n)) }
+  const k = { ...names, species: once(names.species), move: once(names.move), held: once(names.held) }
+  const pair = new Uint8Array(65536), pictured = new Uint8Array(256)
+  for (const p of names.pairs) { const [cls, pic] = p.split('.').map(Number); if (cls < 256 && pic < 256) { pair[(cls << 8) | pic] = 1; pictured[pic] = 1 } }
   /* Three hundred people: a class, a name, three sayings, and which Pokémon they choose from. */
   const person = (o: number) => o + FIGHTER <= b.length && b[o] < 128 && !b[o + 1] && !b[o + 2] && !b[o + 3] && b[o + 4] > 0xa0 && b[o + 4] < 0xff && b.subarray(o + 5, o + 12).includes(0xff) && ptr(b, o + 48) !== null
   const list = (o: number) => { const l: number[] = [], p = ptr(b, o + 48)!; for (let q = p; l.length < 1024 && u16(b, q) !== 0xffff; q += 2) l.push(u16(b, q)); return l }
@@ -87,10 +92,17 @@ export function readRomFrontier(b: Uint8Array, k: FrontierNames): RomFrontier | 
   /* Which picture and class each has: two lists of equal length, which the ordinary Trainers bear out. */
   const used = [...new Set(Array.from({ length: many }, (_, i) => b[from + i * FIGHTER]))], top = Math.max(...used)
   let pics = -1, classes = -1, least = used.length * 0.4, twice = false
-  for (let o = 0; o + top + 1 <= b.length; o += 4) for (let n = (top + 4) & ~3; n <= 160; n += 4) {
+  // Pictures no Trainer has, or the same few over and over, can't fit however far along the classes are.
+  const seen = new Int32Array(256).fill(-1), repeats = used.length - used.length * 0.9
+  const hopeless = (o: number) => {
+    let miss = 0, same = 0
+    for (let i = 0; i < used.length; i++) { const v = b[o + used[i]]; if (!pictured[v] && ++miss > least) return true; if (seen[v] === o && ++same > repeats) return true; seen[v] = o }
+    return false
+  }
+  for (let o = 0; o + top + 1 <= b.length; o += 4) if (!hopeless(o)) for (let n = top + 1; n <= 160; n++) {
     let miss = 0
-    for (const u of used) if (!k.pairs.has(`${b[o + n + u]}.${b[o + u]}`) && ++miss > least) break
-    if (miss > least || new Set(used.map((u) => b[o + u])).size < used.length * 0.9) continue
+    for (const u of used) if (!pair[(b[o + n + u] << 8) | b[o + u]] && ++miss > least) break
+    if (miss > least) continue
     // Further along the same two lists things still fit; they begin where the first pair does.
     if (miss === least && pics >= 0 && n === classes - pics && o - pics <= n) continue
     twice = miss === least && pics >= 0
@@ -100,10 +112,15 @@ export function readRomFrontier(b: Uint8Array, k: FrontierNames): RomFrontier | 
   if (twice) pics = classes = -1
   /* How they look on foot: thirty classes of men and twenty of women, then a look for each. */
   const looks = new Map<number, number>()
-  for (let o = 0; o + 104 <= b.length && !looks.size; o += 4) {
-    if (!used.includes(b[o]) || !used.includes(b[o + 1]) || !used.includes(b[o + 32]) || b[o + 30] || b[o + 31]) continue
-    const cls = [...b.subarray(o, o + 30), ...b.subarray(o + 32, o + 52)]
-    if (new Set(cls).size === 50 && used.every((u) => cls.includes(u))) [...b.subarray(o + 52, o + 82), ...b.subarray(o + 84, o + 104)].forEach((g, i) => looks.set(cls[i], g))
+  const known = new Uint8Array(256)
+  for (const u of used) known[u] = 1
+  // Some compilers round each list up to a multiple of four and some don't.
+  for (let o = 0; o + 104 <= b.length && !looks.size; o++) if (known[b[o]] && known[b[o + 1]] && known[b[o + 2]]) for (const gap of [0, 2]) {
+    if (!known[b[o + 30 + gap]] || (gap && (b[o + 30] || b[o + 31] || o & 3))) continue
+    const women = o + 30 + gap, from = women + 20, cls = [...b.subarray(o, o + 30), ...b.subarray(women, women + 20)]
+    if (new Set(cls).size !== 50 || !used.every((u) => cls.includes(u))) continue
+    ;[...b.subarray(from, from + 30), ...b.subarray(from + 30 + gap, from + 50 + gap)].forEach((g, i) => looks.set(cls[i], g))
+    break
   }
 
   const word = findWords(b)

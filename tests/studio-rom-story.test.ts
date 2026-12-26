@@ -75,16 +75,18 @@ it('older names for a routine mean the same thing', () => {
 })
 
 describe('tutors', () => {
-  const rom = (honest: boolean) => {
-    const b = new Uint8Array(0x2000), moves = [5, 14, 25, 34, 38, 68, 69, 102, 118, 135]
+  const rom = (honest: boolean, gap = 0) => {
+    const b = new Uint8Array(0x2000), moves = [5, 14, 25, 34, 38, 68, 69, 102, 118, 135, ...(gap ? [138] : [])]
     moves.forEach((m, i) => b.set(half(m), 0x400 + i * 2))
-    for (let i = 1; i < 412; i++) b.set(half(honest ? 1 + (i % 1000) : 0xffff), 0x400 + 20 + i * 2)
+    for (let i = 1; i < 412; i++) b.set(half(honest ? 1 + (i % 1000) : 0xffff), 0x400 + moves.length * 2 + gap + i * 2)
     return b
   }
   it('finds their moves by who can learn them, or not at all', () => {
     const t = findTutors(rom(true), (n) => n > 0 && n < 355)!
     expect(t.moves).toHaveLength(10)
     expect(t.of(4)).toEqual([5, 25])
+    // Eleven moves end off a multiple of four, where some compilers leave a gap.
+    expect(findTutors(rom(true, 2), (n) => n > 0 && n < 355)!.of(4)).toEqual([5, 25])
     expect(findTutors(rom(false), (n) => n > 0 && n < 355)).toBeNull()
   })
 })

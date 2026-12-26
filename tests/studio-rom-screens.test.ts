@@ -36,6 +36,10 @@ describe('screens in a ROM', () => {
     for (const turns of [false, true]) expect(findFrames(frames(turns))).toHaveLength(10)
     expect(findFrames(frames(false))[2]).toEqual({ gfx: 0x1000 + 576, pal: 0x4040 })
     expect(findFrames(frames(false, 6))).toEqual([])
+    // Evenly spaced, but the colours don't follow each picture: some other list.
+    const other = frames(true)
+    for (let i = 0; i < 10; i++) { const o = 0x200 + i * 8 + 4, v = other[o] | (other[o + 1] << 8); other[o] = (v - 0x80) & 255; other[o + 1] = (v - 0x80) >> 8 }
+    expect(findFrames(other)).toEqual([])
   })
   it('finds the places behind battles and draws them', () => {
     expect(findScenes(scenes(10))).toHaveLength(10)

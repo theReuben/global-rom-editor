@@ -47,8 +47,8 @@ function findTagTables(
   validEntry: (e: number) => boolean,
   max: number,
   anyBase = false,
-): { offset: number; tagBase: number }[] {
-  const found: { offset: number; tagBase: number }[] = []
+): { offset: number; tagBase: number; count: number }[] {
+  const found: { offset: number; tagBase: number; count: number }[] = []
   for (let o = 0; o + MIN_RUN * ENTRY <= bytes.length && found.length < max; o += 4) {
     // Tags count up from a base: 0 for pic tables, but e.g. Emerald's
     // shiny palettes start at SPECIES_SHINY_TAG (500).
@@ -69,8 +69,11 @@ function findTagTables(
       }
     }
     if (ok) {
-      found.push({ offset: o, tagBase })
-      o += MIN_RUN * ENTRY // resume past this table
+      // Resume past the whole table: its own middle looks like one with a higher base.
+      let n = MIN_RUN
+      while (o + (n + 1) * ENTRY <= bytes.length && readGbaPointer(bytes, o + n * ENTRY) !== null && (bytes[o + n * ENTRY + tagOff] | (bytes[o + n * ENTRY + tagOff + 1] << 8)) === ((tagBase + n) & 0xffff)) n++
+      found.push({ offset: o, tagBase, count: n })
+      o += n * ENTRY - 4
     }
   }
   return found
@@ -110,9 +113,12 @@ export function buildSpriteViewer(rom: Rom, speciesCount: number): SpriteViewer 
   // field). The normal table's tags start at 0; the shiny table's
   // start higher (SPECIES_SHINY_TAG = 500 in the decomps), which is
   // how the two are told apart.
-  const palTables = findTagTables(bytes, 4, () => true, 2, true)
-  const palTable = palTables.find((t) => t.tagBase === 0)?.offset ?? null
-  const shinyTable = palTables.find((t) => t.tagBase !== 0)?.offset ?? null
+  const palTables = findTagTables(bytes, 4, () => true, 8, true)
+  // Battle effects keep a long list like these too, so the shiny one
+  // must also be exactly as long as the normal one.
+  const normal = palTables.find((t) => t.tagBase === 0)
+  const palTable = normal?.offset ?? null
+  const shinyTable = palTables.find((t) => t.tagBase !== 0 && t.count === normal?.count)?.offset ?? null
 
   // Classify front vs back (see header comment).
   const rawLen = (table: number, id: number): number => {

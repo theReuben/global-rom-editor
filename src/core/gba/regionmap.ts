@@ -62,7 +62,15 @@ function nameAt(bytes: Uint8Array, off: number): string {
   // Ruby marks where the name proper ends (EXT_CTRL_CODE 0, NAME_END in charmap.txt).
   const raw = Array.from(bytes.subarray(off, off + term))
   for (let i = raw.length - 2; i >= 0; i--) if (raw[i] === 0xfc && raw[i + 1] === 0) raw.splice(i, 2)
-  return gen3DecodeText(Uint8Array.from(raw))
+  // Ruby and Sapphire share a hideout named after a slot (0xFD) that each fills with its own team.
+  const code = String.fromCharCode(...bytes.subarray(0xac, 0xaf)), teams = code === 'AXV' ? ['MAGMA', 'AQUA'] : code === 'AXP' ? ['AQUA', 'MAGMA'] : null
+  let out = '', from = 0
+  if (teams) for (let i = 0; i + 1 < raw.length; i++) if (raw[i] === 0xfd && (raw[i + 1] === 8 || raw[i + 1] === 9)) {
+    out += gen3DecodeText(Uint8Array.from(raw.slice(from, i))) + teams[raw[i + 1] - 8]
+    from = i + 2
+    i++
+  }
+  return out + gen3DecodeText(Uint8Array.from(raw.slice(from)))
 }
 
 function cleanNameFraction(bytes: Uint8Array, offset: number, count: number): number {

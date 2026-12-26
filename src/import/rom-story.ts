@@ -224,7 +224,8 @@ export class RomLines implements Lines {
         case 'animateflash': put(a[0] && this.f.commands.some((x) => x.startsWith('setflashradius')) ? a[0] * 2 - 1 : a[0]); break
         case 'setvar': put(variable(a[0]), a[1]); break
         case 'addvar': case 'subvar': put(variable(a[0]), a[1]); break
-        case 'copyvar': put(variable(a[0]), variable(a[1])); break
+        case 'copyvar': // Copying from “variable 1” is a slip in the original scripts for setting it to 1.
+          out.push(`${a[1] < 0x4000 ? 'setvar' : 'copyvar'} ${variable(a[0])}, ${a[1] < 0x4000 ? a[1] : variable(a[1])}`); break
         case 'setorcopyvar': put(variable(a[0]), value(a[1])); break
         case 'setflag': case 'clearflag': put(flag(a[0])); break
         case 'settrainerflag': case 'cleartrainerflag': put(`TRAINER_N${a[0]}`); break
@@ -498,7 +499,9 @@ export function findTutors(b: Uint8Array, known: (move: number) => boolean): { m
     const moves: number[] = []
     while (moves.length < 32 && known(u16(b, o + moves.length * 2))) moves.push(u16(b, o + moves.length * 2))
     for (let n = moves.length; n >= 8; n--) {
-      const size = n > 16 ? 4 : 2, at = (o + n * 2 + size - 1) & ~(size - 1), bits = (i: number) => (size === 4 ? u32(b, at + i * 4) : u16(b, at + i * 2))
+      const size = n > 16 ? 4 : 2, near = (o + n * 2 + size - 1) & ~(size - 1), far = (o + n * 2 + 3) & ~3
+      // Some compilers leave a gap first, which looks like a Pokémon that learns nothing. Only number 0 is one.
+      const at = far > near && u16(b, near) === 0 && u16(b, far) === 0 && u16(b, far + 2) ? far : near, bits = (i: number) => (size === 4 ? u32(b, at + i * 4) : u16(b, at + i * 2))
       let some = 0, bad = bits(0) !== 0 || new Set(moves.slice(0, n)).size !== n
       for (let i = 1; i < 252 && !bad; i++) { if (n < size * 8 && bits(i) >= 2 ** n) bad = true; if (bits(i)) some++ }
       if (!bad && some > 180) return { moves: moves.slice(0, n), of: (i) => moves.slice(0, n).filter((_, k) => at + i * size + size <= b.length && Math.floor(bits(i) / 2 ** k) % 2) }

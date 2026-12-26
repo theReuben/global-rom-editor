@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { findRegionMap, findSectionNames } from '../src/core/gba/regionmap'
+import { lz77Compress } from '../src/core/gba/lz77'
+import { buildSpriteViewer } from '../src/core/gba/sprites'
+import { Rom } from '../src/core/rom'
 import { findTrainerTable } from '../src/core/gba/trainers'
 import { itemStrideKnown } from '../src/core/gba/expansion-items'
 import { gen3EncodeText } from '../src/core/text'
@@ -111,6 +114,25 @@ describe('tables in ROMs built from the sources', () => {
     for (let i = 0; i < 110; i++) b.set([0, 0, 0, 0, ...ptr(0x1000 + i * 16)], 0x2800 + i * 8)
     expect(findRegionMap(b, [3, 80])).toMatchObject({ offset: 0x2000, count: 90 })
     expect(findRegionMap(b, [3, 95])).toBeNull()
+  })
+  it('names a hideout after the team each game puts there', () => {
+    for (const [code, team] of [['AXVE', 'MAGMA'], ['AXPE', 'AQUA']]) {
+      const b = names(120)
+      b.set([...code].map((c) => c.charCodeAt(0)), 0xac)
+      b.set([0xfd, 8, ...text(' BASE')], 0x1000 + 3 * 16)
+      for (let i = 0; i < 90; i++) b.set([1, 2, 1, 1, ...ptr(0x1000 + i * 16)], 0x2000 + i * 8)
+      expect(findRegionMap(b, [3, 80])!.name(3).toUpperCase()).toBe(`${team} BASE`)
+    }
+  })
+  it('knows shiny colours from the colours of battle effects', () => {
+    const b = new Uint8Array(0x20000), pal = (at: number, c: number) => b.set(lz77Compress(Uint8Array.from({ length: 32 }, (_, i) => (i === 2 ? c : 0))), at)
+    b.set(lz77Compress(new Uint8Array(0x800).fill(0x11)), 0x1000)
+    pal(0x3000, 1); pal(0x3100, 2); pal(0x3200, 3)
+    const list = (at: number, to: number, base: number, n: number, size?: number) => { for (let i = 0; i < n; i++) b.set([...ptr(to), ...(size ? [size & 255, size >> 8] : []), (base + i) & 255, (base + i) >> 8], at + i * 8) }
+    list(0x5000, 0x3200, 10048, 241); list(0x8000, 0x1000, 0, 300, 0x800); list(0xa000, 0x3000, 0, 300); list(0xa000 + 2400, 0x3100, 500, 300)
+    const v = buildSpriteViewer(new Rom('x.gba', b), 299)!
+    expect(v.front(250, false)!.pixels[0] >> 3).toBe(1)
+    expect(v.front(250, true)!.pixels[0] >> 3).toBe(2)
   })
   it('reads plain lists of place names only when the length fits', () => {
     const b = names(100), used = Array.from({ length: 100 }, (_, i) => 88 + i)

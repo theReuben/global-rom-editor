@@ -357,6 +357,14 @@ games never set it.
 ## Later
 Custom window icons on Windows, signed builds.
 
+
+## Two builds of every game
+Test ROM reading on both builds the decomps can make: the matching one
+(`make compare`, byte for byte the retail game, needs agbcc) and `_modern`.
+The compilers lay data out differently: only one rounds byte lists up to four,
+and tables come in another order. The imports of both should be the same apart
+from addresses.
+
 ## Checking on every system
 `.github/workflows/desktop.yml` runs on real Windows, Mac and Linux machines
 when the desktop code changes. `scripts/play-export.ts` exports the starter
