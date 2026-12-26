@@ -25,6 +25,11 @@ on:
 permissions:
   contents: read
 
+# Apple silicon Macs are scarce, so a newer push takes the place of an older one.
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   play:
     strategy:
