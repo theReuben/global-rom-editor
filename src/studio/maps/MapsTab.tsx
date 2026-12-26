@@ -46,7 +46,7 @@ export function MapsTab() {
     </aside>
     <div className="stage">
       <div className="toolbar" role="toolbar" aria-label="Map tools">
-        {TOOLS.map((t) => <button key={t.id} type="button" className={`toolbtn ${v.tool === t.id ? 'on' : ''}`} aria-pressed={v.tool === t.id} title={`${t.name} (${t.key})`} onClick={() => setTool({ tool: t.id, area: null })}><Icon name={t.icon} /><span>{t.name}</span></button>)}
+        {TOOLS.map((t) => <button key={t.id} type="button" data-g={`tool-${t.id}`} className={`toolbtn ${v.tool === t.id ? 'on' : ''}`} aria-pressed={v.tool === t.id} title={`${t.name} (${t.key})`} onClick={() => setTool({ tool: t.id, area: null })}><Icon name={t.icon} /><span>{t.name}</span></button>)}
         <span className="spring" />
         <IconButton icon="map" label="Show grid" active={v.grid} onClick={() => setTool({ grid: !v.grid })} />
         <Button small aria-label="Zoom out" disabled={v.zoom <= 0.5} onClick={() => setTool({ zoom: Math.max(0.5, v.zoom - 0.5) })}>−</Button><output aria-label="Zoom">{Math.round(v.zoom * 100)}%</output><Button small aria-label="Zoom in" disabled={v.zoom >= 6} onClick={() => setTool({ zoom: Math.min(6, v.zoom + 0.5) })}>+</Button>
@@ -57,7 +57,7 @@ export function MapsTab() {
     </div>
     <aside className="side" aria-label={object ? 'Selected object' : 'Palette'}>
       {object ? <><button type="button" className="back" onClick={() => select(null)}><Icon name="left" size={15} />Palette</button><Inspector map={map} object={object} /></> : <>
-        <div className="switcher" role="group" aria-label="Side panel"><button type="button" aria-pressed={v.panel === 'palette'} onClick={() => setTool({ panel: 'palette' })}>Build</button><button type="button" aria-pressed={v.panel === 'map'} onClick={() => setTool({ panel: 'map' })}>Map settings</button></div>
+        <div className="switcher" role="group" aria-label="Side panel"><button type="button" data-g="build" aria-pressed={v.panel === 'palette'} onClick={() => setTool({ panel: 'palette' })}>Build</button><button type="button" data-g="mapsettings" aria-pressed={v.panel === 'map'} onClick={() => setTool({ panel: 'map' })}>Map settings</button></div>
         {v.panel === 'palette' ? <Palette /> : <MapSettings map={map} />}</>}
     </aside>
     {library && <AddFromLibrary kind="maps" onClose={() => setLibrary(false)} />}

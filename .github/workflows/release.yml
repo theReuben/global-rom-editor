@@ -1,0 +1,71 @@
+name: Release
+
+# Builds the studio's installers for a tag such as v0.1.0, opens each one's app,
+# and puts them on the releases page. The tag has to match package.json.
+# Everything comes from a clean checkout, so only original art goes in.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        # macos-latest is Apple silicon.
+        os: [windows-latest, macos-latest, macos-15-intel, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check the tag matches the version
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
+      - run: npm ci
+      - run: npm test
+        if: runner.os == 'Linux'
+      - run: npm run build
+      - run: npx tsx desktop/build.ts --runtime
+      - run: npx electron-builder --publish never
+      - name: Open the studio
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a ' || '' }}npm run play:export -- --studio
+        timeout-minutes: 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: release/Game-Studio-*.*
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          pattern: installer-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd out
+          rm -f ./*.blockmap
+          ls -l
+          for f in Game-Studio-Windows.exe Game-Studio-Mac-arm64.dmg Game-Studio-Mac-x64.dmg Game-Studio-Linux.AppImage; do test -s "$f"; done
+          sha256sum Game-Studio-* > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" Game-Studio-* SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+            --title "Game Studio ${GITHUB_REF_NAME#v} (test release)" --notes-file ../.github/release-notes.md

@@ -135,3 +135,9 @@ button.frame { cursor: pointer; padding: 0 } .artcards .card[aria-pressed=true] 
 .notes .onfirst { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--dim) } .notes .onfirst input { flex: none }
 .marks { padding-top: 0 } .lookif { border-left: 3px solid var(--edge); padding-left: 10px; margin: 6px 0 }
 .kinds details { margin-top: 4px } .kinds summary { cursor: pointer; padding: 4px 3px; font-weight: 550 }
+
+.guide { position: fixed; left: 294px; bottom: 44px; z-index: 40; width: 290px; display: flex; flex-direction: column; gap: 8px; padding: 8px 8px 12px 14px; border: 1px solid var(--brand); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow) } .guide header { display: flex; align-items: center; gap: 8px } .guide small { color: var(--dim) } .guide .btn { align-self: flex-start } .guide [role=status] { font-size: 14px }
+.guide summary { cursor: pointer; font-size: 13px; color: var(--dim) } .guide ol { padding-top: 6px; font-size: 13px; color: var(--dim) } .guide li { display: flex; align-items: center; gap: 6px; padding: 2px 0 } .guide li svg { visibility: hidden } .guide li.now { color: var(--text); font-weight: 600 } .guide li.now svg, .guide li.ok svg { visibility: visible; color: var(--brand) }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.downloads { display: flex; flex-direction: column; gap: 10px } .downloads a.btn { text-decoration: none; color: inherit } .downloads .hint a { color: var(--brand) }
+.learn { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; width: 100%; padding: 16px 18px; border: 0; border-radius: 12px; background: var(--brand); color: var(--on-brand); text-align: left; font-size: 16px } .learn:hover { background: var(--brand-hi) } .learn small { font-size: 13px }

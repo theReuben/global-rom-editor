@@ -371,10 +371,18 @@ describe('keeping other people’s assets out of the repository', () => {
   it('tracks no pictures, sounds, archives or packs besides the starter art and our own icon', () => {
     expect(tracked.filter((f) => /\.(png|gif|jpe?g|webp|bmp|pal|ogg|mp3|wav|mid|flac|zip|7z|gba|gbc?|nds|gamepack|gamestudio|pack|smol|4bpp)$/i.test(f) && !f.startsWith('src/starter/assets/') && f !== 'desktop/icon.png')).toEqual([])
   })
-  it('uploads nothing from workflows except the website', () => {
+  it('uploads nothing from workflows except the website and the studio’s installers', () => {
     for (const f of readdirSync('.github/workflows')) {
       const text = readFileSync(`.github/workflows/${f}`, 'utf8')
-      expect([...text.matchAll(/uses:\s*(\S*(?:upload|cache|release)\S*)/g)].map((m) => m[1]).filter((u) => !(f === 'ci.yml' && u.startsWith('actions/upload-pages-artifact@')))).toEqual([])
+      expect([...text.matchAll(/uses:\s*(\S*(?:upload|cache|release)\S*)/g)].map((m) => m[1]).filter((u) => !(f === 'ci.yml' && u.startsWith('actions/upload-pages-artifact@')) && !(f === 'release.yml' && u.startsWith('actions/upload-artifact@')))).toEqual([])
     }
+  })
+  it('makes installers only from a clean checkout, and publishes nothing else', () => {
+    const text = readFileSync('.github/workflows/release.yml', 'utf8').replace(/^\s*#.*$/gm, '')
+    expect(text.match(/upload-artifact@/g)).toHaveLength(1)
+    expect([...text.matchAll(/path: (release.*)/g)].map((m) => m[1])).toEqual(['release/Game-Studio-*.*'])
+    expect(text.match(/gh release .*/g)).toEqual(['gh release create "$GITHUB_REF_NAME" Game-Studio-* SHA256SUMS.txt \\'])
+    // Nothing that could bring somebody else's files into the build.
+    expect(text).not.toMatch(/expansion|import|curl|wget|git clone|repository:|\.gba/i)
   })
 })

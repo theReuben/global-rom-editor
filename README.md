@@ -20,6 +20,13 @@ Mac or Linux. Or edit an existing ROM. No code, and no internet needed.**
   to your game for you. None of those files are part of this repository.
 - Export a standalone app that players just open.
 
+**[Download the test version](https://github.com/theReuben/global-rom-editor/releases)**
+for Windows, Mac or Linux. It isn't signed yet, so your computer will warn you
+the first time; the release page says how to open it. New here? Choose **Make
+your first game step by step**.
+
+To run it from source instead:
+
 ```bash
 npm ci
 npx install-electron   # first time only
