@@ -6,7 +6,7 @@
 export type Tok = string
 type Macro = { params: string[] | null; body: Tok[] }
 
-const TOKEN = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|(?:0[xX][0-9a-fA-F]+|\d+\.\d+|\d+)[uUlLfF]*|##|<<|>>|<=|>=|==|!=|&&|\|\||\.\.\.|[^\s]/g
+const TOKEN = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[A-Za-z_]\w*|\d+\.\d+[fF]?|\d\w*|##|<<=|>>=|<<|>>|<=|>=|==|!=|&&|\|\||->|\+\+|--|[-+*\/%&|^]=|\.\.\.|[^\s]/g
 export const tokens = (s: string): Tok[] => s.match(TOKEN) ?? []
 const isName = (t: Tok | undefined) => t !== undefined && /^[A-Za-z_]/.test(t)
 
@@ -16,6 +16,10 @@ export const clean = (s: string) =>
 
 export class Cpp {
   macros = new Map<string, Macro>()
+  /** Finds an included file; without it, includes are skipped. A file is read again only if it has no guard of its own. */
+  include?: (name: string) => string | null
+  /** Told about each name as it's defined. */
+  defined?: (name: string) => void
   define(name: string, body = '1') { this.macros.set(name, { params: null, body: tokens(body) }) }
 
   /** Runs one file and returns its tokens with macros applied. */
@@ -42,7 +46,11 @@ export class Cpp {
         const m = /^(\w+)(\(([^)]*)\))?\s*(.*)$/.exec(rest)
         if (!m) continue
         if (this.macros.has(m[1])) flush()
+        this.defined?.(m[1])
         this.macros.set(m[1], { params: m[2] === undefined ? null : m[3].split(',').map((s) => s.trim()).filter(Boolean), body: tokens(m[4]) })
+      } else if (live() && word === 'include' && this.include) {
+        const inner = this.include(/["<]([^">]+)[">]/.exec(rest)?.[1] ?? '')
+        if (inner !== null) { flush(); for (const t of this.run(inner)) out.push(t) }
       } else if (live() && word === 'undef') { flush(); this.macros.delete(rest.trim()) }
     }
     flush()
@@ -62,9 +70,18 @@ export class Cpp {
       if (m.params) {
         if (input[i + 1] !== '(') { out.push(t); continue }
         const end = closing(input, i + 1), args = split(input.slice(i + 2, end))
-        const at = (n: string) => (n === '__VA_ARGS__' ? (m.params!.includes('...') ? join(args.slice(m.params!.indexOf('...'))) : null) : m.params!.includes(n) ? (args[m.params!.indexOf(n)] ?? []) : null)
+        const ready = new Map<string, Tok[]>()
+        const raw = (n: string) => (n === '__VA_ARGS__' ? (m.params!.includes('...') ? join(args.slice(m.params!.indexOf('...'))) : null) : m.params!.includes(n) ? (args[m.params!.indexOf(n)] ?? []) : null)
+        // What's handed over is worked out first, except next to # and ##.
+        const at = (n: string) => { let r = ready.get(n); if (!r) { const a = raw(n); if (!a) return null; r = this.expand(a, hidden); ready.set(n, r) } return r }
         const made: Tok[] = []
-        body.forEach((b, k) => { if (b === '##') return; const a = at(b) ?? [b]; if (body[k - 1] === '##' && made.length && a.length) { made[made.length - 1] += a[0]; made.push(...a.slice(1)) } else made.push(...a) })
+        for (let o = body.indexOf('__VA_OPT__'); o >= 0; o = body.indexOf('__VA_OPT__')) { const e = closing(body, o + 1); body = [...body.slice(0, o), ...(raw('__VA_ARGS__')?.length ? body.slice(o + 2, e) : []), ...body.slice(e + 1)] }
+        body.forEach((b, k) => {
+          if (b === '##' || (b === '#' && raw(body[k + 1] ?? ''))) return
+          if (body[k - 1] === '#' && raw(b)) { made.push(JSON.stringify(raw(b)!.join(' '))); return }
+          const pasted = body[k - 1] === '##' || body[k + 1] === '##', a = (pasted ? raw(b) : at(b)) ?? [b]
+          if (body[k - 1] === '##' && made.length && a.length && !(b === '__VA_ARGS__' && made[made.length - 1] === ',')) { made[made.length - 1] += a[0]; made.push(...a.slice(1)) } else if (b === '__VA_ARGS__' && !a.length && body[k - 1] === '##' && made[made.length - 1] === ',') made.pop(); else made.push(...a)
+        })
         body = made
         i = end
       }

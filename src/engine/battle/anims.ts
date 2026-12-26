@@ -1,5 +1,7 @@
 /** What moves look like: short lists of effects, ready-made for every type, that makers can change. */
-import type { AnimShape, AnimStep, MoveAnim, MoveCategory, Project } from '../project'
+import { Dex } from '@pkmn/sim'
+import type { AnimShape, AnimStep, Clip, MoveAnim, MoveCategory, Project } from '../project'
+import { ClipPlay } from './clips'
 
 type Ctx = CanvasRenderingContext2D
 type Point = [number, number]
@@ -27,7 +29,7 @@ export const SHAPES: { id: AnimShape; name: string }[] = [
 export const EFFECTS: { id: AnimStep['do']; name: string; frames: number; where?: boolean; shapes?: boolean; color?: boolean }[] = [
   { id: 'lunge', name: 'Dash forward', frames: 16 }, { id: 'throw', name: 'Throw across', frames: 28, shapes: true, color: true }, { id: 'beam', name: 'Beam', frames: 34, color: true }, { id: 'burst', name: 'Burst', frames: 20, where: true, shapes: true, color: true },
   { id: 'fall', name: 'Fall from above', frames: 34, where: true, shapes: true, color: true }, { id: 'rise', name: 'Rise up', frames: 34, where: true, shapes: true, color: true }, { id: 'swirl', name: 'Swirl around', frames: 40, where: true, shapes: true, color: true }, { id: 'slash', name: 'Slashes', frames: 18, where: true, color: true },
-  { id: 'rings', name: 'Rings', frames: 30, where: true, color: true }, { id: 'glow', name: 'Glow', frames: 26, where: true, color: true }, { id: 'shake', name: 'Shake the ground', frames: 26 }, { id: 'flash', name: 'Light up the screen', frames: 20, color: true }, { id: 'wait', name: 'Wait', frames: 12 },
+  { id: 'rings', name: 'Rings', frames: 30, where: true, color: true }, { id: 'glow', name: 'Glow', frames: 26, where: true, color: true }, { id: 'shake', name: 'Shake the ground', frames: 26 }, { id: 'flash', name: 'Light up the screen', frames: 20, color: true }, { id: 'move', name: 'Another move’s animation', frames: 60 }, { id: 'wait', name: 'Wait', frames: 12 },
 ]
 export const effectOf = (s: AnimStep) => EFFECTS.find((e) => e.id === s.do) ?? EFFECTS[EFFECTS.length - 1]
 
@@ -76,7 +78,12 @@ export function animFor(p: Project, m: { id: string; type: string; category: Mov
   const kind = p.anims?.[animKey(m.type, m.category)]
   if (p.anims?.[m.id]) return p.anims[m.id]
   if (kind) return kind
-  const like = p.moves[m.id]?.basedOn ?? m.id
+  return original(p, m)
+}
+/** What it looks like when the maker hasn't changed anything. */
+export function original(p: Project, m: { id: string; type: string; category: MoveCategory; aimed?: boolean }): MoveAnim {
+  const like = p.moves[m.id]?.basedOn ?? m.id, clip = p.plainAnims ? undefined : p.clips?.[m.id] ?? p.clips?.[like]
+  if (clip) return { steps: [{ do: 'move', move: clip.id }] }
   for (const [name, make] of NAMED) if (name.test(like)) { const a = make(m.type, m.category); if (a) return a }
   // A status move meant for the opponent shows on them.
   if (m.category === 'Status' && m.aimed) { const k = say(m.type); return { steps: [step('throw', { shape: k.shape, color: k.color, light: k.light, count: 5, frames: 30, sound: k.sound }), step('glow', { on: 'target', color: k.color, together: true }), step('swirl', { on: 'target', shape: 'dot', color: k.color, light: k.light, count: 6, frames: 30 })] } }
@@ -84,10 +91,47 @@ export function animFor(p: Project, m: { id: string; type: string; category: Mov
 }
 export const animPictures = (p: Project) => Object.values(p.anims ?? {}).flatMap((a) => a.steps.map((s) => (s.shape === 'picture' ? (p.art?.[s.image ?? '']?.file ?? '') : '')))
 
+/* ------------------------------------------- one move made from others */
+
+/** A step with whatever it borrows found: a recording, or another list of steps. */
+export interface Cast extends AnimStep { clip?: Clip; inner?: { steps: Cast[] } }
+export const about = (p: Project, id: string) => { const own = p.moves[id], m = Dex.moves.get(own?.basedOn ?? id); return { id, type: own?.type ?? (m.exists ? m.type : 'Normal'), category: (own?.category ?? (m.exists ? m.category : 'Physical')) as MoveCategory, aimed: m.target !== 'self' } }
+const paler = (hex: string) => `#${[1, 3, 5].map((i) => Math.round(255 - (255 - parseInt(hex.slice(i, i + 2), 16)) * 0.45).toString(16).padStart(2, '0')).join('')}`
+/** Follows every borrowed animation to what it's made of. `key` is the move being shown: borrowing from itself means the original. */
+export function cast(p: Project, a: MoveAnim, key = '', seen: ReadonlySet<string> = new Set()): { steps: Cast[] } {
+  const known = new Set([...seen, key])
+  return { steps: a.steps.map((s): Cast => {
+    if (s.do !== 'move' || !s.move) return s
+    const mine = known.has(s.move) ? undefined : p.anims?.[s.move]
+    if (!mine && p.clips?.[s.move]) return { ...s, clip: p.clips[s.move] }
+    const { steps } = cast(p, mine ?? original(p, about(p, s.move)), s.move, known)
+    return { ...s, inner: { steps: steps.map((x) => restyle(x, s)) } }
+  }) }
+}
+function restyle(x: Cast, s: AnimStep): Cast {
+  const y: Cast = { ...x }
+  if (s.color && x.color) { y.color = s.color; if (x.light) y.light = paler(s.color) }
+  if (s.color && x.do === 'move') y.color = s.color
+  if (s.size && x.do !== 'lunge') y.size = (x.size ?? 1) * s.size
+  if (s.quiet) { y.sound = undefined; y.quiet = true }
+  if (s.still) { y.still = true; if (x.do === 'lunge') y.do = 'wait' }
+  if (x.inner) y.inner = { steps: x.inner.steps.map((z) => restyle(z, s)) }
+  return y
+}
+/** The files an animation needs before it can be drawn. */
+export const castFiles = (a: { steps: Cast[] }): string[] => a.steps.flatMap((s) => (s.clip ? [...s.clip.pics.map((x) => x.file), ...s.clip.backs] : s.inner ? castFiles(s.inner) : []))
+/** How long one step lasts when nobody has said. */
+export const naturalFrames = (s: Cast): number => (s.clip ? Math.max(1, (s.to ?? s.clip.frames) - (s.from ?? 0)) : s.inner ? lengthOf(s.inner) : effectOf(s).frames)
+export const lengthOf = (a: { steps: Cast[] }) => Math.max(1, groupsOf(a).reduce((n, g) => n + Math.max(...g.map(framesOf)), 0))
+
 /* -------------------------------------------------------- showing them */
 
 interface Bit { x: number; y: number; vx: number; vy: number; g: number; life: number; full: number; s: AnimStep; size: number }
-export interface Body { dx: number; dy: number; tint?: { color: string; much: number } }
+export interface Body {
+  dx: number; dy: number; tint?: { color: string; much: number }
+  /** Turned or stretched about its middle, and how solid. */
+  pose?: { m: [number, number, number, number] | null; alpha: number }
+}
 export interface Stage {
   W: number
   /** How far down the field goes. */
@@ -97,23 +141,43 @@ export interface Stage {
   bodies: { user: Body; target: Body }
   play(sound: string): void
   picture(id: string): ImageBitmap | null
+  /** For recordings: a file, a picture by its file, one of the two drawn about its middle, and its voice. */
+  tape?(file: string): Uint8Array | null
+  sheet?(file: string): ImageBitmap | null
+  twin?(c: Ctx, who: 'user' | 'target'): void
+  cry?(who: 'user' | 'target'): void
 }
+/** The same stage with the two sides' parts exchanged. */
+const turned = (st: Stage): Stage => { const o = (w: 'user' | 'target') => (w === 'user' ? 'target' : 'user'); return { ...st, user: st.target, target: st.user, bodies: { user: st.bodies.target, target: st.bodies.user }, twin: (c, w) => st.twin?.(c, o(w)), cry: (w) => st.cry?.(o(w)) } }
 /** Steps that begin at the same moment. */
-export function groupsOf(a: MoveAnim): AnimStep[][] {
-  const out: AnimStep[][] = [[]]
+export function groupsOf<S extends AnimStep>(a: { steps: S[] }): S[][] {
+  const out: S[][] = [[]]
   for (const s of a.steps) { out[out.length - 1].push(s); if (!s.together) out.push([]) }
   return out.filter((g) => g.length)
 }
-export const framesOf = (s: AnimStep) => Math.max(1, s.frames ?? effectOf(s).frames)
+export const framesOf = (s: Cast): number => Math.max(1, s.frames ?? naturalFrames(s))
 
 export class Effects {
   private bits: Bit[] = []
+  private plays: ClipPlay[] = []
   private layers: ((c: Ctx) => void)[] = []
   private light: { color: string; much: number } | null = null
   shake = 0
 
   /** Sets up a step; the answer moves it along, from 0 to 1. */
-  begin(s: AnimStep, st: Stage): (k: number) => void {
+  begin(s: Cast, st: Stage): (k: number) => void {
+    if (s.do === 'move') {
+      if (s.back) st = turned(st)
+      if (s.clip) {
+        const play = new ClipPlay(s.clip, s, st)
+        this.plays.push(play)
+        return (k) => { play.go(k); if (k >= 1) this.plays = this.plays.filter((x) => x !== play) }
+      }
+      // A list of steps inside a step, played at whatever speed it was given.
+      let from = 0
+      const inside = groupsOf(s.inner ?? { steps: [] }).map((g) => { const at = from; from += Math.max(...g.map(framesOf)); return { at, steps: g.map((x) => ({ x, n: framesOf(x), go: null as ((k: number) => void) | null, over: false })) } })
+      return (k) => { const now = k * from; for (const g of inside) if (now > g.at || k >= 1) for (const y of g.steps) if (!y.over) { y.go ??= this.begin(y.x, st); const q = Math.min(1, (now - g.at) / y.n); y.go(q); y.over = q >= 1 } }
+    }
     if (s.sound) st.play(s.sound)
     const dir = st.target[0] >= st.user[0] ? 1 : -1, up = 26, on = s.on ?? 'target', me = st.bodies[s.do === 'lunge' ? 'user' : on]
     const [ux, uy] = st.user, [tx, ty] = st.target, [x, y] = on === 'user' ? st.user : st.target, count = s.count ?? 10, size = s.size ?? 1, color = s.color ?? '#ffffff', light = s.light ?? '#ffffff'
@@ -153,15 +217,19 @@ export class Effects {
       default: return () => {}
     }
   }
+  /** What goes behind both Pokémon (2), or only behind yours (1). */
+  under(c: Ctx, where: 1 | 2) { for (const p of this.plays) if (p.on) p.draw(c, where) }
   /** Moves everything on by a frame and draws it. */
   draw(c: Ctx, st: Stage) {
+    for (const p of this.plays) if (p.on) p.draw(c, 0)
     for (const f of this.layers.splice(0)) f(c)
     this.bits = this.bits.filter((b) => b.life-- > 0)
     for (const b of this.bits) { this.shape(c, b.s, b.x, b.y, b.size, st, b.life / b.full); b.x += b.vx; b.y += b.vy; b.vy += b.g }
     if (this.light) { c.save(); c.globalAlpha = this.light.much; c.fillStyle = this.light.color; c.fillRect(-4, 0, st.W + 8, st.H); c.restore() }
   }
+  stopClips() { this.plays = [] }
   get busy() { return this.bits.length > 0 }
-  clear() { this.bits = []; this.layers = []; this.light = null; this.shake = 0 }
+  clear() { this.bits = []; this.plays = []; this.layers = []; this.light = null; this.shake = 0 }
 
   private shape(c: Ctx, s: AnimStep, x: number, y: number, size: number, st: Stage, left = 1) {
     const color = s.color ?? '#ffffff', light = s.light ?? '#ffffff', k = Math.max(1, Math.round(size)), art = ART[s.shape ?? 'dot']
@@ -177,14 +245,15 @@ export class Effects {
 const spread = (i: number, n: number) => (((i * 7919 + 13) % 97) / 48.5 - 1) * n
 
 /** Plays a whole animation. `run` calls back over a number of frames, with 0 to 1. */
-export async function playAnim(a: MoveAnim, st: Stage, fx: Effects, run: (frames: number, f: (k: number) => void) => Promise<void>) {
+export async function playAnim(a: { steps: Cast[] }, st: Stage, fx: Effects, run: (frames: number, f: (k: number) => void) => Promise<void>) {
   try {
     for (const g of groupsOf(a)) {
       const all = Math.max(...g.map(framesOf)), steps = g.map((s) => ({ go: fx.begin(s, st), n: framesOf(s), over: false }))
       await run(all, (k) => { for (const x of steps) if (!x.over) { const q = Math.min(1, (k * all) / x.n); x.go(q); x.over = q >= 1 } })
     }
   } finally {
-    for (const b of Object.values(st.bodies)) { b.dx = 0; b.dy = 0; b.tint = undefined }
+    for (const b of Object.values(st.bodies)) { b.dx = 0; b.dy = 0; b.tint = undefined; b.pose = undefined }
     fx.shake = 0
+    fx.stopClips()
   }
 }

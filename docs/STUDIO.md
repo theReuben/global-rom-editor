@@ -335,8 +335,24 @@ clock when sound is on. Shots snap to the tempo, read from imported songs.
 ## Move animations
 `engine/battle/anims.ts`: an animation is a list of steps (throw, beam, burst…).
 A move uses its own (`project.anims[move]`), else the maker's for its type and
-kind (`Fire/Special`), else a ready-made one by name or type. Screen flashes
+kind (`Fire/Special`), else the original
+recording for it or the move it's based on (`project.clips`, unless `plainAnims`),
+else a ready-made one by name or type. Screen flashes
 swell once and stay below half strength; players can turn effects off.
+
+A `move` step plays another move's animation, with its own colours, speed, size,
+stretch and sides. `cast` follows those to what they're made of; a move borrowing
+from itself gets the original, so it can't go round in circles.
+
+**Recordings.** `import/anims.ts` runs emerald-expansion's own animation code and
+writes down where every picture is, frame by frame, once from each side.
+`c-machine.ts` is a small C interpreter (no `eval`), `gas.ts` assembles the
+scripts, `cpp.ts` handles the macros. `engine/battle/clips.ts` stores and plays
+them. Not recorded: waves that bend a picture line by line, and Power Shift and
+Triple Arrows, which never finish. ROMs don't provide recordings. Screens fade no
+faster than a sixteenth per frame, slower than the original, because quick
+flashes can hurt people. Changing which files the importer reads changes `content`
+in `community/emerald-expansion.json`: work it out again for both versions.
 
 ## Testing
 The test window can turn off walls or battles (`PlayOptions.testing`). Exported

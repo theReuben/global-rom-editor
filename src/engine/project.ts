@@ -815,13 +815,17 @@ export interface Project {
   opening?: Opening
   /** Changed move animations, by move or by `Type/Category`. */
   anims?: Record<string, MoveAnim>
+  /** Recorded animations, by the move they were made for. */
+  clips?: Record<string, Clip>
+  /** Moves nobody has changed use the studio's own animations, even where there's a recording. */
+  plainAnims?: boolean
   credits: Credit[]
   packs?: Record<string, PackUse>
 }
 
 export type AnimShape = 'dot' | 'flame' | 'drop' | 'bolt' | 'leaf' | 'rock' | 'ice' | 'star' | 'bubble' | 'feather' | 'wisp' | 'heart' | 'note' | 'fist' | 'picture'
 export interface AnimStep {
-  do: 'lunge' | 'throw' | 'beam' | 'burst' | 'fall' | 'rise' | 'swirl' | 'slash' | 'rings' | 'glow' | 'shake' | 'flash' | 'wait'
+  do: 'lunge' | 'throw' | 'beam' | 'burst' | 'fall' | 'rise' | 'swirl' | 'slash' | 'rings' | 'glow' | 'shake' | 'flash' | 'wait' | 'move'
   on?: 'user' | 'target'
   shape?: AnimShape
   /** Artwork, for the shape `picture`. */
@@ -836,6 +840,28 @@ export interface AnimStep {
   back?: boolean
   /** The next one starts with this one, instead of after it. */
   together?: boolean
+  /** For `move`: whose animation, which frames of it, and what's different about it. */
+  move?: string
+  from?: number
+  to?: number
+  /** New colours for single pictures in it, by name. */
+  tones?: Record<string, string>
+  hide?: string[]
+  quiet?: boolean
+  /** Leaves the Pokémon where they are. */
+  still?: boolean
+}
+/** A move animation recorded from another game: what each picture does, frame by frame. */
+export interface Clip {
+  id: string
+  name: string
+  /** The recording itself, squeezed. */
+  file: string
+  frames: number
+  /** Each a column of cells, one above the other. */
+  pics: { file: string; name: string; w: number; h: number }[]
+  backs: string[]
+  sounds: string[]
 }
 export interface MoveAnim { steps: AnimStep[] }
 /** Where a picture is: its middle in hundredths of the screen, then size and how solid it is, in percent. */

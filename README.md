@@ -189,11 +189,19 @@ You can change the official match-ups here too.
 1. In **Moves → Your own moves**, choose **New move**.
 2. Under **Extra effect**, pick an existing move to behave like. Then set your
    own type, power, accuracy and PP.
-3. In **Animations**, pick the move and build its animation from steps. Aurora
-   Breath is a glow, a beam, rings and a burst of ice.
-4. Add the move to a Pokémon's **Moves learned**.
+3. Choose **Give it an animation**, then **Start empty**.
+4. Under **Add a move's animation…**, pick any existing move. Give it a new
+   colour, change its size or speed, or use only part of it. Add as many as you
+   like, one after another or at the same time. Aurora Breath is a green Ice Beam
+   and a violet Flamethrower together.
+5. Choose **Add an effect** for simpler things, such as a glow or shaking ground.
+6. Add the move to a Pokémon's **Moves learned**.
 
 ![Building the Aurora Breath animation](docs/images/animation.png)
+
+The original animations come with the emerald-expansion assets. If you added
+those before this was possible, add them again, then choose **Review update** in
+your game. Without them, you can still build from the studio's own animations.
 
 ### Invent an ability
 

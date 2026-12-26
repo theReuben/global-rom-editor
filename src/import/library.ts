@@ -3,7 +3,7 @@ import { FIRST_WORDS } from './extras'
 import { conditions, joins, joinUp, walkBlocks, wildLists, type Condition, type Assets, type Block, type GameMap, type Moment, type Project, type SharedEvent } from '../engine/project'
 import type { Pack, PackFiles } from './pack'
 
-export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'abilities', 'tilesets', 'audio', 'art', 'maps', 'events'] as const
+export const KINDS = ['species', 'characters', 'trainers', 'items', 'moves', 'abilities', 'tilesets', 'audio', 'art', 'clips', 'maps', 'events'] as const
 export type Kind = (typeof KINDS)[number]
 export type Picks = Partial<Record<Kind, Iterable<string>>>
 type Table = Record<string, any>
@@ -145,6 +145,7 @@ export function withNeeds(pack: Pack, picks: Picks): Map<Kind, Set<string>> {
         if (o.kind === 'character') add('items', o.patch?.item)
       }
     }
+    if (k === 'clips') for (const x of pack.clips![id].sounds) add('audio', x)
     if (k === 'events') for (const [w, i] of wants(pack.events![id].script)) add(w, i)
   }
   for (const k of KINDS) for (const id of picks[k] ?? []) add(k, id)
@@ -181,7 +182,7 @@ export function addFromPack(project: Project, pack: Pack, files: PackFiles, pick
   const story = !!pack.story && (how.story || !!project.packs?.[pack.id]?.story)
   if (story) pack = told(pack)
   const begin = story && how.begin ? pack.story!.start : undefined
-  if (begin) picks = { ...picks, maps: [...(picks.maps ?? []), begin.map!], events: [...(picks.events ?? []), begin.intro!] }
+  if (begin) picks = { ...picks, maps: [...(picks.maps ?? []), begin.map!], clips: Object.keys(pack.clips ?? {}), events: [...(picks.events ?? []), begin.intro!] }
   if (story && picks.maps) {
     // People who can be called come along with whatever makes them callable.
     const on = new Set<string>()

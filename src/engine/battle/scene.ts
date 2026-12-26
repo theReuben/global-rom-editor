@@ -9,7 +9,7 @@ import { badge, frameOf, hpBar, INK, panel, shade, SOFT, statusBadge } from '../
 import { expProgress, type Status } from './formulas'
 import { monName, monStats, type Mon } from './mon'
 import type { Talk } from '../friends'
-import { animFor, animPictures, Effects, playAnim, type Stage } from './anims'
+import { animFor, animPictures, cast, castFiles, Effects, playAnim, type Body, type Stage } from './anims'
 import { BattleSession, type Action, type BattleEvent, type BattleSetup, type Power, type Result, type Who } from './session'
 
 interface Fighter { /** Colour of its Tera type, and how big Dynamax made it. */ tera: string; big: number; mon: Mon | null; hp: number; max: number; level: number; status: Status; dx: number; dy: number; scale: number; alpha: number; white: number; exp: number; tint?: { color: string; much: number }; shown: boolean; look: string; key: string }
@@ -369,8 +369,10 @@ export class BattleScene {
         const [who, n] = e.at ?? [e.who === 'you' ? 'foe' : 'you', 0], own = who === e.who && n === e.slot, there = this.f(who, n)
         // Something that only involves the user still needs an opponent to aim at.
         const over: Who = e.who === 'you' ? 'foe' : 'you', aim = own ? this.spot(over) : this.spot(who, n)
-        const st: Stage = (this.stage = { W: g.W, H: g.H - 48, user: [x, y], target: aim, bodies: { user: f, target: own ? this.f(over) : there }, play: (id) => g.sound.play(id), picture: (id) => g.images.get(artFile(g.p, id)) })
-        await playAnim(animFor(g.p, { id: e.move, type: e.type, category: e.category as MoveCategory, aimed: !!e.at && !own }), st, this.fx, (frames, go) => this.tween(frames, go))
+        const st: Stage = (this.stage = { W: g.W, H: g.H - 48, user: [x, y], target: aim, bodies: { user: f, target: own ? this.f(over) : there }, play: (id) => g.sound.play(id), picture: (id) => g.images.get(artFile(g.p, id)), tape: (file) => g.assets.get(file) ?? null, sheet: (file) => g.images.get(file), twin: (c, w) => this.twin(c, ...(w === 'user' ? [e.who, e.slot] as const : own ? [over, 0] as const : [who, n] as const)), cry: (w) => { const m = w === 'user' ? f : there; g.cry(m.look || m.mon?.species || '') } })
+        const show = cast(g.p, animFor(g.p, { id: e.move, type: e.type, category: e.category as MoveCategory, aimed: !!e.at && !own }), e.move)
+        await g.images.all(castFiles(show))
+        await playAnim(show, st, this.fx, (frames, go) => this.tween(frames, go))
         return
       }
       case 'hp': {
@@ -517,8 +519,10 @@ export class BattleScene {
       }
     }
     for (const p of this.portraits) { const i = this.g.images.get(p.path); if (i) c.drawImage(i, Math.round(p.x), Math.round(field * 0.57) - i.height) }
+    if (this.stage) this.fx.under(c, 2)
     for (const n of spots) this.sprite('foe', n)
     if (this.ball) this.drawBall()
+    if (this.stage) this.fx.under(c, 1)
     for (const n of [...spots].reverse()) this.sprite('you', n)
     this.sparks = this.sparks.filter((s) => s.life-- > 0)
     for (const s of this.sparks) { c.fillStyle = s.color; c.fillRect(Math.round(s.x), Math.round(s.y), s.size, s.size); s.x += s.vx; s.y += s.vy; s.vy += s.g }
@@ -548,9 +552,18 @@ export class BattleScene {
     return out.slice(-2)
   }
 
-  private sprite(w: Who, slot: number) {
+  /** One of the Pokémon again, about its middle, for moves that copy it. */
+  private twin(c: CanvasRenderingContext2D, w: Who, slot: number) {
     const f = this.f(w, slot)
     if (!f.shown || !f.mon) return
+    const s = this.g.p.species[f.look || f.mon.species].sprites, path = w === 'you' ? (f.mon.shiny && s.shinyBack) || s.back : (f.mon.shiny && s.shinyFront) || s.front, img = this.g.images.get(path) ?? this.g.images.get(s.front)
+    if (!img) return
+    const { w: iw, h: ih } = frameOf(img)
+    c.drawImage(img, 0, 0, iw, ih, -Math.round(iw / 2), 32 - Math.min(ih, this.g.images.baseline(this.g.images.get(path) ? path : s.front)), iw, ih)
+  }
+  private sprite(w: Who, slot: number) {
+    const f = this.f(w, slot), pose = (f as Body).pose
+    if (!f.shown || !f.mon || (pose && (!pose.m || !pose.alpha))) return
     const s = this.g.p.species[f.look || f.mon.species].sprites
     const path = w === 'you' ? (f.mon.shiny && s.shinyBack) || s.back : (f.mon.shiny && s.shinyFront) || s.front
     const img = this.g.images.get(path) ?? this.g.images.get(s.front)
@@ -568,7 +581,9 @@ export class BattleScene {
     c.save()
     // Keep a falling sprite behind the text box / its platform.
     c.beginPath(); c.rect(0, 0, this.g.W, w === 'you' ? this.g.H - 48 : y + 6); c.clip()
-    c.globalAlpha = f.alpha
+    if (pose) { const mx = Math.round(x + f.dx), my = Math.round(y + f.dy) - 32; c.translate(mx, my); c.transform(...pose.m!, 0, 0); c.translate(-mx, -my) }
+    const alpha = f.alpha * (pose?.alpha ?? 1)
+    c.globalAlpha = alpha
     c.drawImage(img, sx, sy, iw, ih, px, py + breath, dw, dh - breath)
     const tint = f.white > 0 ? { color: '#fff', much: f.white } : f.tint ?? (f.tera ? { color: f.tera, much: 0.22 + 0.1 * Math.sin(this.g.ticks / 14) } : undefined)
     if (tint) {
@@ -577,7 +592,7 @@ export class BattleScene {
       const tc = t.getContext('2d')!
       tc.drawImage(img, sx, sy, iw, ih, 0, 0, iw, ih)
       tc.globalCompositeOperation = 'source-in'; tc.fillStyle = tint.color; tc.fillRect(0, 0, iw, ih)
-      c.globalAlpha = tint.much * f.alpha
+      c.globalAlpha = tint.much * alpha
       c.drawImage(t, px, py + breath, dw, dh - breath)
     }
     c.restore()

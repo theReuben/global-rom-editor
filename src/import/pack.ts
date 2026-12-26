@@ -25,6 +25,8 @@ export interface Pack {
   audio?: Project['audio']
   /** Frames, backgrounds and fonts. */
   art?: Record<string, Art>
+  /** Recorded move animations. */
+  clips?: Project['clips']
   /** What this game has behind battles. */
   look?: Pick<NonNullable<Project['look']>, 'scenes'>
   /** What this game plays for battles and the title. */

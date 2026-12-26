@@ -34,7 +34,7 @@ function Database<T extends { id: string; name: string }>({ kind, noun, make, ic
   const put = (t: T) => { edit(`Add ${noun}`, (d) => { ((d as any)[kind] ??= {})[t.id] = t }); setQ(''); setFocus(TAB[kind], t.id) }
   const remove = () => {
     const uses = entryUses(p, kind, cur.id).length
-    edit(`Delete ${cur.name}`, (d) => { delete (d[kind] as any)[cur.id] })
+    edit(`Delete ${cur.name}`, (d) => { delete (d[kind] as any)[cur.id]; if (kind === 'moves') delete d.anims?.[cur.id] })
     toast(uses ? `${cur.name} deleted. It was used in ${uses} ${uses === 1 ? 'place' : 'places'}; see Problems.` : `${cur.name} deleted.`, { undo: true })
   }
   const from = Math.max(0, Math.floor(top / ROW) - 4)
@@ -250,9 +250,9 @@ export function ItemsTab() {
 }
 
 export function MovesTab() {
-  const at = useStudio((s) => s.focus.moves) ?? '', view = at === 'look:' ? 'look' : at === 'abilities:' || at.startsWith('custom') ? 'abilities' : 'moves'
+  const at = useStudio((s) => s.focus.moves) ?? '', view = at.startsWith('look:') ? 'look' : at === 'abilities:' || at.startsWith('custom') ? 'abilities' : 'moves'
   const tab = (id: string, focus: string, name: string) => <button type="button" aria-pressed={view === id} onClick={() => setFocus('moves', focus)}>{name}</button>
-  return <div className="twoviews"><div className="switcher" role="group" aria-label="Show">{tab('moves', '', 'Your own moves')}{tab('abilities', 'abilities:', 'Your own abilities')}{tab('look', 'look:', 'Animations')}</div>{view === 'look' ? <Animations /> : view === 'abilities' ? <OwnAbilities /> : <OwnMoves />}</div>
+  return <div className="twoviews"><div className="switcher" role="group" aria-label="Show">{tab('moves', '', 'Your own moves')}{tab('abilities', 'abilities:', 'Your own abilities')}{tab('look', 'look:', 'Animations')}</div>{view === 'look' ? <Animations key={at} first={at.slice(5)} /> : view === 'abilities' ? <OwnAbilities /> : <OwnMoves />}</div>
 }
 const PARTS: { id: AbilityPart['do']; name: string }[] = [{ id: 'power', name: 'Stronger moves' }, { id: 'shield', name: 'Protection from a type' }, { id: 'stat', name: 'A better stat' }, { id: 'enter', name: 'Change stats on coming in' }, { id: 'weather', name: 'Bring weather' }, { id: 'touch', name: 'Hurt whoever touches it' }, { id: 'safe', name: 'Protection from status problems' }, { id: 'turn', name: 'HP every turn' }, { id: 'rise', name: 'Stats that climb' }]
 const SIDE = (['atk', 'def', 'spa', 'spd', 'spe'] as const).map((k) => ({ id: k, name: STAT_NAMES[k] }))
@@ -297,7 +297,8 @@ function OwnMoves() {
       <Field label="Extra effect" hint={`Does what ${all.find((b) => b.id === m.basedOn)?.name ?? 'this move'} does, with your numbers. ${all.find((b) => b.id === m.basedOn)?.desc ?? ''}`}>{(id) => <Picker id={id} label="Extra effect" value={m.basedOn} choices={base} onChange={(v) => set('Change effect', (d) => { d.basedOn = v })} />}</Field>
       <div className="cols"><SelectField label="Type" value={m.type} options={typesOf(p)} onChange={(v) => set('Change type', (d) => { d.type = v })} /><SelectField label="Kind" value={m.category} options={(['Physical', 'Special', 'Status'] as MoveCategory[]).map((c) => ({ id: c, name: c }))} onChange={(v) => set('Change kind', (d) => { d.category = v; if (v === 'Status') d.power = 0 })} /></div>
       <div className="cols three"><NumberField label="Power" value={m.power} max={250} onChange={(v) => set('Change power', (d) => { d.power = v }, 'pow')} /><NumberField label="Accuracy" hint="0 never misses" value={m.accuracy} max={100} onChange={(v) => set('Change accuracy', (d) => { d.accuracy = v }, 'acc')} /><NumberField label="PP" value={m.pp} min={1} max={64} onChange={(v) => set('Change PP', (d) => { d.pp = v }, 'pp')} /></div>
-      <TextField label="Description" multiline value={m.desc} onChange={(v) => set('Change description', (d) => { d.desc = v }, 'desc')} /></section>}
+      <TextField label="Description" multiline value={m.desc} onChange={(v) => set('Change description', (d) => { d.desc = v }, 'desc')} />
+      <div><h2>Animation</h2><p className="hint">{p.anims?.[m.id] ? 'It has its own.' : 'Looks like the move it’s based on, or its type.'} Build one from other moves’ animations, in any colours.</p><Button small icon="play" onClick={() => setFocus('moves', `look:${m.id}`)}>{p.anims?.[m.id] ? 'Change its animation' : 'Give it an animation'}</Button></div></section>}
   </Database>
 }
 const TypeTag = ({ type }: { type: string }) => <span className={`type t-${type.toLowerCase()}`}>{type.slice(0, 3)}</span>

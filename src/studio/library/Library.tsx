@@ -84,7 +84,7 @@ export function GetRom({ onClose, onDone }: { onClose: () => void; onDone?: (id:
 
 /* ---------------------------------------------------- choose things */
 
-const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'abilities', name: 'Abilities' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'art', name: 'Screens' }, { id: 'maps', name: 'Maps' }]
+const TABS: { id: Kind; name: string }[] = [{ id: 'species', name: 'Pokémon' }, { id: 'characters', name: 'Characters' }, { id: 'trainers', name: 'Trainers' }, { id: 'items', name: 'Items' }, { id: 'moves', name: 'Moves' }, { id: 'abilities', name: 'Abilities' }, { id: 'tilesets', name: 'Tilesets' }, { id: 'audio', name: 'Audio' }, { id: 'art', name: 'Screens' }, { id: 'clips', name: 'Move animations' }, { id: 'maps', name: 'Maps' }]
 const CELL = 92
 /** Towns and routes first, then caves, then rooms. */
 const place = (o: Partial<GameMap>) => (!o.connections ? 0 : Object.keys(o.connections).length ? 0 : o.indoor ? 2 : 1)
@@ -134,6 +134,7 @@ function MapPic({ x, m, size }: { x: Loaded; m: GameMap; size: number }) {
 function picture(k: Kind, o: any): { path?: string; w?: number; h?: number } {
   if (k === 'species') return { path: o.sprites.front }
   if (k === 'characters') return { path: o.image, w: o.frameW, h: o.frameH }
+  if (k === 'clips') return { path: o.pics[0]?.file ?? o.backs[0], w: o.pics[0]?.w, h: o.pics[0]?.h }
   return { path: k === 'trainers' ? o.sprite : k === 'items' ? o.icon : k === 'tilesets' ? o.image : k === 'art' ? o.file : undefined }
 }
 
@@ -172,7 +173,7 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
   }
   return <Dialog title="Add from library" size="large" onClose={onClose} actions={<>{x && !old && <Button title={Object.keys(x.pack.maps ?? {}).length ? 'Every Pokémon, character, trainer and item. Choose maps one by one.' : undefined} onClick={() => add(true)}>{Object.keys(x.pack.maps ?? {}).length ? 'Add everything but maps' : 'Add everything'}</Button>}<span className="spring" /><Button onClick={onClose}>Cancel</Button><Button look="primary" disabled={!picks.size || old} onClick={() => add()}>{picks.size ? `Add ${picks.size} selected` : 'Add selected'}</Button></>}>
     {(cards?.length ?? 0) > 1 && <div className="switcher" role="group" aria-label="Library">{cards!.map((c) => <button key={c.id} type="button" aria-pressed={c.id === card?.id} onClick={() => setFrom(c.id)}>{c.name}</button>)}</div>}
-    {old && <p className="notice"><span>This game uses {card!.name} {project.packs![card!.id].version}, and your library has {card!.version}. Update the game first to add more from it.</span><Button small disabled={!x} onClick={() => setUpdating(true)}>Review update</Button></p>}
+    {old && <p className="notice"><span>{project.packs![card!.id].version === card!.version ? `Your library has a newer copy of ${card!.name}, with more in it than this game’s.` : `This game uses ${card!.name} ${project.packs![card!.id].version}, and your library has ${card!.version}.`} Update the game first to add more from it.</span><Button small disabled={!x} onClick={() => setUpdating(true)}>Review update</Button></p>}
     {!x ? <p role="status" className="hint">Opening…</p> : <>
       <div className="row"><div className="switcher" role="group" aria-label="Kind">{tabs.map((t) => <button key={t.id} type="button" aria-pressed={t.id === shown} onClick={() => setTab(t.id)}>{t.name}</button>)}</div><div className="searchbox grow"><Icon name="search" size={15} /><input type="search" autoFocus aria-label="Search" placeholder={shown === 'species' ? 'Name or type' : 'Search'} value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
       <Grid key={`${shown}${q}`} n={list.length} cell={(i) => {
@@ -181,7 +182,7 @@ export function AddFromLibrary({ kind = 'species', id, onClose }: { kind?: Kind;
       }} />
       {shown === 'maps' && x.pack.story && <div className="row wrap"><Check label="Include the original story" hint={told ? 'This game already uses it' : "Cutscenes, and people who change as the story goes on. Otherwise people say what they do at the start."} checked={story || told} disabled={told} onChange={setStory} />
         {hoenn.length > 0 && !old && <Button icon="map" title={`All ${hoenn.length} maps. New games will begin with the original opening.`} onClick={() => add(false, true)}>Add every map, with its story</Button>}</div>}
-      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : shown === 'art' ? 'Text box frames, battle backgrounds and fonts. Once added, choose them in Settings, under Look.' : ''}</p></>}
+      <p className="hint">{shown === 'species' ? 'Evolutions are added too.' : shown === 'trainers' ? "Trainers bring their Pokémon with them." : shown === 'maps' ? 'Buildings, people, trainers and wild Pokémon come too. Neighbouring maps join up as you add them.' : shown === 'audio' ? 'Choose one to hear it. Maps and trainers bring their own music.' : shown === 'clips' ? 'The original animations, with their pictures and sounds. Recolour and combine them under Moves, in Animations.' : shown === 'art' ? 'Text box frames, battle backgrounds and fonts. Once added, choose them in Settings, under Look.' : ''}</p></>}
   </Dialog>
 }
 

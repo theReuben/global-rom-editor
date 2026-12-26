@@ -3,6 +3,7 @@
  * stats, moves and evolutions, plus characters, trainers and credits.
  * Field names and layouts were checked against the 1.18 sources.
  */
+import { animFiles, readClips } from './anims'
 import { without } from './gifts'
 import { Dex } from '@pkmn/sim'
 import { walkBlocks, wildLists, type Block } from '../engine/project'
@@ -23,7 +24,7 @@ export const EXPANSION = 'emerald-expansion'
 
 /** Everything the importer may read; lets ZIP reading skip the other 80%. */
 export const wanted = (p: string) =>
-  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|lilycove_lady|decoration\/(header|tiles))\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|pokenav_match_call_data|field_control_avatar|frontier_util|battle_tower|battle_tent|trainer_hill|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop|pokemon_size_record|easy_chat|tv)\.h|src\/data\/(battle_frontier\/battle_frontier_(trainers|trainer_mons|mons)\.h|pokemon\/trainer_class_lookups\.h|pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p)
+  /^(charmap\.txt|graphics\/trainer_card\/(frlg\/)?badges\.png|src\/data\/(script_menu|safaris|trade|lilycove_lady|decoration\/(header|tiles))\.h|src\/(secret_base|starter_choose|battle_controllers|strings|rotating_gate|field_specials|pokenav_match_call_data|field_control_avatar|frontier_util|battle_tower|battle_tent|trainer_hill|seagallop|fonts|graphics|berry|pokemon|tileset_anims)\.c|sound\/(voice_groups|keysplit_tables|direct_sound_data|programmable_wave_data)\.inc|sound\/(voicegroups|programmable_wave_samples)\/|sound\/songs\/midi\/((mus|se)_\w+\.mid|midi\.cfg)$|sound\/direct_sound_samples\/(cries\/)?[^/]*\.wav$|include\/config\/.*\.h|include\/constants\/(expansion|species|pokedex|items|item_effects|metatile_behaviors|tms_hms|global|flags|flags_frlg|vars|vars_frlg|event_objects|metatile_labels|battle|party_menu|pokemon|field_weather|weather|trainers|script_menu|event_object_movement|daycare|battle_frontier|field_specials|seagallop|pokemon_size_record|easy_chat|tv)\.h|src\/data\/(battle_frontier\/battle_frontier_(trainers|trainer_mons|mons)\.h|pokemon\/trainer_class_lookups\.h|pokemon\/(species_info|level_up_learnsets)\/|graphics\/(pokemon|trainers|items)\.h|pokemon\/(item_effects\.h|form_change_tables\.h|all_learnables\.json|special_movesets\.json)|items\.h|(trainers(_frlg)?|battle_partners)\.party|wild_encounters\.json|heal_locations\.json|tilesets\/(graphics|headers|metatiles)\.h|object_events\/berry_tree_graphics_tables\.h|object_events\/object_event_(graphics|pic_tables|graphics_info|graphics_info_pointers)\.h)|data\/(layouts\/.*\.(bin|json)|maps\/[^/]+\/(map\.json|scripts\.inc)|(text|scripts)\/[^/]+\.inc|event_scripts\.s|tilesets\/.*\.(png|bin|pal))|\.all-contributorsrc|CREDITS\.md|graphics\/(pokemon|trainers|items|object_events\/(pics\/(people|misc|pokemon_old|dolls|cushions)|palettes))\/.*\.(png|pal)|src\/data\/(graphics\/)?battle_environment\.h|graphics\/battle_environment\/[^/]+\/([^/]+\.pal|tiles\.png|map\.bin)$|graphics\/text_window\/\d+\.png$|graphics\/fonts\/latin_\w+\.png$|graphics\/object_events\/pics\/berry_trees\/.*\.png$|graphics\/object_events\/pics\/misc\/(cuttable_tree|breakable_rock|pushable_boulder)(_frlg)?\.png)/.test(p) || animFiles(p)
 
 /** Finds the project inside whatever folder or ZIP was chosen. */
 export function findRoot(paths: string[]): string | null {
@@ -588,6 +589,13 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
     if (!m.fishing?.length) delete m.fishing
   }
 
+  /* What moves look like */
+  say('Watching every move', 0.9)
+  const clips = await readClips({
+    have, files, read, bytes, note, audio: heard.audio, tick: async (d) => { say('Watching every move', 0.9 + d * 0.07); await pause() },
+    move: (c) => { const m = Dex.moves.get(toID(c.replace(/^MOVE_/, ''))); return m.exists && c !== 'MOVE_NONE' ? { id: m.id, name: m.name, charge: !!m.flags.charge } : null },
+  })
+
   /* Credits */
   const people: { name: string; art: boolean }[] = []
   try { for (const c of JSON.parse(await read('.all-contributorsrc')).contributors) people.push({ name: c.name, art: c.contributions.includes('design') }) } catch {
@@ -604,10 +612,10 @@ export async function importExpansion(raw: Source, say: (text: string, done: num
 
   say('Finishing', 0.97)
   const shown = new Set<string>()
-  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio, art, story.badges], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
+  JSON.stringify([species, characters, trainers, items, tilesets, heard.audio, art, story.badges, clips], (_, v) => { if (typeof v === 'string') shown.add(v); return v })
   for (const k of [...files.keys()]) if (!shown.has(k)) files.delete(k)
   const pack: Pack = {
-    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, story, audio: heard.audio, music: heard.music, art, look: { scenes }, credits,
+    format: 1, id: EXPANSION, name: 'Emerald Expansion', version, hash: await hashOf(used), species, characters, trainers, items, tilesets, maps, switches, story, audio: heard.audio, music: heard.music, art, clips, look: { scenes }, credits,
     notes: [...notes].map(([k, v]) => `${k} (${v.size}): ${[...v].slice(0, 12).join(', ')}${v.size > 12 ? '…' : ''}`),
   }
   say('Done', 1)
